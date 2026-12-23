@@ -1,0 +1,96 @@
+# IslandTycoon 工作日志（全员可见）
+
+> 本文件记录每次实际完成的工作，按时间追加，不覆盖旧记录。
+> 负责人标记：A=赛璐璐渲染 / B=海岛场景与资产 / C=建造与经营 / D=UI 与整合。
+> 当前主要记录 B 部分进度；其他人合并代码时请在末尾追加自己的条目。
+
+## B 部分分步计划
+
+1. **B1 独立工程初始化**：复制 `C24_Terrain` 为 `Demos/IslandTycoon`，改工程名、设置调试工作目录，保证 F5 能找到 `Textures/`、`Models/`、`Shaders/`。
+2. **B2 海岛地形**：接入 513×513 小岛 RAW + 自制三层混合贴图（沙滩→草地→岩石），调高度与相机，验证 `Terrain::GetHeight()` 与海岸线。
+3. **B3 程序化资产**：用 `MeshGen` 拼出 6 种建筑 + 椰树/岩石 + 水面几何，统一 `meshKey` 与材质表，交给 C 直接生成 RenderItem。
+4. **B4 海水与岛屿材质**：海面滚动法线着色器、岛屿配色与材质注册、给 A 的 PSO 命名钩子。
+5. **B5 实例化装饰撒点**：按高度图/坡度自动撒椰树与岩石，输出 `InstanceData` 列表与 `B_ASSETS.md` 对接文档。
+
+---
+
+## 2026-12-23 · B1 独立工程初始化（已完成）
+
+- 从 `Demos/C24_Terrain` 复制出独立工程 `Demos/IslandTycoon/`（未改动原模板）。
+- 重命名 `Terrain.sln / .vcxproj / .vcxproj.filters` → `IslandTycoon.*`，`TerrainApp.h/.cpp` → `IslandTycoonApp.h/.cpp`，类 `TerrainApp` → `IslandTycoonApp`，`<RootNamespace>` 同步更新。
+- 在 Debug|x64 与 Release|x64 中增加 `<LocalDebuggerWorkingDirectory>$(SolutionDir)..\..\</LocalDebuggerWorkingDirectory>`，使 F5 从仓库根目录启动，`Textures/`、`Models/`、`Shaders/`、`Shaders/` 相对路径均有效。
+- 删除复制来的 `imgui.ini`，运行时自动生成。
+- 待办：B2 接入海岛高度图与三层混合贴图。
+
+## 2026-12-23 · B2 海岛地形（已完成）
+
+- 新增 `Tools/gen_island_heightmap.py` 与 `Tools/gen_island_blendmap.py`（仅 Python 标准库），生成：
+  - `Textures/terrain/island_513.raw`：513×513、16-bit 小端 RAW，`HeightScale=60`、`HeightOffset=-18`、`CellSpacing=0.5`，海平面 y=0，中心最高约 42，可建陆地约 46%。
+  - `Textures/terrain/blendmap_island.dds`：513×513 RGBA8 DDS（DX10 头），G 通道=草地权重、B 通道=岩石权重，按高度与坡度从 RAW 计算出沙滩→草地→岩石的过渡。
+- `IslandTycoonApp.cpp`：
+  - 地形 `InitInfo` 切换为小岛 RAW，`NumLayers = 3`；`SetMaterialLayers` 设为沙滩(`terrainlayer1`) / 草地(`terrainlayer0`) / 岩石(`terrainlayer2`)，blendMap0 用 `blendMapIsland`。
+  - `LoadTextures()` 用 `CreateDDSTextureFromFileEx` + `TextureLib::AddTexture` 注册 `blendMapIsland`（`BuildCbvSrvUavDescriptorHeap()` 会自动分配 BindlessIndex，未改 `Common/`）。
+  - 删除原 C24 石柱展示场景的 RenderItem，只保留天空球；初始相机改为俯视海岛 `(0,78,-145) → (0,8,0)`；阴影图降为 2048；环境光调亮。
+- `IslandTycoonApp.h`：默认关闭法线贴图与反射（配合赛璐璐），细分参数调整为 `MaxTess=4 / 40..600`。
+- 给 C 的接口：`Terrain::GetHeight(x,z)` 可直接用于建筑贴地；可建造判定建议 `y > 0.5f`。
+- 待办：B3 程序化建筑与装饰资产。
+
+## 2026-12-23 · B3 程序化建筑与装饰资产（已完成）
+
+- 新增 `BuildingMeshes.h/.cpp`：`BuildIslandAssetGeometry()` 用 `MeshGen` 基础体组合并上传单个 `MeshGeometry`（`islandAssetGeo`，R32 索引），底面全部锚定 `y=0`：
+  - 建筑 6 种：`hut`、`lumberCamp`、`quarry`、`farm`、`dock`、`lighthouse`（与 `BuildableDefs.h` 的 `meshKey` 一致）
+  - 装饰：`palm`、`rock`；海面：`waterSurface`（600×600 网格）
+  - 提供 `GetSubmeshMaterialMap()` / `MaterialForSubmesh()` 供 C 创建 RenderItem 时查材质名。
+- `LoadGeometry()` 移除原书石柱/头骨模型加载，改为 `shapeGeo`（天空）+ `islandAssetGeo`。
+- 更新 `.vcxproj` 与 `.vcxproj.filters`，加入新增源文件。
+- 给 C 的接口：按 `submeshKey` 取 `mGeometries["islandAssetGeo"]->DrawArgs[key]`，世界矩阵平移到 `mTerrain->GetHeight(x,z)`。
+
+## 2026-12-23 · B4 海水与岛屿材质（已完成）
+
+- 新增 `Shaders/IslandWater.hlsl`：双层滚动采样 `water1.dds`，卡通两档蓝＋白色浪花＋菲涅尔边缘，alpha 来自材质；编译入口 `-E VS -T vs_6_6` 与 `-E PS -T ps_6_6`，复用现有根签名。
+- `IslandTycoonApp::BuildPSOs()` 用 `ShaderLib`/`PsoLib::AddPso` 模式注册 `islandWater`（SrcAlpha/InvSrcAlpha 混合，关闭深度写入），未改 `Common/`。
+- `IslandTycoonApp::BuildMaterials()` 在 `MaterialLib::Init` 之后追加 7 个纯色低对比材质：`islandHut`、`islandWood`、`islandStone`、`islandFarm`、`islandLighthouse`、`islandPalm`、`islandWater`。
+- `RenderLayer` 新增 `Water`；`BuildRenderItems()` 添加海面 RenderItem；`Draw()` 在地形之后绘制海面。
+- `mRainEmitRate` 默认改为 0（晴天开局，D 可通过 ImGui 滑条开雨）。
+
+## 2026-12-23 · B5 实例化装饰撒点与对接（已完成）
+
+- 新增 `IslandDecorations.h/.cpp`：`Generate()` 按高度 `[2,34]`、坡度 `<0.7`、中心半径 `>18` 自动撒最多 90 棵椰树 + 60 块岩石，返回 `InstanceData` 列表。
+- `IslandTycoonApp::BuildDecorationInstances()` 在 `BuildMaterials()` 之后创建两个实例缓冲；`Draw()` 用 `psoLib["opaque_instanced"]` + `DrawInstancedSubmesh()` 绘制。
+- 复制共享 `BuildableDefs.h` 到工程（由 C 维护）。
+- 新增 `B_ASSETS.md`：给 A/C/D 的地形参数、submeshKey、材质名、PSO 名与一键启动说明。
+
+## 2026-12-23 · 一键启动入口（已完成并实机编译通过）
+
+- 在项目根目录新增 `一键启动IslandTycoon.bat`：找 MSBuild、按需还原 NuGet `Microsoft.Direct3D.D3D12 1.614.1`、编译 Debug x64、部署 `dxcompiler.dll`、从仓库根目录启动 exe。支持 `/buildonly` 参数只编译不启动。
+- 修复导致「无法启动」的 4 个实际问题：
+  1. 原 bat 保存为 UTF-8 中文并带 `chcp 65001`，cmd.exe 解析时按 GBK 读字节流导致整行错位、把中文拆成命令执行 → 重写为**纯 ASCII 英文提示**，不调用 `chcp`。
+  2. 本机 VS 装在 `D:\Program Files\Microsoft Visual Studio\2022\BuildTools`，原脚本只查 C 盘 → 新增 vswhere + 跨盘扫描 `C/D/E/F` 的 VS / BuildTools。
+  3. BuildTools 无内置 NuGet.exe 且首次还原失败 → 把 `Microsoft.Direct3D.D3D12.1.614.1` 解压到工程 `packages/`，随工程携带，启动脚本无需联网；`Tools/nuget.exe` 作为备用还原工具。
+  4. MSVC 默认按 GBK 解析 UTF-8 中文注释，出现注释吞行导致 C++ 语法错误 → `.vcxproj` 的 x64 配置加 `/utf-8`；同时修复 `BuildingMeshes.cpp` 中 `MeshGenData` 误用 `DrawArgs` 的问题。
+- 运行时资源路径改为相对工程自包含：`Demos/IslandTycoon/Textures/terrain/...`；`dxcompiler.dll` 从 Windows SDK 拷入 `bin/`。
+- 验证结果：`IslandTycoon_debug64.exe` 已成功编译生成（Debug x64，约 6.7 MB），仅剩 `Common/d3dApp.h` 的 C4828 编码警告（原书文件，不影响运行）。
+- 环境限制说明：本会话的安全软件拦截新编译 exe 的进程创建（退出码 5，未进入 WinMain），因此在 AI 会话内无法看到运行画面；用户本机双击时若同样秒退并提示退出码 5，需在安全软件中放行 `IslandTycoon_debug64.exe`。
+
+## 2026-12-23 · B6 样例建筑摆放（已完成）
+
+- `IslandTycoonApp.h/.cpp` 新增 `BuildSampleBuildings()`，在 `BuildRenderItems()` 末尾调用；用宏 `ISLAND_SHOW_SAMPLE_BUILDINGS`（默认 1）控制，C 接入正式建造系统后改为 0 即可关闭。
+- 摆放 8 个样例 RenderItem 到 `RenderLayer::Opaque`（自动接收/投射阴影），全部通过 `mTerrain->GetHeight(x,z)` 贴地：
+  - 中心高原（海拔 42）：灯塔 (0,0)、小屋 (-9,-7)/(10,8)、伐木场 (-10,9)、采石场 (9,-10)、农田 (-2,14)/(15,1)
+  - 北侧浅滩：码头 (0,-100)，高度约 2.18，贴地偏移 -0.4
+- 材质通过 `IslandAssets::MaterialForSubmesh()` 查表，网格取自 `mGeometries["islandAssetGeo"]->DrawArgs`。
+
+## 2026-12-23 · 修复 DXC PDB 兼容性崩溃（`Common/d3dUtil.cpp`，共享库例外改动）
+
+- 现象：Debug 构建双击启动后弹出 `HR Failed`，提示 `result->GetOutput(DXC_OUT_PDB, ...) failed in Common\d3dUtil.cpp: line 107; error: 参数错误`。
+- 原因：`d3dUtil::CompileShader` 在 `_DEBUG` 下无条件调用 `GetOutput(DXC_OUT_PDB)` 并 `ThrowIfFailed`；而新版 `dxcompiler.dll`（Windows SDK 10.0.22621 / 10.0.26100，本机从 SDK 拷入 `bin/`）在编译参数不带 `-Zi` 时不会产出 PDB，该调用返回 `E_INVALIDARG`。
+- 修复：改为容错写法——仅当 `GetOutput(DXC_OUT_PDB)` 成功且返回非空时才写 `HLSL PDB/`，否则跳过；不影响 DXIL 产物与运行。这是唯一一处允许修改 `Common/` 的改动（向后兼容旧版 DXC，对所有 Demo 无害）。
+- 修复后已重新编译通过（`bin/IslandTycoon_debug64.exe`）。
+
+## 2026-12-23 · 修复实例化装饰矩阵与空错误弹窗（用户实机截图反馈）
+
+- 现象：游戏窗口满屏纯绿色，中间露出一条灰白细缝；同时每隔约 0.5 秒弹出标题为「错误」的空对话框。
+- 原因 1（满屏绿）：`IslandDecorations::Generate()` 写 `InstanceData.World` 时直接存 `XMStoreFloat4x4(&inst.World, S*R*T)`，**漏了 `XMMatrixTranspose`**（着色器按行向量 `mul(v, world)` 取矩阵，上传前必须转置，同 C16 的写法）。矩阵转置后平移落入齐次列，导致 90 棵椰树（`islandPalm` 绿色）被放大成覆盖全屏的巨型面片，岩石为灰白那条细缝。此外 `TexTransform` 为全零矩阵，一并改为单位阵。
+- 原因 2（空弹窗）：原书 `IslandTycoonApp::ReadParticleCounts()` 内 `if(mDisplayedRainParticleCount == 0) MessageBox(0,0,0,0);` 的调试弹窗。B 部分把默认雨量 `mRainEmitRate` 设为 0（海岛默认不下雨），粒子数恒为 0，于是每 0.5s 弹一次空框。已删除该行，ImGui 里调高 Rain emit rate 仍可下雨。
+- **给其他人的约定**：任何自己写 `InstanceData` 的地方（C 若用实例化批量画建筑/树），`World` 与 `TexTransform` 都必须 `XMStoreFloat4x4(..., XMMatrixTranspose(...))`。
+- 修复后重新编译通过（`bin/IslandTycoon_debug64.exe`）。
