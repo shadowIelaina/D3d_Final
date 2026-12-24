@@ -84,7 +84,8 @@ void Camera::Update(const Input& input, float deltaSeconds, float aspect) {
     if (input.IsDown('E')) m_target.y += step;
     if (input.IsDown('Q')) m_target.y -= step;
 
-    if (input.WasPressed('R')) Reset();
+    // 注：M6 起 `R` 键（重置相机）由 Renderer 统一分发——调参面板打开时 `R` 是"复位当前项"，
+    // 面板关闭时才是重置相机，见 Renderer::Frame。
 }
 
 XMMATRIX Camera::View() const {

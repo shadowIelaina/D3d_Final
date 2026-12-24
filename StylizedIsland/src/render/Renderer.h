@@ -31,6 +31,7 @@
 #include "scene/Vegetation.h"
 #include "shading/RampBaker.h"
 #include "ui/Hud.h"
+#include "ui/TuningPanel.h"
 
 namespace si {
 
@@ -76,6 +77,9 @@ public:
         m_taaHistoryValid = false;   // 重新开启时丢掉旧历史，避免残影
     }
     bool TaaEnabled() const { return m_taaEnabled; }
+    // M6：调参面板（P 键开关；面板打开时 Tab/方向键/R/F5/F6/F7 由 TuningPanel 接管）
+    void ToggleTuningPanel() { m_tuning.Toggle(); }
+    bool TuningOpen() const { return m_tuning.Open(); }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -91,9 +95,9 @@ private:
     void CreateDepthTarget();
     void DestroyDepthTarget();
 
-    // 由时间/方向键更新太阳与天空色板
+    // 由方向键微调太阳（仅调参面板关闭时）；1/2/3 时段预设与调参面板输入在 Frame 里统一处理
     void UpdateSun(const Input& input, float deltaSeconds);
-    void ApplyTimeOfDay(float t);
+    // 按当前调参（太阳角 / 色板 / 天空饱和 / 阳光与环境光倍率）重算派生颜色
     void RecomputeSun();
 
     void ComposeHudData(double cpuMs, double fps, double totalSeconds);
@@ -148,9 +152,10 @@ private:
     float m_prevJitterX = 0.0f;
     float m_prevJitterY = 0.0f;
 
-    // 太阳 / 天空（显示色，非物理单位）
-    float m_sunAzimuth = 0.72f;    // 弧度
-    float m_sunElevation = 0.74f;  // 弧度（≈42°）
+    // M6 调参：面板参数（太阳角/色板/Cel/雾/风/后处理/水面）+ 导航状态
+    TuningPanel m_tuning;
+
+    // 太阳 / 天空（由 RecomputeSun 按 m_tuning.Params() 派生；显示色，非物理单位）
     DirectX::XMFLOAT3 m_sunDir{0.0f, 1.0f, 0.0f};
     DirectX::XMFLOAT4 m_sunColor{1.0f, 0.97f, 0.88f, 1.0f};
     DirectX::XMFLOAT4 m_skyTop{0.16f, 0.52f, 0.92f, 1.0f};

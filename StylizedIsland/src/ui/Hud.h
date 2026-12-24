@@ -30,6 +30,11 @@ struct HudData {
     uint32_t bgBottom = 0xFFDFF2F7u;
     uint32_t screenW = 1920;
     uint32_t screenH = 1080;
+
+    // M6 调参面板：右侧独立半透明底板（锚定右上角），与左面板共用同一套排版
+    bool showRightPanel = false;
+    std::string rightTitle;
+    std::vector<HudLine> rightLines;
 };
 
 class Hud {
@@ -59,6 +64,11 @@ private:
     // 顶点色渐变的整屏四边形（顶部 → 底部插值）
     void AppendGradientQuad(float x, float y, float w, float h, uint32_t topArgb, uint32_t bottomArgb);
     void AppendText(float x, float y, float scale, uint32_t argb, const char* text);
+    // 半透明底板 + 顶部金色强调条 + 标题 + 行文本（左 / 右面板共用）
+    float MeasurePanelWidth(const std::string& title, const std::vector<HudLine>& lines, float scale,
+                            float padding) const;
+    void AppendPanel(float originX, float originY, float panelW, const char* title, const std::vector<HudLine>& lines,
+                     float scale, float padding);
 
     BitmapFont m_font;
     ComPtr<ID3D12RootSignature> m_rootSignature;

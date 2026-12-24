@@ -10,6 +10,8 @@
 //   · 小船泡沫环：由 gFrame.waterFx 给出的世界坐标画一圈随波脉动的白环
 //   · 双层滚动法线 + 风之杖式反射（保留海水本色，不整片映成浅色天空）+ 收敛型太阳高光
 //   · 海雾：向偏蓝的海天交界色收敛，而不是天空地平线的浅色
+//   · M6 调参（gFrame.waterParams / waterParams2）：泡沫格网胞元倍率、泡沫覆盖偏移、涌浪色带增益、
+//     白浪阈值偏移、岸线泡沫环速度；默认值与原常量逐项等价（纯乘性，不改变已确认的默认观感）
 // 约定：主深度为 R32_TYPELESS 资源，以 R32_FLOAT SRV 绑定在 t3（见 Renderer::CreateDepthTarget）
 // ─────────────────────────────────────────────────────────────
 #include "common/SharedTypes.h"
@@ -180,6 +182,10 @@ float4 PSMain(VSOutput input) : SV_Target {
     water *= lerp(0.97f, 1.03f, deepVar);
 
     // ── 多尺度涌浪 Cel 色带：硬边明暗带缓慢滚动；边缘宽度随像素足迹略放宽，远处不闪 ──
+    // M6 调参：waterParams = (泡沫格网胞元倍率, 泡沫覆盖偏移, 涌浪色带增益, 白浪阈值偏移)，waterParams2.x = 岸线环速度
+    // 默认值 (1, 0, 1, 0) 与 (1, …) 时与原常量逐项等价
+    const float4 wtr = gFrame.waterParams;
+    const float swellGain = wtr.z;
     const float swell = SwellField(p, time, footWorld);
     const float swellN = saturate(swell * 0.5f + 0.5f);
     const float bandEdge = lerp(0.045f, 0.085f, saturate(footWorld * 0.12f));
@@ -188,10 +194,10 @@ float4 PSMain(VSOutput input) : SV_Target {
     // steepT：1=掠射/默认视角，0=正上方垂直俯视（只在 0~20° 的陡视角区间快速压低，45° 以下基本不衰减）
     const float steepT = smoothstep(0.03f, 0.38f, 1.0f - (-dir.y));
     const float steepFade = lerp(0.10f, 1.0f, steepT);
-    water *= lerp(1.0f - 0.06f * steepFade, 1.0f + 0.08f * steepFade, swellBand);   // 波谷略压暗 / 波峰提亮
-    water = lerp(water, float3(0.10f, 0.40f, 0.84f), swellBand * 0.06f * steepFade); // 波峰偏青亮
+    water *= lerp(1.0f - 0.06f * swellGain * steepFade, 1.0f + 0.08f * swellGain * steepFade, swellBand);   // 波谷略压暗 / 波峰提亮
+    water = lerp(water, float3(0.10f, 0.40f, 0.84f), swellBand * 0.06f * swellGain * steepFade); // 波峰偏青亮
     const float crestRim = smoothstep(0.78f, 0.86f, swellN) * (1.0f - smoothstep(0.08f, 0.20f, footWorld * 0.05f));
-    water = lerp(water, float3(0.30f, 0.62f, 0.95f), crestRim * 0.08f * steepFade); // 波峰顶部一条亮青边
+    water = lerp(water, float3(0.30f, 0.62f, 0.95f), crestRim * 0.08f * swellGain * steepFade); // 波峰顶部一条亮青边
 
     // ── 太阳高光：只在朝向太阳的方位出现（太阳在身后时海面保持干净块面） ──
     const float3 L = gFrame.sunDirection.xyz;
@@ -211,7 +217,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float latticeFade = (1.0f - smoothstep(70.0f, 190.0f, viewDist)) * deepMask;
     float foamLattice = 0.0f;
     if (latticeFade > 0.001f) {
-        const float cell = 34.0f;  // 胞元世界尺寸（米）：大环才像风之杖的泡沫圈，小格会变成蜂窝
+        const float cell = 34.0f * wtr.x;  // 胞元世界尺寸（米，M6 可按倍率调）：大环才像风之杖的泡沫圈，小格会变成蜂窝
         const float2 drift = float2(time * 0.045f, time * 0.018f);
         const float2 warp = float2(Fbm2(p * 0.011f + float2(time * 0.008f, 3.1f), 2),
                                    Fbm2(p * 0.011f + float2(17.4f, -time * 0.010f), 2)) - 0.5f;
@@ -222,7 +228,7 @@ float4 PSMain(VSOutput input) : SV_Target {
         const float wLine = max(aa * 1.15f, 0.0040f);               // ≈ 2.3 px 细线（近处下限 0.14 m）
         const float wDark = max(aa * 2.20f, 0.050f);                // 暗环稍宽于白线
         // 浓淡变化：大尺度噪声决定格网浓淡（阈值放宽，线条基本连续、不再断成碎段）
-        const float cov = smoothstep(0.34f, 0.68f, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
+        const float cov = smoothstep(0.34f - wtr.y, 0.68f - wtr.y, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
         const float vis = latticeFade * aaFade;
         const float darkRing = (1.0f - smoothstep(0.0f, wDark, ve.y)) * vis * (0.35f + 0.65f * cov);
         water = lerp(water, water * float3(0.74f, 0.83f, 0.94f), darkRing * 0.30f);
@@ -236,8 +242,8 @@ float4 PSMain(VSOutput input) : SV_Target {
     //    远波等值线会闭合成长圆环，实机里像"海面漂着白圈" ──
     const float patchN = Fbm2(p * 0.0075f + float2(time * 0.010f, -time * 0.006f), 2);
     const float patch = smoothstep(0.48f, 0.66f, patchN);
-    float streak = WindStreak(p, time, 0.0500f, 0.2400f, 0.670f, footWorld);
-    streak = max(streak, WindStreak(p, time, 0.0220f, 0.0950f, 0.670f, footWorld) * 0.90f);
+    float streak = WindStreak(p, time, 0.0500f, 0.2400f, 0.670f + wtr.w, footWorld);
+    streak = max(streak, WindStreak(p, time, 0.0220f, 0.0950f, 0.670f + wtr.w, footWorld) * 0.90f);
     const float crest = smoothstep(0.66f, 0.84f, swellN);
     const float2 swDir = float2(0.86f, 0.50f);
     const float2 swPerp = float2(-0.50f, 0.86f);
@@ -266,7 +272,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float lace = smoothstep(0.82f, 0.90f, shore * (0.35f + 1.00f * n2));
     foam = saturate(max(foam, lace * 0.42f));
     // 同心泡沫环：相位随水深向外推进（时间项让环向岸/向海滚动）
-    const float lapPhase = waterDepth * 4.4f - time * 1.7f + n1 * 4.5f;
+    const float lapPhase = waterDepth * 4.4f - time * 1.7f * gFrame.waterParams2.x + n1 * 4.5f;
     const float lapRing = smoothstep(0.58f, 0.82f, sin(lapPhase)) * (1.0f - smoothstep(1.9f, 3.0f, waterDepth));
     const float lapBroken = lapRing * smoothstep(0.32f, 0.55f, n2);
     foam = saturate(max(foam, lapBroken * 0.80f));
