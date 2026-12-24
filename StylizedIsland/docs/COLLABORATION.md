@@ -129,7 +129,7 @@ core  ←─ render ←─ passes
   - 新增道具只需改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙 + 在 `Props::Place` 里加摆放规则，**不用动 Pass**。
   - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
   - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。
-- 海水（M4.5，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField()`（3 组长波 → Cel 色带）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 控制 120~260 m 淡出与浅水淡入）、顺风条纹白浪（`su/sv` 沿 `(0.86,0.50)` 拉长）、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出俯视预览再实机确认。
+- 海水（M4.5 起，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField(p,t,footWorld)`（**近/中/远三组**顺风方向波，按像素足迹 `w = 1 - smoothstep(0.09,0.30,foot·k)` 逐级交棒 → Cel 色带 + 波峰偏青 + 亮青边）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 420~900 m，实际由 `aaFade` 接管）、四层 `WindStreak()` 顺风白浪（沿 `(0.86,0.50)` 拉长，横向频率 0.24/0.09/0.034/0.0135 交棒，阈值边宽 `w = 0.045 + 1.10*foot*fv`）+ 波峰白冠带 `crestRibbon`、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）；反射 `lerp(base*1.18, skyRefl, 0.34)` 保留海水本色，`WaterFog` 用 1.15 指数混向偏蓝 `seaHaze`。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出预览（`%TEMP%\si_farwater_sim.py` 为默认机位整帧重放）再实机确认。
 - 后处理（M5，`PostPass.cpp` ↔ `shaders/Post.hlsl` ↔ `Renderer::Frame` Pass 7~9）：
   - `PostPass` 持有 7 张自管 RT（`kTargetCount`，SRV 从 `m_srvBase` 起连续 7 张，RTV 在自建 `m_rtvHeap`）：0 场景 HDR（RGBA16F，全分辨率）、1 SSAO 原始（R8_UNORM，半分辨率）、2 SSAO 模糊（R8_UNORM，半分辨率）、3..6 Bloom 4 级（RGBA16F，1/2、1/4、1/8、1/16）。
   - 一个根签名挂 6 个 PSO：`PSSsao`、`PSSsaoBlur`、`PSBloomPrefilter`、`PSBloomDown`、`PSBloomUp`（加法混合 ONE/ONE）、`PSTonemap`（输出后台缓冲格式）；顶点统一用 `VSFullscreen`（`SV_VertexID` 全屏三角形）。

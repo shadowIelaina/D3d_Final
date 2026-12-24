@@ -497,10 +497,10 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 | 想改什么 | 位置 |
 |---|---|
 | 泡沫格网大小 / 线宽 / 暗环 | `Water.hlsl` 的 `cell`、`wLine = max(aa*1.30, 0.0045)`、`wDark = max(aa*2.60, 0.060)`、`darkRing * 0.55` 的色与强度 |
-| 格网可见范围（随视角/距离淡出） | `aaFade = 1 - smoothstep(0.032, 0.095, aa)`、`latticeFade` 的 90/220、`cov = smoothstep(0.38, 0.72, …)` |
+| 格网可见范围（随视角/距离淡出） | `aaFade = 1 - smoothstep(0.032, 0.095, aa)`、`latticeFade` 的 420/900（M5a 远景补强由 90/220 放宽）、`cov = smoothstep(0.38, 0.72, …)` |
 | 格网线亮度/颜色 | `latticeColor (0.80,0.94,1.0)` 与 `foamLattice * 0.72` |
-| 涌浪色带强弱 | `SwellField` 三组波长/速度、`smoothstep(0.49,0.60)`、`lerp(0.92,1.07,band)`、`bandAA` 的 0.45/1.80 |
-| 白浪多少 / 掠射角淡出 | `streak` 的 `smoothstep(0.66,0.74)`、`patchN` 的 `smoothstep(0.50,0.66)`、`streakAA` 的 0.10/0.36 |
+| 涌浪色带强弱 | `SwellField` 三组（近/中/远）方向波波长/弯曲/速度、`bandEdge = lerp(0.045,0.085,…)`、`lerp(0.92,1.11,band)`、波峰偏青 `0.10`、亮青边 `0.14`（M5a 远景补强已改，见下） |
+| 白浪多少 / 掠射角淡出 | `WindStreak` 四层的 `fu/fv/th`、`w = 0.045 + 1.10*foot*fv`、`fade` 的 0.10/0.30、`patchN` 的 `smoothstep(0.46,0.64)`、波峰白冠带 `crestRibbon` |
 | 岸线泡沫细碎度 | `n1AA` / `n2AA` 的阈值（越小越早淡成柔和白带） |
 | 岸线泡沫环速度/范围 | `lapPhase` 的 4.4 与 1.7、`(1 - smoothstep(1.9,3.0,depth))` |
 | 船泡沫环半径/脉动 | `Renderer.cpp` 的 `2.55f * boat.scale`；`Water.hlsl` 的 `pulse` 两项 |
@@ -553,6 +553,37 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 | SSAO 强度 / 半径 | `Renderer.cpp` 的 `pfc.postParams.z`（0.80）/ `.w`（1.0）；`Post.hlsl::PSSsao` 的 `clamp(distCam*0.006,1,4)`、`nd > 0.08`、`* 0.90` |
 | SSAO 噪点 / 模糊 | `Post.hlsl::PSSsaoBlur` 的 `0.6f`（深度权重）、`PSSsao` 的 `kSamples = 12` |
 | Bloom 级数 / 金字塔 | `PostPass.h` 的 `kBloomLevels = 4` |
+
+### M5a 远景海面补强：离岸开阔海域改成风之杖式层次海面（18:50）
+
+**问题（用户 18:30 实机截图反馈）**：默认 400 m 机位下，只有岸边浅水/岸线泡沫是"活的"，离岸稍远的海面就是一整块平涂蓝、到地平线又被洗成浅色平面。逐条查因：
+1. `latticeFade = 1 - smoothstep(90, 220, viewDist)`：相机在 400 m 外，格网在整屏任何位置都已淡没；
+2. `streakFade` 140~300 m + `streakAA`（`footWorld*0.30 > 0.36` 即淡出，400 m 处足迹已 ≈1.2 m）：白浪也全没了；
+3. `bandAA`（`footWorld*0.20` 到 1.8 即淡出）+ 旧 `SwellField` 幅度只有 0.92~1.07：涌浪色带既弱又在远处消失；
+4. `WaterFog` 用与地形相同的 `3.0` 指数并混向 `skyHorizon`（0.65,0.82,0.98）：600 m 起雾化 20%+、1 km 处 ~90%，远海直接变成浅色平面；
+5. 菲涅尔 `lerp(base, skyRefl, reflectivity*0.80)`：掠射角把整片海面映成浅色天空，进一步压平。
+
+**改法（`shaders/Water.hlsl`，仍为全屏解析面，无几何位移）**
+| 项 | 旧 | 新 |
+|---|---|---|
+| 涌浪 | 3 组斜交正弦（点状斑块），幅度 0.92~1.07，按足迹整体淡出 | `SwellField(p,t,footWorld)`：**近/中/远三组**方向波，每组 = 顺风主波（波峰线横跨风向，λ≈60/190/470 m）+ 横向弯曲项（`2.6·sin(sv·k)` 让波峰线呈波浪形）+ 斜交次波 + 短波；权重 `w = 1 - smoothstep(0.09, 0.30, foot*k)` 逐级交棒（近→中约 600 m、中→远约 1000 m、远波撑到雾线），归一化后 `band = smoothstep(0.50-bandEdge, 0.52+bandEdge, swellN)`、`bandEdge = lerp(0.045, 0.085, saturate(foot*0.12))`，幅度 `lerp(0.92, 1.11, band)` + 波峰偏青 `lerp(→(0.10,0.40,0.84), 0.10)` + 波峰亮青边 `crestRim*0.14`；深海再加 ±5% 低频 `deepVar` 打破平涂 |
+| 白浪 | 单层 `su*0.050/sv*0.24`，140~300 m 淡出 | `WindStreak(p,t,fu,fv,th,footWorld)` 复用同一 AA 逻辑，四层按横向频率交棒：`(0.050,0.240,0.63)` / `(0.021,0.090,0.63)` / `(0.0085,0.034,0.62)` / `(0.0034,0.0135,0.62)`；阈值边宽 `w = 0.045 + 1.10*foot*fv`（远处软成泡沫斑块）、`fade = 1 - smoothstep(0.10,0.30,foot*fv)`；另加**波峰白冠带** `crestRibbon = smoothstep(0.735,0.775,swellN)*(1-smoothstep(0.800,0.845,swellN))`，由大尺度 `patchN`（0.0075 频率）打散，`whitecap = max(streak*patch*(0.28+0.82*crest), crestFoam*0.60)` |
+| 格网 | 90~220 m 淡出 | `latticeFade` 放宽到 420~900 m（实际由 `aaFade` 在胞元 <~20 px 时接管，约 500~650 m 自然消失） |
+| 反射 | 混入 80% 天空反射 | 风之杖式：`seaRefl = lerp(base*1.18, skyRefl, 0.34)`、`water = lerp(base, seaRefl, reflectivity*0.58)` —— 掠射角仍保留海水本色，只略微抬亮偏青 |
+| 海雾 | 指数 3.0，混向 `skyHorizon` | `1.15` 指数、系数 `0.62 + 0.52*lowAlt`、`seaHaze = lerp(skyHorizon, (0.22,0.50,0.90), 0.62)`：600 m 处雾化约 10%、1 km 约 45%、1.5 km 约 80%，远海保持蓝；地平线处海比天深一档，形成干净的海天分界线 |
+| 深水不透明度 | alpha 上限 0.94（漏 6% 天空底色） | 0.985 |
+
+**离线预览（`%TEMP%\si_farwater_sim.py`，默认机位 400/36°/15.5°，线性场景空间 + `PSTonemap` 同公式重放，400×225 → 3×）**：`docs/assets/preview_m5a_farwater.png`。要点：近场波段从"圆斑"变成顺风拉长的波浪形条带；中远场仍有清晰明暗带 + 白冠线；1 km 外不再是浅色平面；近处水色采样与 18:30 实机截图一致（(0,47,194) vs (0,48,182)），远处从 (180,225,248) 收到 (57,151,226)。
+**验证**：DXC `Water.hlsl` 2 入口 × (`6_5`/`6_0`) 通过；Release exit 0；`bin/shaders/Water.hlsl` 已同步（仅改着色器，exe 未重链）。
+**可调参数速查（M5a 远景海面）**
+| 想改什么 | 位置 |
+|---|---|
+| 远海明暗带强弱 / 颜色 | `Water.hlsl` 的 `lerp(0.92,1.11,swellBand)`、`lerp(→(0.10,0.40,0.84), 0.10)`、`crestRim*0.14` |
+| 交棒距离（近/中/远波长） | `SwellField` 的 `wNear/wMid/wFar` 三行 `footWorld * 0.105/0.034/0.0135`（数字越大交棒越早） |
+| 远海白沫多少 | 四层 `WindStreak` 的 `th`（0.63/0.63/0.62/0.62，越小越多）与 `crestFoam * 0.60` |
+| 远海蓝度 / 海天分界 | `WaterFog` 的 `1.15`（雾强）、`seaHaze` 的 `lerp(…, 0.62)` |
+| 掠射角发白程度 | `seaRefl = lerp(base*1.18, skyRefl, 0.34)` 与 `reflectivity * 0.58` |
+| 格网最远可见 | `latticeFade` 的 `smoothstep(420, 900, viewDist)` |
 
 ### 下一步（M5b）
 TAA（Halton 抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）→ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）→ 地形细节法线；随后 M6 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数）。
