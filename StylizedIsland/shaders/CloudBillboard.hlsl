@@ -4,7 +4,8 @@
 //   · 9 个圆形云团的并集（metaball 密度场）→ 圆润的积云轮廓
 //   · 只用低频域扭曲让圆保持"圆"的同时略微不规则，避免锯齿碎边
 //   · 云底沿水平线压平（积云平底）
-//   · 由密度场梯度求伪法线，按固定上方光源切两阶 Cel：白亮顶 / 淡蓝紫底
+//   · 亮白主体 + 底部淡蓝紫阴影带：受光量由"云内高度 + 梯度伪法线"合成，
+//     交界随团块起伏，不再是"白边蓝芯"的贴片感
 // 注意：与 Sky.hlsl 的云穹是两层——云穹负责天际线远景，本 Pass 负责有视差的近景云团。
 // ─────────────────────────────────────────────────────────────
 #include "common/SharedTypes.h"
@@ -79,31 +80,34 @@ float4 PSMain(PSInput input) : SV_Target {
     const float wv = Fbm2(q * 1.15f + flow + float2(7.9f, 0.0f), 2) - 0.5f;
     const float2 qw = q + float2(wo * 0.14f, wv * 0.10f);
 
-    // 密度 → 覆盖；云底压平；quad 四边强制淡出，避免被矩形裁出直边
+    // 密度 → 覆盖；用屏幕空间导数把轮廓过渡收窄到约 1 像素（边缘干净不毛糙）
     const float dens = PuffField(qw, input.seed);
-    const float body = smoothstep(0.34f, 0.44f, dens);
-    const float baseCut = smoothstep(-0.50f, -0.36f, q.y);
-    const float border = 1.0f - smoothstep(0.94f, 1.0f, max(abs(q.x), abs(q.y)));
+    const float aa = max(fwidth(dens), 0.006f);
+    const float body = smoothstep(0.36f - aa, 0.36f + aa, dens);
+    const float baseCut = smoothstep(-0.50f, -0.36f, q.y);   // 云底压平（积云特征）
+    const float border = 1.0f - smoothstep(0.94f, 1.0f, max(abs(q.x), abs(q.y)));  // 防 quad 裁切
     const float alpha = body * baseCut * border;
     if (alpha < 0.004f) discard;
 
-    // 伪法线：密度场梯度指向云体内部，取反得到朝外的圆润法线（z 分量控制体积感）
+    // 密度场梯度：反号即云团朝外的伪法线（x/y 分量）
     const float e = 0.06f;
-    const float gx = PuffField(qw + float2(e, 0.0f), input.seed) - PuffField(qw - float2(e, 0.0f), input.seed);
-    const float gy = PuffField(qw + float2(0.0f, e), input.seed) - PuffField(qw - float2(0.0f, e), input.seed);
-    const float3 N = normalize(float3(-gx, -gy, 0.11f));
-    float3 L = normalize(float3(-0.28f, 0.72f, 0.46f));  // 上方偏左的固定主光
+    const float gradX = -(PuffField(qw + float2(e, 0.0f), input.seed) - PuffField(qw - float2(e, 0.0f), input.seed));
+    const float gradY = -(PuffField(qw + float2(0.0f, e), input.seed) - PuffField(qw - float2(0.0f, e), input.seed));
 
-    // 两阶 Cel：受光面亮白，背光面淡蓝紫；用窄 smoothstep 保持干净的块面交界
-    const float ndl = dot(N, L);
-    const float lit = smoothstep(0.40f, 0.52f, ndl);
-    const float3 cBot = float3(0.70f, 0.79f, 0.95f);
-    const float3 cTop = float3(1.0f, 0.995f, 0.985f);
-    float3 col = lerp(cBot, cTop, lit);
-    col *= 0.94f + 0.06f * saturate(q.y * 1.2f + 0.5f);  // 云底略压冷
+    // 积云明暗：亮白主体 + 底部一条淡蓝紫阴影带。
+    // 用"云内高度 + 朝上的鼓面"合成受光量：上部蓬松团全部受光，底缘和朝下的面落入阴影；
+    // 交界随团块起伏自然弯曲。只靠伪法线的话云体内部会整片翻成背光，像一块蓝色贴片。
+    const float litField = qw.y + 0.42f * gradY - 0.06f * gradX;
+    const float lit = smoothstep(-0.20f, -0.06f, litField);
+    const float3 cBot = float3(0.68f, 0.78f, 0.95f);    // 云底：淡蓝紫
+    const float3 cMid = float3(0.88f, 0.925f, 0.985f);  // 过渡：微蓝的白
+    const float3 cTop = float3(1.0f, 0.995f, 0.985f);   // 受光主体：亮白
+    float3 col = lit < 0.5f ? lerp(cBot, cMid, lit * 2.0f) : lerp(cMid, cTop, lit * 2.0f - 1.0f);
 
-    // 受光最亮处一点暖阳色
-    col += gFrame.sunColor.rgb * smoothstep(0.75f, 0.95f, saturate(ndl)) * 0.07f;
+    // 朝主光鼓起的团块略提亮并带一点暖阳色，保持体积感
+    const float bulge = saturate(0.5f + 1.6f * (gradY * 0.72f - gradX * 0.28f));
+    col *= 0.965f + 0.045f * bulge;
+    col += gFrame.sunColor.rgb * smoothstep(0.55f, 0.95f, bulge) * 0.05f;
 
     // 距离雾：融进地平线，避免远处云团过"实"
     col = lerp(col, gFrame.skyHorizon.rgb, saturate(input.fog));

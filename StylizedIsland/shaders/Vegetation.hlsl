@@ -93,8 +93,11 @@ float4 PSMain(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target {
     const float3 rampCol = SampleRamp(gRamp, gPointClamp, saturate(input.uv.y), row);
     float3 albedo = rampCol * input.color.rgb;
 
-    // 实例色相抖动：偏青 ↔ 偏黄
-    albedo *= lerp(float3(0.94f, 1.00f, 0.96f), float3(1.06f, 1.02f, 0.88f), saturate(input.tint));
+    // 实例色相抖动：偏青 ↔ 偏黄（草的色相变化收一半，避免整片草地变成黄点）
+    const float tintT = saturate(input.tint) * (isGrass ? 0.5f : 1.0f);
+    albedo *= lerp(float3(0.94f, 1.00f, 0.96f), float3(1.06f, 1.02f, 0.88f), tintT);
+    // 草：整体压一点亮度，让草簇读作草地纹理而不是一粒粒亮点
+    if (isGrass) albedo *= 0.90f;
 
     // 树冠：低频斑块打破平涂（频率低，远处不闪）
     if (isCanopy) {
@@ -110,11 +113,11 @@ float4 PSMain(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target {
     const float roughness = isRock ? 0.55f : (isGrass ? 0.92f : 0.80f);
     float3 color = StylizedShade(albedo, N, V, shadow, roughness, 0.50f, gRamp, gPointClamp);
 
-    // 草：视线朝太阳时的透光补色（逆光草地发亮）
+    // 草：视线朝太阳时的透光补色（逆光草地发亮；强度已收敛，避免远处草尖过曝成白点）
     if (isGrass) {
         const float3 sun = gFrame.sunColor.rgb * gFrame.sunDirection.w;
         const float back = saturate(dot(-V, gFrame.sunDirection.xyz));
-        color += albedo * sun * (back * back * 0.55f) * shadow;
+        color += albedo * sun * (back * back * 0.34f) * shadow;
     }
 
     color = ApplyFog(color, input.worldPos);

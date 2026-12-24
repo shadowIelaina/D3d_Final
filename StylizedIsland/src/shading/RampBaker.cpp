@@ -59,10 +59,10 @@ void RampBaker::BuildPixels(uint8_t* rgba) {
                     WritePixel(p, r, g, b);
                     break;
                 }
-                case 2: {  // 草地纵向：底部青绿 → 顶部亮黄绿
-                    float r = Lerp(0.20f, 0.78f, t);
-                    float g = Lerp(0.52f, 0.90f, t);
-                    float b = Lerp(0.28f, 0.36f, t);
+                case 2: {  // 草地纵向：底部青绿 → 顶部亮黄绿（顶部不过亮，远看是草地纹理而非一粒粒亮点）
+                    float r = Lerp(0.16f, 0.58f, t);
+                    float g = Lerp(0.44f, 0.78f, t);
+                    float b = Lerp(0.24f, 0.30f, t);
                     WritePixel(p, r, g, b);
                     break;
                 }
@@ -70,14 +70,14 @@ void RampBaker::BuildPixels(uint8_t* rgba) {
                     WritePixel(p, Lerp(0.74f, 0.97f, t), Lerp(0.66f, 0.90f, t), Lerp(0.48f, 0.74f, t));
                     break;
                 }
-                case 4: {  // 岩石（冷灰紫，越亮越白）
-                    float v = Lerp(0.30f, 0.72f, t);
-                    WritePixel(p, v * 0.96f, v * 0.97f, v * 1.10f);
+                case 4: {  // 岩石（暖浅灰，越亮越白；与 Terrain.hlsl 的岩崖色同一色系，不再发蓝发紫）
+                    float v = Lerp(0.42f, 0.80f, t);
+                    WritePixel(p, v * 0.99f, v * 0.97f, v * 0.95f);
                     break;
                 }
-                case 5: {  // 岩崖（更暗、更偏蓝）
-                    float v = Lerp(0.24f, 0.58f, t);
-                    WritePixel(p, v * 0.90f, v * 0.93f, v * 1.12f);
+                case 5: {  // 岩崖（略深一点的暖灰）
+                    float v = Lerp(0.34f, 0.70f, t);
+                    WritePixel(p, v * 0.98f, v * 0.95f, v * 0.93f);
                     break;
                 }
                 case 6: {  // 树冠：底部青绿 → 顶部亮黄绿

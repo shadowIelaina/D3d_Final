@@ -57,11 +57,11 @@ float4 PSMain(PSInput input) : SV_Target {
     grass = lerp(grass, float3(0.76f, 0.85f, 0.38f), mottBig * 0.22f);
     grass *= 0.96f + 0.08f * mott;
 
-    // 沙滩：米白偏暖，靠近水线更亮
-    float3 sand = lerp(float3(0.92f, 0.85f, 0.67f), float3(0.80f, 0.72f, 0.54f), mott * 0.55f);
+    // 沙滩：暖米白，靠近水线更亮（饱和度略高，落在阴影阶里也还是沙色而不是灰泥）
+    float3 sand = lerp(float3(0.99f, 0.87f, 0.62f), float3(0.87f, 0.73f, 0.48f), mott * 0.55f);
 
-    // 岩崖：冷灰紫，朝上的面略亮，但不能白到丢色
-    float3 rock = lerp(float3(0.33f, 0.34f, 0.42f), float3(0.52f, 0.51f, 0.57f), saturate(N.y * 1.7f));
+    // 岩崖：暖浅灰，朝上的面更亮（旧版冷灰紫偏暗，山顶会糊成一块暗斑）
+    float3 rock = lerp(float3(0.52f, 0.50f, 0.50f), float3(0.76f, 0.72f, 0.66f), saturate(N.y * 1.7f));
     rock *= 0.90f + 0.20f * mott;
 
     // 水下礁沙：浅处暖沙，深处透出青绿（M3 会被真实海水覆盖）
