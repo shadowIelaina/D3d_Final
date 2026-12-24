@@ -94,3 +94,19 @@
 - 原因 2（空弹窗）：原书 `IslandTycoonApp::ReadParticleCounts()` 内 `if(mDisplayedRainParticleCount == 0) MessageBox(0,0,0,0);` 的调试弹窗。B 部分把默认雨量 `mRainEmitRate` 设为 0（海岛默认不下雨），粒子数恒为 0，于是每 0.5s 弹一次空框。已删除该行，ImGui 里调高 Rain emit rate 仍可下雨。
 - **给其他人的约定**：任何自己写 `InstanceData` 的地方（C 若用实例化批量画建筑/树），`World` 与 `TexTransform` 都必须 `XMStoreFloat4x4(..., XMMatrixTranspose(...))`。
 - 修复后重新编译通过（`bin/IslandTycoon_debug64.exe`）。
+
+## 2026-12-24 · 修复 Debug 构建启动即弹 `HR Failed`（缺 D3D12 调试层，`Common/d3dApp.cpp`，共享库例外改动）
+
+- 现象：双击启动立即弹出 `HR Failed`：`D3D12GetDebugInterface(IID_PPV_ARGS(&debugController0)) failed in Common\d3dApp.cpp; line 430; error: 应用程序要求的操作依赖于已缺失或不匹配的 SDK 组件。`
+- 原因：Debug 构建在 `D3DApp::InitDirect3D()` 里无条件启用 D3D12 调试层；调试层属于 Windows 可选组件「图形工具 / Graphics Tools」，本机 `C:\Windows\System32\d3d12SDKLayers.dll` 不存在，`D3D12GetDebugInterface` 返回 `DXGI_ERROR_SDK_COMPONENT_MISSING`（同一原因下 `DXGI_CREATE_FACTORY_DEBUG` 创建工厂也会失败）。
+- 修复：把调试层改为容错——`D3D12GetDebugInterface` 成功才 `EnableDebugLayer()` 并设置 `DXGI_CREATE_FACTORY_DEBUG`，失败则跳过、正常以非调试层运行；不影响渲染与帧同步逻辑。这是继 `d3dUtil.cpp` DXC PDB 容错之后第二处允许改 `Common/` 的地方，对所有 Demo 无害。
+- 若需要调试层校验（可选，需管理员权限）：`DISM /Online /Add-Capability /CapabilityName:Tools.Graphics.DirectX~~~~0.0.1.0`，或「设置 → 应用 → 可选功能 → 添加 → 图形工具」。
+- 修复后已重新编译并实机启动验证通过（窗口正常显示、FPS 正常）。
+
+## 2026-12-24 · 仓库瘦身：未使用素材移至桌面 `d3d素材`（保留可运行最小集）
+
+- 目的：只保留 IslandTycoon 编译与运行必需的文件，其余「素材」移出仓库（移动而非删除，随时可拷回）。
+- 已移走（共约 495 MB / 375 项）：`Demos/` 下除 `IslandTycoon` 外的全部 35 个原书 Demo、整个 `Models/`（工程已不用 m3d/skull，LoadGeometry 用 MeshGen）、`Textures/` 中未被 `TextureLib::Init` 引用的 78 个贴图/原始图（多张 25MB 立方体图、head/jacket/pants 角色贴图、terrain 的 jpg/png/bmp 与 heightmap2049/4097 等）、`Shaders/` 中未被 `ShaderLib::Init` 编译的 10 个 hlsl（Basic*/BezierTessellation/Blur/TreeSprite/VecAdd/WaveSim）。
+- 保留的硬依赖：`Common/`、`External/`、`Demos/IslandTycoon/`（含 packages）、`Shaders/` 的 21 个被编译/被 include 的 hlsl、`Textures/` 的 53 个 TextureLib 强制加载贴图 + `smoke.dds`（文档中列为可用素材，故特意保留）、`bin/`。
+- **给其他人的约定**：① `TextureLib::Init` 对清单内每个贴图都 `ThrowIfFailed`，缺文件必崩，不要随意删 `Textures/`；② 想用被移走的素材（如 `Models/*.m3d`、额外立方体图、`smoke.dds` 之外的贴图）就从桌面 `d3d素材` 按原相对路径拷回；③ 新增贴图/着色器仍走 `TextureLib::AddTexture` / `ShaderLib::AddShader`，不要改 `Common/`。
+- 验证：移动后重新编译通过，`bin\IslandTycoon_debug64.exe` 实机启动正常（FPS ~2000）。

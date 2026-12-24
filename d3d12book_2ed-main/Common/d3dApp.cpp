@@ -422,14 +422,21 @@ bool D3DApp::InitDirect3D()
 	UINT factoryFlags = 0;
 
 #if defined(DEBUG) || defined(_DEBUG) 
-	factoryFlags = DXGI_CREATE_FACTORY_DEBUG;
-
-	// Enable the D3D12 debug layer.
+	// The D3D12 debug layer is an optional Windows feature ("Graphics Tools").
+	// If it is not installed, D3D12GetDebugInterface returns DXGI_ERROR_SDK_COMPONENT_MISSING
+	// and CreateDXGIFactory2 with DXGI_CREATE_FACTORY_DEBUG would fail as well, so the
+	// debug layer and the debug factory flag are enabled only when both are available.
 	ComPtr<ID3D12Debug> debugController0;
-	ComPtr<ID3D12Debug1> debugController1;
-	ThrowIfFailed(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController0)));
-	ThrowIfFailed(debugController0->QueryInterface(IID_PPV_ARGS(&debugController1)));
-	debugController1->EnableDebugLayer();
+	if(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController0))))
+	{
+		ComPtr<ID3D12Debug1> debugController1;
+		if(SUCCEEDED(debugController0->QueryInterface(IID_PPV_ARGS(&debugController1))))
+			debugController1->EnableDebugLayer();
+		else
+			debugController0->EnableDebugLayer();
+
+		factoryFlags = DXGI_CREATE_FACTORY_DEBUG;
+	}
 	//debugController1->SetEnableGPUBasedValidation(true);
 #endif
 
