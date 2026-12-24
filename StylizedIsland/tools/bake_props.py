@@ -19,7 +19,7 @@
     u32  vertexCount
     u32  indexCount
     f32  bboxMin[3], bboxMax[3]           (烘焙后坐标：底面 y=0，XZ 包围盒中心在原点)
-    vertex[vertexCount]                   (48B: pos3 nrm3 color4 extra2 + pad2)
+    vertex[vertexCount]                   (48B: pos3 nrm3 color4 extra2 = 12 个 f32)
     u32  index[indexCount]
 
 顶点布局（与 src/scene/Props.h 的 PropVertex 一致）：
@@ -30,6 +30,7 @@
 """
 import argparse
 import json
+import math
 import os
 import struct
 import sys
@@ -71,6 +72,8 @@ PROPS = [
     ("farmhouse_a", "SakuraRally_MIT/assets/models/props/farmhouse_a.glb", 1.0),
     # 木拱桥（Quaternius · CC0，纯色材质）
     ("small_bridge", "CC0_PolyPizza_Quaternius/small_bridge.glb", 1.0),
+    # 小帆船：没有现成素材，按《风之杖》红船白帆的印象程序化自建（见 build_boat）
+    ("boat", "@procedural:boat", 1.0),
 ]
 
 # 材质名 → 粗糙度（未列出的用 0.82）。高光块只对金属/水面类略微可见，其余基本哑光。
@@ -311,6 +314,234 @@ def bake_prop(path, scale=1.0):
     return out, indices, stats
 
 
+# ── 程序化道具：小帆船（对标《塞尔达：风之杖》红船白帆的圆润小船）──────────────
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _unit(a):
+    l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) ** 0.5
+    if l < 1e-12:
+        return (0.0, 1.0, 0.0)
+    return (a[0] / l, a[1] / l, a[2] / l)
+
+
+class _Builder:
+    """平直着色的多边形累加器：每个面独立顶点，法线由绕序决定，hint 用来保证朝外。"""
+
+    def __init__(self):
+        self.verts = []
+        self.idx = []
+
+    def poly(self, pts, col, rough=0.82, em=0.0, hint=None):
+        n = _unit(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0])))
+        if hint is not None and _dot(n, hint) < 0.0:
+            pts = list(reversed(pts))
+            n = (-n[0], -n[1], -n[2])
+        base = len(self.verts)
+        for p in pts:
+            self.verts.append((tuple(p), n, (col[0], col[1], col[2], 0.0), (rough, em)))
+        for k in range(1, len(pts) - 1):
+            self.idx.extend((base, base + k, base + k + 1))
+
+    def quad(self, a, b, c, d, col, rough=0.82, em=0.0, hint=None):
+        self.poly([a, b, c, d], col, rough, em, hint)
+
+    def tube(self, p0, p1, r0, r1, sides, col, rough=0.82, em=0.0):
+        """两点之间的低边数圆管（桅杆/横杆/角）。"""
+        axis = _unit(_sub(p1, p0))
+        ref = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
+        u = _unit(_cross(axis, ref))
+        v = _unit(_cross(axis, u))
+        ring0, ring1 = [], []
+        for i in range(sides):
+            a = 2.0 * 3.14159265 * i / sides
+            dirv = (u[0] * math.cos(a) + v[0] * math.sin(a),
+                    u[1] * math.cos(a) + v[1] * math.sin(a),
+                    u[2] * math.cos(a) + v[2] * math.sin(a))
+            ring0.append((p0[0] + dirv[0] * r0, p0[1] + dirv[1] * r0, p0[2] + dirv[2] * r0))
+            ring1.append((p1[0] + dirv[0] * r1, p1[1] + dirv[1] * r1, p1[2] + dirv[2] * r1))
+        mid = (0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), 0.5 * (p0[2] + p1[2]))
+        for i in range(sides):
+            j = (i + 1) % sides
+            c = (0.25 * (ring0[i][0] + ring0[j][0] + ring1[i][0] + ring1[j][0]) - mid[0],
+                 0.25 * (ring0[i][1] + ring0[j][1] + ring1[i][1] + ring1[j][1]) - mid[1],
+                 0.25 * (ring0[i][2] + ring0[j][2] + ring1[i][2] + ring1[j][2]) - mid[2])
+            self.quad(ring0[i], ring0[j], ring1[j], ring1[i], col, rough, em, hint=c)
+        self.poly(ring1, col, rough, em, hint=axis)
+        self.poly(list(reversed(ring0)), col, rough, em, hint=(-axis[0], -axis[1], -axis[2]))
+
+
+def build_boat():
+    """小帆船：红色圆润船壳 + 金色舷边 + 龙头船首 + 桅杆 + 鼓起的白帆（红徽）+ 船桨。
+    局部坐标：+x 船首，+y 向上，z 左右；烘焙后统一重定位（底面 y=0、XZ 居中）。"""
+    B = _Builder()
+    RED = (0.68, 0.12, 0.09)
+    RED_DARK = (0.50, 0.08, 0.07)
+    TRIM = (0.86, 0.66, 0.26)
+    WOOD = (0.54, 0.37, 0.19)
+    WOOD_DARK = (0.30, 0.18, 0.11)
+    WHITE = (0.95, 0.93, 0.87)
+    SAIL_RED = (0.76, 0.13, 0.10)
+    INK = (0.10, 0.09, 0.11)
+
+    # 船体截面：(x, 半宽, 龙骨 y, 舷顶 y)
+    secs = [
+        (-1.95, 0.50, 0.22, 1.04),
+        (-1.50, 0.78, 0.09, 1.00),
+        (-0.80, 0.93, 0.02, 0.98),
+        (0.00, 0.96, 0.00, 1.01),
+        (0.70, 0.87, 0.03, 1.08),
+        (1.30, 0.63, 0.11, 1.18),
+        (1.72, 0.36, 0.21, 1.30),
+        (1.98, 0.13, 0.31, 1.38),
+    ]
+
+    def ring(x, w, keel, sheer):
+        return {
+            "bc": (x, keel, 0.0),
+            "cl": (x, keel + 0.15, -w * 0.80),
+            "tl": (x, sheer - 0.13, -w * 0.96),
+            "gl": (x, sheer, -w),
+            "gr": (x, sheer, w),
+            "tr": (x, sheer - 0.13, w * 0.96),
+            "cr": (x, keel + 0.15, w * 0.80),
+            "dl": (x, sheer - 0.14, -w * 0.80),
+            "dr": (x, sheer - 0.14, w * 0.80),
+        }
+
+    rings = [ring(*s) for s in secs]
+    for i in range(len(rings) - 1):
+        a, b = rings[i], rings[i + 1]
+        # 船底
+        B.quad(a["bc"], a["cl"], b["cl"], b["bc"], RED, hint=(0, -1, -0.2))
+        B.quad(a["bc"], b["bc"], b["cr"], a["cr"], RED, hint=(0, -1, 0.2))
+        # 舷侧下段（红）
+        B.quad(a["cl"], a["tl"], b["tl"], b["cl"], RED, hint=(0, 0.15, -1))
+        B.quad(a["cr"], b["cr"], b["tr"], a["tr"], RED, hint=(0, 0.15, 1))
+        # 舷边金边
+        B.quad(a["tl"], a["gl"], b["gl"], b["tl"], TRIM, hint=(0, 0.35, -1))
+        B.quad(a["tr"], b["tr"], b["gr"], a["gr"], TRIM, hint=(0, 0.35, 1))
+        # 舷内壁（金边到甲板，深红内衬）
+        B.quad(a["gl"], a["dl"], b["dl"], b["gl"], RED_DARK, hint=(0, 0, 1))
+        B.quad(a["gr"], b["gr"], b["dr"], a["dr"], RED_DARK, hint=(0, 0, -1))
+        # 甲板
+        B.quad(a["dl"], a["dr"], b["dr"], b["dl"], WOOD, hint=(0, 1, 0))
+
+    # 船尾封板 / 船首小封板
+    s0, s1 = rings[0], rings[-1]
+    B.poly([s0["bc"], s0["cl"], s0["tl"], s0["gl"], s0["gr"], s0["tr"], s0["cr"]], RED_DARK, hint=(-1, 0, 0))
+    B.poly([s1["bc"], s1["cl"], s1["tl"], s1["gl"], s1["gr"], s1["tr"], s1["cr"]], RED_DARK, hint=(1, 0, 0))
+
+    # 船首龙头：低模球头 + 方吻 + 白眼 + 两只金角
+    def blob(center, radii, col, seg=6, rings_n=4):
+        pts = []
+        for r in range(rings_n + 1):
+            phi = 3.14159265 * r / rings_n
+            row = []
+            for s in range(seg):
+                th = 2.0 * 3.14159265 * s / seg
+                row.append((center[0] + radii[0] * math.sin(phi) * math.cos(th),
+                            center[1] + radii[1] * math.cos(phi),
+                            center[2] + radii[2] * math.sin(phi) * math.sin(th)))
+            pts.append(row)
+        for r in range(rings_n):
+            for s in range(seg):
+                s2 = (s + 1) % seg
+                p0, p1, p2, p3 = pts[r][s], pts[r][s2], pts[r + 1][s2], pts[r + 1][s]
+                if r == 0:
+                    B.poly([p0, p2, p3], col, hint=_sub(p3, center))
+                elif r == rings_n - 1:
+                    B.poly([p0, p1, p2], col, hint=_sub(p0, center))
+                else:
+                    mid = (0.25 * (p0[0] + p1[0] + p2[0] + p3[0]) - center[0],
+                           0.25 * (p0[1] + p1[1] + p2[1] + p3[1]) - center[1],
+                           0.25 * (p0[2] + p1[2] + p2[2] + p3[2]) - center[2])
+                    B.quad(p0, p1, p2, p3, col, hint=mid)
+
+    head = (2.00, 1.30, 0.0)
+    blob(head, (0.44, 0.37, 0.33), RED, seg=7, rings_n=4)
+    # 吻部（四棱台）
+    fb = [(2.24, 1.14, -0.20), (2.24, 1.38, -0.20), (2.24, 1.38, 0.20), (2.24, 1.14, 0.20)]
+    ff = [(2.62, 1.19, -0.12), (2.62, 1.33, -0.12), (2.62, 1.33, 0.12), (2.62, 1.19, 0.12)]
+    B.quad(fb[0], fb[1], ff[1], ff[0], RED, hint=(0, 0, -1))
+    B.quad(fb[1], fb[2], ff[2], ff[1], RED, hint=(0, 1, 0))
+    B.quad(fb[2], fb[3], ff[3], ff[2], RED, hint=(0, 0, 1))
+    B.quad(fb[3], fb[0], ff[0], ff[3], RED_DARK, hint=(0, -1, 0))
+    B.quad(ff[0], ff[1], ff[2], ff[3], RED_DARK, hint=(1, 0, 0))
+    # 白眼（两侧各一块，略凸出）
+    for sgn in (-1.0, 1.0):
+        z = sgn * 0.265
+        e = [(2.06, 1.40, z), (2.06, 1.54, z), (2.24, 1.54, z + sgn * 0.02), (2.24, 1.40, z + sgn * 0.02)]
+        B.quad(e[0], e[1], e[2], e[3], WHITE, hint=(0, 0, sgn))
+        p = [(2.11, 1.43, z + sgn * 0.015), (2.11, 1.51, z + sgn * 0.015),
+             (2.19, 1.51, z + sgn * 0.025), (2.19, 1.43, z + sgn * 0.025)]
+        B.quad(p[0], p[1], p[2], p[3], INK, hint=(0, 0, sgn))
+    # 金角（后掠）
+    B.tube((1.88, 1.50, -0.17), (1.64, 1.86, -0.24), 0.065, 0.012, 4, TRIM)
+    B.tube((1.88, 1.50, 0.17), (1.64, 1.86, 0.24), 0.065, 0.012, 4, TRIM)
+
+    # 桅杆 + 横杆
+    B.tube((0.16, 0.92, 0.0), (0.16, 3.58, 0.0), 0.085, 0.055, 6, WOOD_DARK)
+    B.tube((0.16, 3.24, -1.12), (0.16, 3.24, 1.12), 0.05, 0.05, 5, WOOD_DARK)
+
+    # 白帆：6×6 网格，向前鼓起；中心一块红徽
+    nz, ny = 6, 6
+    z0, z1 = -1.02, 1.02
+    y0, y1 = 1.34, 3.18
+
+    def sail_pt(iz, iy):
+        z = z0 + (z1 - z0) * iz / nz
+        y = y0 + (y1 - y0) * iy / ny
+        u = (y - y0) / (y1 - y0)
+        v = z / 1.02
+        bulge = 0.42 * math.sin(3.14159265 * u) * math.cos(0.5 * 3.14159265 * v)
+        return (0.16 + bulge, y, z)
+
+    for iz in range(nz):
+        for iy in range(ny):
+            zc = z0 + (z1 - z0) * (iz + 0.5) / nz
+            yc = y0 + (y1 - y0) * (iy + 0.5) / ny
+            emblem = (abs(zc) <= 0.42 and abs(yc - 2.18) <= 0.42)
+            col = SAIL_RED if emblem else WHITE
+            p0, p1, p2, p3 = sail_pt(iz, iy), sail_pt(iz + 1, iy), sail_pt(iz + 1, iy + 1), sail_pt(iz, iy + 1)
+            B.quad(p0, p1, p2, p3, col, rough=0.92, hint=(1, 0, 0))
+
+    # 船桨（斜插在船尾一侧）
+    B.tube((-1.86, 0.92, 0.34), (-2.48, 0.06, 0.46), 0.045, 0.035, 4, WOOD)
+    B.tube((-2.48, 0.06, 0.46), (-2.74, -0.16, 0.50), 0.035, 0.11, 4, WOOD)
+
+    verts = B.verts
+    idx = B.idx
+
+    lo = [1e30, 1e30, 1e30]
+    hi = [-1e30, -1e30, -1e30]
+    for p, _, _, _ in verts:
+        for k in range(3):
+            lo[k] = min(lo[k], p[k])
+            hi[k] = max(hi[k], p[k])
+    cx = (lo[0] + hi[0]) * 0.5
+    cz = (lo[2] + hi[2]) * 0.5
+    out = []
+    for p, n, c, e in verts:
+        out.append(((p[0] - cx, p[1] - lo[1], p[2] - cz), n, c, e))
+    stats = {
+        "verts": len(out),
+        "tris": len(idx) // 3,
+        "min": [lo[0] - cx, 0.0, lo[2] - cz],
+        "max": [hi[0] - cx, hi[1] - lo[1], hi[2] - cz],
+    }
+    return out, idx, stats
+
+
 def write_binary(out_path, baked):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
@@ -324,8 +555,8 @@ def write_binary(out_path, baked):
             f.write(struct.pack("<6f", *stats["min"], *stats["max"]))
             buf = bytearray()
             for p, n, c, e in verts:
-                buf += struct.pack("<3f3f4f2f2f", p[0], p[1], p[2], n[0], n[1], n[2],
-                                   c[0], c[1], c[2], c[3], e[0], e[1], 0.0, 0.0)
+                buf += struct.pack("<3f3f4f2f", p[0], p[1], p[2], n[0], n[1], n[2],
+                                   c[0], c[1], c[2], c[3], e[0], e[1])
             f.write(buf)
             f.write(struct.pack("<%dI" % len(indices), *indices))
 
@@ -339,6 +570,9 @@ def main():
 
     if args.list:
         for name, rel, scale in PROPS:
+            if rel.startswith("@procedural:"):
+                print("%-16s %-6s %s" % (name, "PROC", rel))
+                continue
             full = os.path.join(args.assets, rel)
             print("%-16s %-6s %s" % (name, "OK" if os.path.exists(full) else "MISSING", rel))
         return 0
@@ -346,6 +580,16 @@ def main():
     baked = []
     total_v = total_t = 0
     for name, rel, scale in PROPS:
+        if rel == "@procedural:boat":
+            verts, indices, stats = build_boat()
+            baked.append((name, verts, indices, stats))
+            total_v += stats["verts"]
+            total_t += stats["tris"]
+            print("%-16s tris=%-5d verts=%-5d  size=(%.2f, %.2f, %.2f)  [procedural]" % (
+                name, stats["tris"], stats["verts"],
+                stats["max"][0] - stats["min"][0], stats["max"][1] - stats["min"][1],
+                stats["max"][2] - stats["min"][2]))
+            continue
         full = os.path.join(args.assets, rel)
         if not os.path.exists(full):
             print("!! missing %s (%s)" % (name, rel))

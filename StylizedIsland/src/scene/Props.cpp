@@ -1,0 +1,714 @@
+#include "scene/Props.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+
+#include "core/Log.h"
+#include "core/Uploader.h"
+#include "scene/Terrain.h"
+#include "scene/Vegetation.h"
+
+using namespace DirectX;
+
+namespace si {
+namespace {
+
+constexpr float kPi = 3.14159265f;
+constexpr float kOutlineWidth = 0.022f;  // 描边基准宽度（米），乘实例 outline 系数与缩放
+
+struct Rng {
+    uint32_t s;
+    explicit Rng(uint32_t seed) : s(seed ? seed : 1u) {}
+    uint32_t Next() {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return s;
+    }
+    float Unit() { return static_cast<float>(Next() & 0xFFFFFFu) / 16777216.0f; }
+    float Range(float a, float b) { return a + (b - a) * Unit(); }
+};
+
+template <typename Fn>
+void ScanGrid(const Terrain& terrain, float radius, float step, Fn&& fn) {
+    for (float z = -radius; z <= radius; z += step) {
+        for (float x = -radius; x <= radius; x += step) {
+            if (x * x + z * z > radius * radius) continue;
+            const float h = terrain.HeightAt(x, z);
+            fn(x, z, h, terrain.NormalAt(x, z), terrain.SplatAt(x, z));
+        }
+    }
+}
+
+float Dist2D(float ax, float az, float bx, float bz) {
+    const float dx = ax - bx;
+    const float dz = az - bz;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+bool NearVegetation(const Vegetation& veg, float x, float z, float treeR, float bushR, float rockR) {
+    for (const VegetationInstance& t : veg.Instances(VegKind::Tree)) {
+        const float r = treeR * t.scale;
+        const float dx = x - t.position.x, dz = z - t.position.z;
+        if (dx * dx + dz * dz < r * r) return true;
+    }
+    for (const VegetationInstance& b : veg.Instances(VegKind::Bush)) {
+        const float r = bushR * b.scale;
+        const float dx = x - b.position.x, dz = z - b.position.z;
+        if (dx * dx + dz * dz < r * r) return true;
+    }
+    for (const VegetationInstance& k : veg.Instances(VegKind::Rock)) {
+        const float r = rockR * k.scale;
+        const float dx = x - k.position.x, dz = z - k.position.z;
+        if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// ─────────────────────────────────────────────────────────────
+// 读 assets/props.siprop
+// ─────────────────────────────────────────────────────────────
+bool Props::Load(const std::wstring& path) {
+    m_meshes.clear();
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        LogWarn("道具文件打开失败: %ls", path.c_str());
+        return false;
+    }
+
+    char magic[8] = {};
+    in.read(magic, 8);
+    if (!in || std::memcmp(magic, "SIPROP1\n", 8) != 0) {
+        LogWarn("道具文件头不匹配: %ls", path.c_str());
+        return false;
+    }
+    uint32_t version = 0, count = 0;
+    in.read(reinterpret_cast<char*>(&version), 4);
+    in.read(reinterpret_cast<char*>(&count), 4);
+    if (!in || version != 1 || count == 0 || count > 256) {
+        LogWarn("道具文件版本/数量异常: version=%u count=%u", version, count);
+        return false;
+    }
+
+    m_meshes.resize(count);
+    uint32_t totalTris = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        MeshData& m = m_meshes[i];
+        uint32_t nameLen = 0;
+        in.read(reinterpret_cast<char*>(&nameLen), 4);
+        if (!in || nameLen == 0 || nameLen > 64) return false;
+        m.info.name.resize(nameLen);
+        in.read(m.info.name.data(), nameLen);
+
+        uint32_t vc = 0, ic = 0;
+        in.read(reinterpret_cast<char*>(&vc), 4);
+        in.read(reinterpret_cast<char*>(&ic), 4);
+        float bmin[3] = {}, bmax[3] = {};
+        in.read(reinterpret_cast<char*>(bmin), 12);
+        in.read(reinterpret_cast<char*>(bmax), 12);
+        if (!in || vc == 0 || ic == 0 || ic % 3 != 0) return false;
+
+        m.verts.resize(vc);
+        in.read(reinterpret_cast<char*>(m.verts.data()), static_cast<std::streamsize>(vc) * sizeof(PropVertex));
+        m.indices.resize(ic);
+        in.read(reinterpret_cast<char*>(m.indices.data()), static_cast<std::streamsize>(ic) * sizeof(uint32_t));
+        if (!in) return false;
+
+        m.info.bboxMin = XMFLOAT3(bmin[0], bmin[1], bmin[2]);
+        m.info.bboxMax = XMFLOAT3(bmax[0], bmax[1], bmax[2]);
+        m.info.triangleCount = ic / 3;
+        totalTris += m.info.triangleCount;
+    }
+    LogInfo("道具模型就绪：%u 件 / %u 三角（%ls）", count, totalTris, path.c_str());
+    return true;
+}
+
+int Props::FindMesh(const char* name) const {
+    for (uint32_t i = 0; i < m_meshes.size(); ++i) {
+        if (m_meshes[i].info.name == name) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+uint32_t Props::InstanceTotal() const {
+    uint32_t n = 0;
+    for (const MeshData& m : m_meshes) n += static_cast<uint32_t>(m.instances.size());
+    return n;
+}
+
+uint32_t Props::ActiveMeshCount() const {
+    uint32_t n = 0;
+    for (const MeshData& m : m_meshes) {
+        if (!m.instances.empty()) ++n;
+    }
+    return n;
+}
+
+uint32_t Props::OutlineMeshCount() const {
+    uint32_t n = 0;
+    for (const MeshData& m : m_meshes) {
+        if (!m.instances.empty() && m.info.outlineUsed) ++n;
+    }
+    return n;
+}
+
+void Props::AddInstance(uint32_t meshIndex, const PropInstance& inst) {
+    MeshData& m = m_meshes[meshIndex];
+    m.instances.push_back(inst);
+    m.info.instanceCount = static_cast<uint32_t>(m.instances.size());
+}
+
+void Props::BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength) {
+    constexpr int N = 3;  // 3×3 网格贴合地形起伏
+    const uint32_t base = static_cast<uint32_t>(m_contactVerts.size());
+    for (int iz = 0; iz < N; ++iz) {
+        for (int ix = 0; ix < N; ++ix) {
+            const float u = -1.0f + 2.0f * static_cast<float>(ix) / static_cast<float>(N - 1);
+            const float v = -1.0f + 2.0f * static_cast<float>(iz) / static_cast<float>(N - 1);
+            const float px = x + u * radius;
+            const float pz = z + v * radius;
+            ContactVertex cv{};
+            cv.position = XMFLOAT3(px, terrain.HeightAt(px, pz) + 0.07f, pz);
+            cv.uv = XMFLOAT2(u, v);
+            cv.strength = strength;
+            cv.pad = 0.0f;
+            m_contactVerts.push_back(cv);
+        }
+    }
+    for (int iz = 0; iz < N - 1; ++iz) {
+        for (int ix = 0; ix < N - 1; ++ix) {
+            const uint32_t a = base + static_cast<uint32_t>(iz * N + ix);
+            const uint32_t b = a + 1;
+            const uint32_t c = a + static_cast<uint32_t>(N);
+            const uint32_t d = c + 1;
+            m_contactIndices.push_back(a);
+            m_contactIndices.push_back(b);
+            m_contactIndices.push_back(c);
+            m_contactIndices.push_back(b);
+            m_contactIndices.push_back(d);
+            m_contactIndices.push_back(c);
+        }
+    }
+    ++m_contactCount;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 摆放：按地形规则 + 植被避让，所有落点都由地形高度场决定
+// ─────────────────────────────────────────────────────────────
+void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed) {
+    for (MeshData& m : m_meshes) {
+        m.instances.clear();
+        m.info.instanceCount = 0;
+        m.info.outlineUsed = false;
+    }
+    m_contactVerts.clear();
+    m_contactIndices.clear();
+    m_contactCount = 0;
+    m_boatCount = 0;
+    m_triangleCount = 0;
+    m_outlineTris = 0;
+    if (m_meshes.empty()) return;
+
+    Rng rng(seed ^ 0x5EED1234u);
+    struct Anchor {
+        float x, z, r;
+    };
+    std::vector<Anchor> anchors;
+    auto freeOfAnchors = [&](float x, float z, float r) {
+        for (const Anchor& a : anchors) {
+            if (Dist2D(x, z, a.x, a.z) < a.r + r) return false;
+        }
+        return true;
+    };
+
+    const int iToriiL = FindMesh("torii_large");
+    const int iLantern = FindMesh("stone_lantern");
+    const int iBench = FindMesh("bench");
+    const int iWell = FindMesh("water_well");
+    const int iHokora = FindMesh("hokora");
+    const int iJizo = FindMesh("jizo");
+    const int iSakura = FindMesh("sakura_a");
+    const int iBridge = FindMesh("small_bridge");
+    const int iFence = FindMesh("fence_wood");
+    const int iWall = FindMesh("stone_wall");
+    const int iLog = FindMesh("log");
+    const int iReeds = FindMesh("reeds");
+    const int iBamboo = FindMesh("bamboo_clump");
+    const int iBoat = FindMesh("boat");
+
+    // 通用落点：高度取地形高度（可加下沉量），随机朝向/缩放/明度
+    auto placeAt = [&](int mesh, float x, float z, float yaw, float scale, float sink, float outline,
+                       float sway, float bob, float contactStrength, float contactRadiusScale) {
+        if (mesh < 0) return;
+        const uint32_t mi = static_cast<uint32_t>(mesh);
+        const MeshData& m = m_meshes[mi];
+        PropInstance inst{};
+        inst.position = XMFLOAT3(x, terrain.HeightAt(x, z) - sink, z);
+        inst.yaw = yaw;
+        inst.scale = scale;
+        inst.bob = bob;
+        inst.sway = sway;
+        inst.tint = rng.Unit();
+        inst.outline = outline;
+        AddInstance(mi, inst);
+
+        if (contactStrength > 0.0f) {
+            const float w = m.info.bboxMax.x - m.info.bboxMin.x;
+            const float d = m.info.bboxMax.z - m.info.bboxMin.z;
+            const float r = std::clamp(0.5f * std::max(w, d) * scale * contactRadiusScale, 0.35f, 2.4f);
+            BuildContactMesh(terrain, x, z, r, contactStrength);
+        }
+    };
+
+    // ── 1) 鸟居：山脊上的平坦草地（尽量高、尽量平） ──
+    float toriiX = 0.0f, toriiZ = 0.0f, toriiYaw = 0.0f;
+    bool hasTorii = false;
+    if (iToriiL >= 0) {
+        float bestScore = -1e30f;
+        float bx = 0.0f, bz = 0.0f;
+        ScanGrid(terrain, 95.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+            if (h < 20.0f || n.y < 0.93f || sp.z < 0.35f) return;
+            const float score = h + 14.0f * n.y + 4.0f * sp.z - 0.002f * (x * x + z * z);
+            if (score > bestScore) {
+                bestScore = score;
+                bx = x;
+                bz = z;
+            }
+        });
+        if (bestScore > -1e29f) {
+            hasTorii = true;
+            toriiX = bx;
+            toriiZ = bz;
+            // 朝向默认机位方向（相机在 yaw≈0.63 rad 方位上），local +z → (sin, cos)
+            toriiYaw = 0.63f + kPi;
+            placeAt(iToriiL, toriiX, toriiZ, toriiYaw, 1.0f, 0.10f, 1.0f, 0.0f, 0.0f, 0.32f, 0.62f);
+            anchors.push_back({toriiX, toriiZ, 5.0f});
+        }
+    }
+
+    const float fwdX = std::sin(toriiYaw), fwdZ = std::cos(toriiYaw);   // 鸟居正面方向
+    const float rightX = std::cos(toriiYaw), rightZ = -std::sin(toriiYaw);
+
+    // 鸟居旁的石灯（左右各一）+ 引道两侧石墙
+    if (hasTorii) {
+        if (iLantern >= 0) {
+            placeAt(iLantern, toriiX + rightX * 3.6f + fwdX * 2.8f, toriiZ + rightZ * 3.6f + fwdZ * 2.8f,
+                    toriiYaw, 0.95f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
+            placeAt(iLantern, toriiX - rightX * 3.6f + fwdX * 2.8f, toriiZ - rightZ * 3.6f + fwdZ * 2.8f,
+                    toriiYaw, 0.95f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
+        }
+        if (iWall >= 0) {
+            placeAt(iWall, toriiX + rightX * 5.6f + fwdX * 3.2f, toriiZ + rightZ * 5.6f + fwdZ * 3.2f,
+                    toriiYaw, 1.0f, 0.12f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+            placeAt(iWall, toriiX - rightX * 5.6f + fwdX * 3.2f, toriiZ - rightZ * 5.6f + fwdZ * 3.2f,
+                    toriiYaw, 1.0f, 0.12f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+        }
+        if (iJizo >= 0) {
+            placeAt(iJizo, toriiX + rightX * 2.0f + fwdX * 5.2f, toriiZ + rightZ * 2.0f + fwdZ * 5.2f,
+                    toriiYaw, 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
+        }
+    }
+
+    // ── 2) 水井：中坡较平的草地空地 ──
+    float wellX = 0.0f, wellZ = 0.0f;
+    bool hasWell = false;
+    if (iWell >= 0) {
+        float bestScore = -1e30f;
+        float bx = 0.0f, bz = 0.0f;
+        ScanGrid(terrain, 78.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+            if (h < 6.0f || h > 18.0f || n.y < 0.965f || sp.z < 0.65f) return;
+            if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 16.0f) return;
+            if (!freeOfAnchors(x, z, 4.0f)) return;
+            if (NearVegetation(vegetation, x, z, 4.6f, 2.2f, 1.8f)) return;
+            const float score = 12.0f * n.y + 5.0f * sp.z - 0.35f * std::fabs(h - 11.0f) - 0.01f * (x * x + z * z);
+            if (score > bestScore) {
+                bestScore = score;
+                bx = x;
+                bz = z;
+            }
+        });
+        if (bestScore > -1e29f) {
+            hasWell = true;
+            wellX = bx;
+            wellZ = bz;
+            placeAt(iWell, wellX, wellZ, rng.Range(0.0f, 2.0f * kPi), 1.0f, 0.06f, 1.0f, 0.0f, 0.0f, 0.30f, 0.60f);
+            anchors.push_back({wellX, wellZ, 3.2f});
+
+            if (iHokora >= 0) {
+                // 小祠放在水井旁较平的一侧，面向水井
+                float bestNy = -1.0f, hx = wellX, hz = wellZ;
+                for (int k = 0; k < 12; ++k) {
+                    const float a = 2.0f * kPi * k / 12.0f;
+                    const float cx = wellX + std::cos(a) * 3.8f;
+                    const float cz = wellZ + std::sin(a) * 3.8f;
+                    const float ny = terrain.NormalAt(cx, cz).y;
+                    if (terrain.HeightAt(cx, cz) > 2.0f && ny > bestNy &&
+                        !NearVegetation(vegetation, cx, cz, 2.6f, 1.6f, 1.2f)) {
+                        bestNy = ny;
+                        hx = cx;
+                        hz = cz;
+                    }
+                }
+                const float yaw = std::atan2(wellX - hx, wellZ - hz);  // local +z 朝向水井
+                placeAt(iHokora, hx, hz, yaw, 1.0f, 0.06f, 1.0f, 0.0f, 0.0f, 0.28f, 0.60f);
+                anchors.push_back({hx, hz, 2.0f});
+                if (iLantern >= 0) {
+                    placeAt(iLantern, wellX + std::cos(yaw) * 2.9f, wellZ - std::sin(yaw) * 2.9f, yaw, 0.9f, 0.05f, 1.0f,
+                            0.0f, 0.0f, 0.24f, 0.55f);
+                }
+            }
+            if (iFence >= 0) {
+                // 水井后方一小段木栅栏（两段相接）
+                const float fx = wellX - std::cos(0.6f) * 3.4f;
+                const float fz = wellZ - std::sin(0.6f) * 3.4f;
+                const float px = -std::sin(0.6f), pz = std::cos(0.6f);  // 栅栏走向（local +x → (cos yaw, -sin yaw)）
+                const float yaw = std::atan2(-pz, px);
+                placeAt(iFence, fx - px * 1.03f, fz - pz * 1.03f, yaw, 1.0f, 0.06f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
+                placeAt(iFence, fx + px * 1.03f, fz + pz * 1.03f, yaw, 1.0f, 0.06f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
+            }
+        }
+    }
+
+    // ── 3) 长椅 ×2：沙滩上缘的草坡，面朝大海（下坡方向） ──
+    float benchX[2] = {}, benchZ[2] = {}, benchYaw[2] = {};
+    int benchCount = 0;
+    if (iBench >= 0) {
+        for (int pass = 0; pass < 2; ++pass) {
+            float bestScore = -1e30f;
+            float bx = 0.0f, bz = 0.0f;
+            ScanGrid(terrain, 172.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+                if (h < 2.0f || h > 4.6f || n.y < 0.86f) return;
+                if (sp.y + sp.z < 0.55f) return;  // 草/沙交界
+                if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 26.0f) return;
+                if (hasWell && Dist2D(x, z, wellX, wellZ) < 14.0f) return;
+                if (!freeOfAnchors(x, z, 2.5f)) return;
+                if (NearVegetation(vegetation, x, z, 3.4f, 1.8f, 1.5f)) return;
+                if (pass == 1 && benchCount == 1 && Dist2D(x, z, benchX[0], benchZ[0]) < 24.0f) return;
+                const float score = 10.0f * n.y - 0.8f * std::fabs(h - 3.2f) + 2.0f * sp.y;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bx = x;
+                    bz = z;
+                }
+            });
+            if (bestScore <= -1e29f) break;
+            // 面朝下坡（海）
+            const float e = 1.5f;
+            const float gx = terrain.HeightAt(bx + e, bz) - terrain.HeightAt(bx - e, bz);
+            const float gz = terrain.HeightAt(bx, bz + e) - terrain.HeightAt(bx, bz - e);
+            const float yaw = std::atan2(-gx, -gz);  // local +z 朝下坡
+            placeAt(iBench, bx, bz, yaw, 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.62f);
+            anchors.push_back({bx, bz, 2.0f});
+            benchX[benchCount] = bx;
+            benchZ[benchCount] = bz;
+            benchYaw[benchCount] = yaw;
+            ++benchCount;
+        }
+        if (benchCount >= 1 && iLantern >= 0) {
+            // 长椅旁一盏石灯（靠内侧）
+            const float lx = benchX[0] - std::sin(benchYaw[0]) * 1.6f + std::cos(benchYaw[0]) * 1.5f;
+            const float lz = benchZ[0] - std::cos(benchYaw[0]) * 1.6f - std::sin(benchYaw[0]) * 1.5f;
+            if (terrain.HeightAt(lx, lz) > 1.5f) {
+                placeAt(iLantern, lx, lz, benchYaw[0], 0.9f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+            }
+        }
+        if (benchCount >= 2 && iJizo >= 0) {
+            // 第二张长椅旁的地藏
+            const float jx = benchX[1] - std::sin(benchYaw[1]) * 1.4f - std::cos(benchYaw[1]) * 1.5f;
+            const float jz = benchZ[1] - std::cos(benchYaw[1]) * 1.4f + std::sin(benchYaw[1]) * 1.5f;
+            if (terrain.HeightAt(jx, jz) > 1.2f) {
+                placeAt(iJizo, jx, jz, benchYaw[1], 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
+            }
+        }
+    }
+
+    // ── 4) 樱花树 ×3：中坡草地，彼此拉开距离 ──
+    if (iSakura >= 0) {
+        float sx[3] = {}, sz[3] = {};
+        int placed = 0;
+        for (int pass = 0; pass < 3; ++pass) {
+            float bestScore = -1e30f;
+            float bx = 0.0f, bz = 0.0f;
+            ScanGrid(terrain, 88.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+                if (h < 5.0f || h > 24.0f || n.y < 0.90f || sp.z < 0.55f) return;
+                if (!freeOfAnchors(x, z, 6.5f)) return;
+                if (NearVegetation(vegetation, x, z, 5.2f, 2.2f, 1.6f)) return;
+                for (int k = 0; k < placed; ++k) {
+                    if (Dist2D(x, z, sx[k], sz[k]) < 16.0f) return;
+                }
+                const float score = 8.0f * n.y + 4.0f * sp.z - 0.18f * std::fabs(h - 12.0f) + rng.Unit() * 2.5f;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bx = x;
+                    bz = z;
+                }
+            });
+            if (bestScore <= -1e29f) break;
+            const float scale = rng.Range(0.92f, 1.18f);
+            placeAt(iSakura, bx, bz, rng.Range(0.0f, 2.0f * kPi), scale, 0.12f, 0.9f, 0.26f, 0.0f, 0.24f, 0.52f);
+            anchors.push_back({bx, bz, 4.5f});
+            sx[placed] = bx;
+            sz[placed] = bz;
+            ++placed;
+        }
+    }
+
+    // ── 5) 竹丛：中坡一丛 ──
+    if (iBamboo >= 0) {
+        float bestScore = -1e30f;
+        float bx = 0.0f, bz = 0.0f;
+        ScanGrid(terrain, 80.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+            if (h < 4.0f || h > 15.0f || n.y < 0.92f || sp.z < 0.6f) return;
+            if (!freeOfAnchors(x, z, 5.0f)) return;
+            if (NearVegetation(vegetation, x, z, 5.0f, 2.0f, 1.5f)) return;
+            const float score = 8.0f * n.y - 0.2f * std::fabs(h - 8.0f) + rng.Unit() * 3.0f;
+            if (score > bestScore) {
+                bestScore = score;
+                bx = x;
+                bz = z;
+            }
+        });
+        if (bestScore > -1e29f) {
+            placeAt(iBamboo, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(0.9f, 1.1f), 0.08f, 0.0f, 0.30f, 0.0f,
+                    0.22f, 0.42f);
+            anchors.push_back({bx, bz, 3.5f});
+        }
+    }
+
+    // ── 6) 倒木 ×2：林缘草地 ──
+    if (iLog >= 0) {
+        for (int pass = 0; pass < 2; ++pass) {
+            float bestScore = -1e30f;
+            float bx = 0.0f, bz = 0.0f;
+            ScanGrid(terrain, 80.0f, 1.5f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+                if (h < 4.0f || h > 22.0f || n.y < 0.90f || sp.z < 0.5f) return;
+                if (!freeOfAnchors(x, z, 3.0f)) return;
+                if (NearVegetation(vegetation, x, z, 2.0f, 1.4f, 1.0f)) return;
+                const float score = 8.0f * n.y + rng.Unit() * 4.0f;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bx = x;
+                    bz = z;
+                }
+            });
+            if (bestScore <= -1e29f) break;
+            placeAt(iLog, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(0.9f, 1.15f), 0.10f, 0.8f, 0.0f, 0.0f, 0.24f, 0.55f);
+            anchors.push_back({bx, bz, 2.4f});
+        }
+    }
+
+    // ── 7) 木拱桥：岸线处，沿径向跨过水线（内端踩沙、外端探入浅水） ──
+    float bridgeX = 0.0f, bridgeZ = 0.0f, bridgeYaw = 0.0f;
+    bool hasBridge = false;
+    if (iBridge >= 0) {
+        float bestScore = -1e30f;
+        float bx = 0.0f, bz = 0.0f;
+        ScanGrid(terrain, 172.0f, 1.5f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+            if (h < 0.25f || h > 0.85f) return;
+            if (n.y < 0.80f) return;
+            const float len = std::sqrt(x * x + z * z);
+            if (len < 1.0f) return;
+            const float rx = x / len, rz = z / len;
+            const float hIn = terrain.HeightAt(x - rx * 3.2f, z - rz * 3.2f);
+            const float hOut = terrain.HeightAt(x + rx * 3.2f, z + rz * 3.2f);
+            if (hIn < 0.9f || hIn > 2.8f) return;   // 内端要落在沙滩上
+            if (hOut > -0.25f || hOut < -2.2f) return;  // 外端要在浅水里
+            if (NearVegetation(vegetation, x, z, 3.0f, 1.6f, 1.4f)) return;
+            const float score = 6.0f * n.y - 0.9f * (std::fabs(hIn - 1.7f) + std::fabs(hOut + 0.9f));
+            if (score > bestScore) {
+                bestScore = score;
+                bx = x;
+                bz = z;
+            }
+        });
+        if (bestScore > -1e29f) {
+            hasBridge = true;
+            bridgeX = bx;
+            bridgeZ = bz;
+            const float len = std::sqrt(bx * bx + bz * bz);
+            bridgeYaw = std::atan2(-(bz / len), bx / len);  // local +x → 径向朝外
+            const float baseY = std::max(terrain.HeightAt(bx, bz), 0.0f) - 0.34f;
+            PropInstance inst{};
+            inst.position = XMFLOAT3(bx, baseY, bz);
+            inst.yaw = bridgeYaw;
+            inst.scale = 1.0f;
+            inst.bob = 0.0f;
+            inst.sway = 0.0f;
+            inst.tint = rng.Unit();
+            inst.outline = 1.0f;
+            AddInstance(static_cast<uint32_t>(iBridge), inst);
+            anchors.push_back({bx, bz, 5.0f});
+        }
+    }
+
+    // ── 8) 芦苇 ×4：水线附近的浅滩（沿随机方位向外走到水线） ──
+    if (iReeds >= 0) {
+        int placed = 0;
+        for (int attempt = 0; attempt < 200 && placed < 4; ++attempt) {
+            const float ang = rng.Range(0.0f, 2.0f * kPi);
+            const float dx = std::cos(ang), dz = std::sin(ang);
+            // 从岛内向外走到水线附近
+            float x = 0.0f, z = 0.0f, h = 0.0f;
+            bool found = false;
+            for (float rad = 30.0f; rad <= 172.0f; rad += 1.0f) {
+                x = dx * rad;
+                z = dz * rad;
+                h = terrain.HeightAt(x, z);
+                if (h < 0.12f) {
+                    found = (h >= -0.28f);
+                    break;
+                }
+            }
+            if (!found) continue;
+            if (!freeOfAnchors(x, z, 2.0f)) continue;
+            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 4.0f) continue;
+            const float scale = rng.Range(0.85f, 1.25f);
+            placeAt(iReeds, x, z, rng.Range(0.0f, 2.0f * kPi), scale, 0.05f, 0.0f, 0.22f, 0.0f, 0.0f, 0.0f);
+            anchors.push_back({x, z, 1.2f});
+            ++placed;
+        }
+    }
+
+    // ── 9) 小帆船：近岸浅水，船头朝外海 ──
+    if (iBoat >= 0) {
+        float bestScore = -1e30f;
+        float bx = 0.0f, bz = 0.0f;
+        ScanGrid(terrain, 172.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
+            (void)n;
+            (void)sp;
+            if (h < -1.4f || h > -0.35f) return;
+            // 要求 8m 内有岸（h > 0.8），避免船跑到远海
+            float nearLand = -10.0f;
+            for (int k = 0; k < 8; ++k) {
+                const float a = 2.0f * kPi * k / 8.0f;
+                nearLand = std::max(nearLand, terrain.HeightAt(x + std::cos(a) * 6.0f, z + std::sin(a) * 6.0f));
+            }
+            if (nearLand < 0.9f) return;
+            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 9.0f) return;
+            const float score = -std::fabs(h + 0.75f) * 3.0f + 0.5f * nearLand + rng.Unit() * 0.6f;
+            if (score > bestScore) {
+                bestScore = score;
+                bx = x;
+                bz = z;
+            }
+        });
+        if (bestScore > -1e29f) {
+            const float len = std::sqrt(bx * bx + bz * bz);
+            const float yaw = std::atan2(-(bz / len), bx / len);  // 船首朝外海
+            PropInstance inst{};
+            inst.position = XMFLOAT3(bx, -0.16f, bz);
+            inst.yaw = yaw;
+            inst.scale = 1.0f;
+            inst.bob = 1.0f;
+            inst.sway = 0.0f;
+            inst.tint = 0.5f;
+            inst.outline = 1.0f;
+            AddInstance(static_cast<uint32_t>(iBoat), inst);
+            ++m_boatCount;
+        }
+    }
+
+    // ── 统计 ──
+    uint32_t instTotal = 0;
+    for (MeshData& m : m_meshes) {
+        const uint32_t n = static_cast<uint32_t>(m.instances.size());
+        instTotal += n;
+        m_triangleCount += m.info.triangleCount * n;
+        for (const PropInstance& inst : m.instances) {
+            if (inst.outline > 0.0f) {
+                m.info.outlineUsed = true;
+                m_outlineTris += m.info.triangleCount;
+            }
+        }
+    }
+    LogInfo("道具摆放完成：%u 实例 / %u 三角（描边 +%u），接触阴影 %u 块 / %u 三角", instTotal, m_triangleCount,
+            m_outlineTris, m_contactCount, static_cast<uint32_t>(m_contactIndices.size() / 3));
+    m_contactIndexCount = static_cast<uint32_t>(m_contactIndices.size());
+    LogInfo("道具落点：鸟居 %s(%.1f, %.1f)  水井 %s  长椅 %d  木桥 %s  小船 %u", hasTorii ? "Y" : "N", toriiX, toriiZ,
+            hasWell ? "Y" : "N", benchCount, hasBridge ? "Y" : "N", m_boatCount);
+}
+
+// ─────────────────────────────────────────────────────────────
+// GPU 资源
+// ─────────────────────────────────────────────────────────────
+void Props::CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
+                         D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out) {
+    const D3D12_HEAP_PROPERTIES heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+    const D3D12_RESOURCE_DESC desc = BufferDesc(bytes);
+    SI_CHECK(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                             nullptr, IID_PPV_ARGS(&out)),
+             "CreateCommittedResource(PropBuffer)");
+    uploader.UploadBuffer(out.Get(), data, bytes, 0, finalState);
+}
+
+void Props::CreateGpu(ID3D12Device* device, Uploader& uploader) {
+    m_gpuReady = false;
+    for (MeshData& m : m_meshes) {
+        m.draw = PropDrawData{};
+        if (m.instances.empty() || m.verts.empty() || m.indices.empty()) continue;
+
+        const uint64_t vbBytes = static_cast<uint64_t>(m.verts.size()) * sizeof(PropVertex);
+        const uint64_t ibBytes = static_cast<uint64_t>(m.indices.size()) * sizeof(uint32_t);
+        const uint64_t instBytes = static_cast<uint64_t>(m.instances.size()) * sizeof(PropInstance);
+
+        CreateBuffer(device, uploader, m.verts.data(), vbBytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, m.vb);
+        CreateBuffer(device, uploader, m.indices.data(), ibBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER, m.ib);
+        CreateBuffer(device, uploader, m.instances.data(), instBytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                     m.instVb);
+
+        m.draw.meshVb.BufferLocation = m.vb->GetGPUVirtualAddress();
+        m.draw.meshVb.SizeInBytes = static_cast<UINT>(vbBytes);
+        m.draw.meshVb.StrideInBytes = sizeof(PropVertex);
+        m.draw.meshIb.BufferLocation = m.ib->GetGPUVirtualAddress();
+        m.draw.meshIb.SizeInBytes = static_cast<UINT>(ibBytes);
+        m.draw.meshIb.Format = DXGI_FORMAT_R32_UINT;
+        m.draw.instanceVb.BufferLocation = m.instVb->GetGPUVirtualAddress();
+        m.draw.instanceVb.SizeInBytes = static_cast<UINT>(instBytes);
+        m.draw.instanceVb.StrideInBytes = sizeof(PropInstance);
+        m.draw.indexCount = static_cast<uint32_t>(m.indices.size());
+        m.draw.instanceCount = static_cast<uint32_t>(m.instances.size());
+    }
+
+    m_contactVbView = D3D12_VERTEX_BUFFER_VIEW{};
+    m_contactIbView = D3D12_INDEX_BUFFER_VIEW{};
+    m_contactIndexCount = 0;
+    if (!m_contactVerts.empty() && !m_contactIndices.empty()) {
+        const uint64_t vbBytes = static_cast<uint64_t>(m_contactVerts.size()) * sizeof(ContactVertex);
+        const uint64_t ibBytes = static_cast<uint64_t>(m_contactIndices.size()) * sizeof(uint32_t);
+        CreateBuffer(device, uploader, m_contactVerts.data(), vbBytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                     m_contactVb);
+        CreateBuffer(device, uploader, m_contactIndices.data(), ibBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                     m_contactIb);
+        m_contactVbView.BufferLocation = m_contactVb->GetGPUVirtualAddress();
+        m_contactVbView.SizeInBytes = static_cast<UINT>(vbBytes);
+        m_contactVbView.StrideInBytes = sizeof(ContactVertex);
+        m_contactIbView.BufferLocation = m_contactIb->GetGPUVirtualAddress();
+        m_contactIbView.SizeInBytes = static_cast<UINT>(ibBytes);
+        m_contactIbView.Format = DXGI_FORMAT_R32_UINT;
+        m_contactIndexCount = static_cast<uint32_t>(m_contactIndices.size());
+    }
+
+    m_gpuReady = true;
+    LogInfo("道具 GPU 缓冲就绪：%u 件网格 / %u 实例 / 接触阴影 %u 三角", MeshCount(), InstanceTotal(),
+            m_contactIndexCount / 3);
+}
+
+void Props::DestroyGpu() {
+    for (MeshData& m : m_meshes) {
+        m.vb.Reset();
+        m.ib.Reset();
+        m.instVb.Reset();
+        m.draw = PropDrawData{};
+    }
+    m_contactVb.Reset();
+    m_contactIb.Reset();
+    m_contactVbView = D3D12_VERTEX_BUFFER_VIEW{};
+    m_contactIbView = D3D12_INDEX_BUFFER_VIEW{};
+    m_gpuReady = false;
+}
+
+}  // namespace si

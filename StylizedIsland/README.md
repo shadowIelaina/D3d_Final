@@ -5,12 +5,16 @@
 
 - **零第三方依赖**：仅 Win32 + D3D12 + DXGI 1.6 + DXC；数学用系统自带的 DirectXMath；
   不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用内嵌 5×7 点阵字体自绘。
-- **程序化生成**：地形、splat、色阶 LUT、植被、道具全部代码生成，不下载任何外部模型/贴图。
+- **程序化生成**：地形、splat、色阶 LUT、植被、小帆船全部代码生成；M4 的和风地标道具取自本地
+  `资源/场景素材/` 的 SakuraRally（MIT）与 Quaternius（CC0）低模，由 `tools/bake_props.py` 离线烘焙成
+  `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)。
 
 ![M1 地形](docs/screenshots/M1_terrain.png)
 ![M2 海水与云（调优第一轮实机 13:56；云团矩形裁切、海面细碎白条已在后续轮次修正，待新一轮截图替换）](docs/screenshots/M2_ocean_clouds.png)
 ![M3 植被（实机 16:59 默认机位：树 182 / 灌木 162 / 岩石 141 / 草 20,000，DC 21，GPU 1.76 ms；云团/山顶岩色/草簇已按首测调优，沙滩色偏灰的修正见 WORKLOG「M3 首测调优复核」，待下一次截图）](docs/screenshots/M3_vegetation.png)
 ![M3 植被近景（同次实机，俯角 32° 拉到山坡前：树冠/灌木/岩石/草簇与岩顶细节，GPU 1.31 ms）](docs/screenshots/M3_vegetation_closeup.png)
+
+> M4 道具（山顶鸟居、石灯、水井/小祠、长椅、樱花树、木拱桥、小帆船 + 克制描边 + 接触阴影）的实机截图待下一次运行后补入 `docs/screenshots/M4_props.png`。
 
 ---
 
@@ -22,7 +26,7 @@
 | M1 | 程序化地形（高度场+侵蚀+splat+网格）/ 解析天空 / CSM×3 阴影 / Cel 光照 / 环绕相机 / 太阳调参 | ✅ |
 | M2 | 分层海水（深度分层色/白沫/双层法线/菲涅尔/高光/水下焦散）+ 卡通云（穹顶 FBM + 视差云团） | ✅ |
 | M3 | 植被（树/灌木/草簇/岩石 程序化低模 + 实例化 + 风场顶点动画 + 双面草光照 + 植被投影） | ✅ |
-| M4 | 道具（遗迹拱门/栈桥/木船/岩石组）+ 接触阴影 + 克制描边 | ⬜ |
+| M4 | 道具（和风地标：鸟居/石灯/水井/小祠/地藏/长椅/樱花/竹/倒木/木拱桥/芦苇/石墙/栅栏 + 程序化小帆船，共 26 实例 13 种网格）+ 接触阴影 + 克制细描边 + 风摆/船随波 + 道具投影 | ✅ |
 | M5 | 后处理（SSAO → 描边 → Bloom → TAA → ACES） | ⬜ |
 | M6 | HUD 调参（太阳/时段/色板/Cel 阶数/雾/风/种子） | ⬜ |
 | M7 | 性能收口（预算实测、设备丢失演练、文档） | ⬜ |
@@ -80,6 +84,7 @@ cmake --build build --config Release
 | `R` | 相机复位（默认 15.5° 斜俯视，露出天空带） |
 | `← →` / `↑ ↓` | 太阳方位角 / 高度角 |
 | `1 / 2 / 3` | 晨 / 午 / 黄昏 预设 |
+| `O` | 开 / 关道具细描边（HUD `PROP` 行的 `OUTLINE ON/OFF` 同步） |
 | `F1` / `V` / `Esc` | 显隐 HUD / 切换垂直同步 / 退出 |
 
 ## 5. 目录结构
@@ -88,13 +93,20 @@ cmake --build build --config Release
 StylizedIsland/
 ├─ CMakeLists.txt / StylizedIsland.vcxproj   # 两套构建入口（改了源文件记得两边都加）
 ├─ build.ps1 / run.ps1                       # 本机编译验证与启动
+├─ assets/
+│  ├─ props.siprop                           # M4 道具烘焙产物（SIPROP1，24 件网格 / 13,800 三角 / 1.4 MB）
+│  └─ licenses/                              # SakuraRally MIT 许可与 README（再分发必须保留）
+├─ tools/
+│  └─ bake_props.py                          # 离线烘焙器：资源/场景素材/*.glb → props.siprop（含程序化小帆船）
 ├─ docs/
 │  ├─ PLAN.md                                # 技术方案与验收锚点
 │  ├─ WORKLOG.md                             # 逐里程碑工作记录 + 踩坑
 │  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
+│  ├─ ASSETS.md                              # 素材调研结论、烘焙清单、授权
+│  ├─ assets/                                # 素材预览图（preview_*.png）
 │  └─ screenshots/                           # 里程碑截图
 ├─ shaders/
-│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Vegetation.hlsl  Water.hlsl
+│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Vegetation.hlsl  Prop.hlsl  Water.hlsl
 │  ├─ CloudBillboard.hlsl  ShadowDepth.hlsl
 │  └─ common/
 │     ├─ Common.hlsl                         # 数学工具 / 屏幕射线
@@ -108,22 +120,26 @@ StylizedIsland/
    │                                         # RootSignatureBuilder PsoCache ShaderCompiler
    ├─ render/                                # Renderer（Pass 编排）GpuProfiler FrameConstants
    ├─ scene/                                 # Camera  Terrain  Vegetation（树木/灌木/草/岩网格与散布）
+   │                                         # Props（读 siprop + 按地形规则摆放 + 接触阴影网格）
    ├─ shading/                               # RampBaker（256×8 Cel/材质渐变 LUT）
-   ├─ passes/                                # ShadowPass(CSM×3，含植被投影)  SkyPass  TerrainPass
-   │                                         # VegetationPass(实例化植被)  WaterPass(全屏解析海面)  CloudPass(视差云团)
+   ├─ passes/                                # ShadowPass(CSM×3，含植被/道具投影)  SkyPass  TerrainPass
+   │                                         # VegetationPass(实例化植被)  PropPass(道具主体/描边/接触阴影/投影)
+   │                                         # WaterPass(全屏解析海面)  CloudPass(视差云团)
    └─ ui/                                    # BitmapFont（内嵌字模） Hud
 ```
 
 ## 6. 当前实测预算（Release 1920×1055，RTX 3060 Laptop，VSync 开）
 
-| 指标 | M2 实测（基线） | M3 实测（16:50 首测） | 目标 |
-|---|---|---|---|
-| 三角 | 74,420（地形 73,730 + 云团 30 + HUD） | **279,440**（地形 73,730 + 植被 204,904 + 云团 14 + HUD） | < 600k |
-| DrawCall | 8（阴影 3 / 天空 1 / 地形 1 / 水面 1 / 云团 1 / HUD 1） | **21**（阴影 12 = 地形 3 + 植被 9 / 天空 1 / 地形 1 / 植被 4 / 水面 1 / 云团 1 / HUD 1） | < 150 |
-| GPU 整帧 | **1.59 ms**（Shadow 0.25 / Sky 0.05 / Terrain 0.75 / Water 0.54 / Cloud 0.00 / HUD 0.01） | **1.76 ms**（Shadow 0.32 / Sky 0.10 / Terrain 0.65 / VEG 0.18 / Water 0.46 / Cloud 0.04 / HUD 0.01）；近景 1.31 ms | 1080p 60fps |
-| CPU 提交 | 4.17 ms，实测 FPS 248 | **3.99 ms，实测 FPS 240.1** | — |
-| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT + 主深度 SRV 复用原深度资源） | ≈ 57 MB（植被静态网格 < 0.1 MB + 实例缓冲 ≈ 1.0 MB：树/灌/岩 ≈ 220 实例 + 草 20,000 簇） | < 1.5 GB |
-| 地形 + 植被 CPU 生成 | 地形 ≈ 500 ms | 植被散布另加 ≈ 数十 ms（仅启动一次，日志打印实际值） | 启动可接受 |
+| 指标 | M2 实测（基线） | M3 实测（16:50 首测） | M4 预期（待实机确认） | 目标 |
+|---|---|---|---|---|
+| 三角 | 74,420（地形 73,730 + 云团 30 + HUD） | **279,440**（地形 73,730 + 植被 204,904 + 云团 14 + HUD） | **302,808**（地形 73,730 + 植被 204,904 + 道具 11,924 + 描边 11,284 + 接触阴影 160 + 云团 14 + HUD 792） | < 600k |
+| DrawCall | 8（阴影 3 / 天空 1 / 地形 1 / 水面 1 / 云团 1 / HUD 1） | **21**（阴影 12 = 地形 3 + 植被 9 / 天空 1 / 地形 1 / 植被 4 / 水面 1 / 云团 1 / HUD 1） | **87**（阴影 51 = 地形 3 + 植被 9 + 道具 13×3 / 天空 1 / 地形 1 / 植被 4 / 道具接触 1 + 主体 13 + 描边 13 / 水面 1 / 云团 1 / HUD 1） | < 150 |
+| GPU 整帧 | **1.59 ms**（Shadow 0.25 / Sky 0.05 / Terrain 0.75 / Water 0.54 / Cloud 0.00 / HUD 0.01） | **1.76 ms**（Shadow 0.32 / Sky 0.10 / Terrain 0.65 / VEG 0.18 / Water 0.46 / Cloud 0.04 / HUD 0.01）；近景 1.31 ms | 待实测（新增 `PROP` 槽；预计 < 2.1 ms，道具三角仅 +23k） | 1080p 60fps |
+| CPU 提交 | 4.17 ms，实测 FPS 248 | **3.99 ms，实测 FPS 240.1** | 待实测（多 26 次实例化提交，预计 < 4.3 ms） | — |
+| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT + 主深度 SRV 复用原深度资源） | ≈ 57 MB（植被静态网格 < 0.1 MB + 实例缓冲 ≈ 1.0 MB：树/灌/岩 ≈ 220 实例 + 草 20,000 簇） | ≈ 59 MB（+ `props.siprop` 1.4 MB 顶点/索引 + 实例/接触阴影缓冲 < 0.1 MB） | < 1.5 GB |
+| 地形 + 植被 CPU 生成 | 地形 ≈ 500 ms | 植被散布另加 ≈ 数十 ms（仅启动一次，日志打印实际值） | 道具读文件 + 摆放另加 ≈ 数十 ms（启动日志打印件数/实例/三角） | 启动可接受 |
+
+> M4 的三角与 DC 为独立控制台验证程序（`Props` CPU 摆放）与 HUD 计数公式的推算值，实机 GPU 各 Pass 耗时、FPS 与截图待用户运行后回填本表；上一版 M3 数据保留作基线。
 
 ## 7. 已知限制
 
@@ -137,6 +153,13 @@ StylizedIsland/
 - **M3 首测（RTX 3060 Laptop，1920×1055，16:50）与调优复核（16:59）**：运行稳定，GPU 1.76 ms / 240.1 FPS / TRI 279,440 / DC 21，VEG Pass 仅 0.18 ms，植被阴影并入 SHADOW（+0.07 ms）。截图见 `docs/screenshots/M3_vegetation.png` 与 `M3_vegetation_closeup.png`。
   首轮问题已修并复核生效：云团由「白边蓝芯」贴片改为亮白主体 + 底部淡蓝紫阴影带 + `fwidth` 抗锯齿；山顶冷灰紫暗斑改为暖浅灰岩（`Terrain.hlsl` 岩崖 + `RampBaker` 行 4/5）；草簇黄绿亮点压暗（Ramp 行 2 顶色、tint 减半、透光 0.55→0.34）。
   复核后仍存在并已修：**近岸沙滩发灰**——splat 实测岸边 G=1.0 确为沙地，但沙滩朝相机的缓坡逆光时半兰伯特偏低，整片掉进冷蓝紫暗阶；`StylizedShade` 加 `celBias` 参数，`Terrain.hlsl` 按沙权重抬色阶（`splat.g * 0.22`），待下一次实机截图确认。
+- **道具（M4）**：
+  - 网格来自离线烘焙的 `assets/props.siprop`（24 件：23 件 SakuraRally/Quaternius 低模 + 1 件程序化小帆船），**无贴图管线**，颜色来自烘焙时的材质 `baseColorFactor` × 顶点 AO，色阶走 Ramp LUT 行 0（Cel 3 阶）。
+  - 摆放规则是确定性的（种子同地形 20261224）：鸟居在山脊最高最平处，水井+小祠在中坡，长椅在沙滩上缘，木拱桥与小帆船在南岸水线，樱花/竹/倒木/石灯/地藏/石墙/栅栏围绕地标点缀，芦苇沿方位走到水线；共 26 实例 / 13 种网格。**没有运行时碰撞与可交互**，属于场景装饰。
+  - 细描边是 inverted-hull（CULL_FRONT 背面壳外扩 `0.022 m × 实例系数`，不写深度），世界空间固定厚度：近景约 1~2 px，拉远会细到看不见；只对 13 种实例化道具生效，植被/地形不描边。`O` 键可开关。
+  - 接触阴影是每个落地道具脚下一张贴地 3×3 网格的 alpha 混合暗斑（不写深度、不做遮挡计算），不是阴影贴图；真实投影仍由 CSM 负责（道具 13 种网格 × 3 级联并入 SHADOW）。
+  - 小帆船随波是升沉+横摇+纵摇三个正弦近似（`instBob`），不采样海面高度；樱花/竹/芦苇梢部有风摆（`instSway`，局部 y>1.1 m 起弯，同植被风向），其余道具静止。
+  - 道具不做 LOD / 视锥剔除；地形细节法线仍未补（留 M5）。
 - **色彩空间**：M1-M4 直接输出显示色到 8bit 后台缓冲；M5 引入 HDR 中间缓冲 + ACES 后再切线性工作流。
 - **M2 首轮实机画面（RTX 3060 Laptop, 1920×1055，调优前）**：运行稳定（GPU 1.59 ms / 248 FPS）。该截图采集时默认俯角 41° > 半 FOV，地平线在屏幕外，画面里没有真实天空，云也看不到（顶部灰白是远海被雾化的结果）；近岸白沫偏连续白带、海面细碎高光偏密。
   已做 M2 观感调优：默认机位改 15.5° 俯角 / 51.6° FOV 露出 0~10° 天空带；天空渐变与色板、云穹覆盖与淡出、云团位置与硬边、白沫断续斑块、海面高光收敛（详见 `docs/WORKLOG.md`「M2 观感调优」）。

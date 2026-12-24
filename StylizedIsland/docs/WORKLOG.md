@@ -365,3 +365,67 @@
 - 烘焙 23 个道具：13,448 三角 / 26,392 顶点 / 1.6 MB；用独立 reader 重新读出渲染接触表核对往返正确。
 - 归档：`docs/ASSETS.md`、`docs/assets/preview_*.png`（4 张）、`assets/licenses/SakuraRally_LICENSE.txt` + `SakuraRally_README.md`（MIT 要求保留声明）。
 - 下一步（M4 待用户确认清单）：运行时 `scene/Props`（读 siprop + 按地形摆放）+ `passes/PropPass` + `shaders/Prop.hlsl`（复用 StylizedShade，行 0 Cel）+ 阴影实例化 + 克制描边/接触阴影。
+
+## 2026-12-24 17:35 M4 道具与地标（烘焙素材 + 程序化小帆船 + 接触阴影 + 细描边）
+
+用户确认的清单：**和风地标全套**；木船**程序化自建（对标风之杖）**；描边与接触阴影**一起做**。
+
+**新增文件**：`src/scene/Props.h/.cpp`、`src/passes/PropPass.h/.cpp`、`shaders/Prop.hlsl`；
+改动：`ShadowPass.h/.cpp`（追加道具投影）、`Renderer.h/.cpp`（加载/摆放/Pass 4/HUD/`O` 键）、`main.cpp`（`O` 键 + M4 日志/标题）、
+`Vegetation.h`（`Instances(kind)` 供道具避让）、`tools/bake_props.py`（新增 `build_boat()` + 修正顶点打包为 48 B）、`assets/props.siprop` 重新烘焙、`StylizedIsland.vcxproj`（登记新文件 + PostBuild 同时拷 `shaders/` 与 `assets/`）。
+
+**道具网格（`assets/props.siprop`，24 件 / 13,800 三角 / 27,098 顶点 / 1,433 KB）**
+- 23 件来自 SakuraRally（MIT）与 Quaternius（CC0）的离线烘焙（详见 [ASSETS.md](ASSETS.md)）；第 24 件 `boat` 由 `bake_props.py::build_boat()` 程序化生成：红色船壳（8 段截面）+ 金边 + 深红内壁 + 木甲板 + 龙头（blob 头/方吻/白墨眼/金角）+ 桅杆横杆 + 6×6 鼓帆（白帆 + 中央红徽 0.42 m）+ 船桨，352 tri，尺寸 5.43 × 3.82 × 2.24 m。
+- 烘焙格式 `SIPROP1\n`：`u32 version=1, u32 propCount`；每个 prop：`u32 nameLen, name, u32 vc, u32 ic, f32 bboxMin[3], f32 bboxMax[3], vertex[vc], u32 index[ic]`；顶点 **48 B = 12 个 f32**（pos3, nrm3, color4[rgb=albedo×AO, a=Ramp 行 0], extra2[roughness, emissive]）。
+  （踩坑：首版打包多写了两个 pad 成 56 B，与 `PropVertex` 的 `static_assert(sizeof==48)` 不一致，`Props::Load` 直接返回 false；改成 `struct.pack("<3f3f4f2f", ...)` 重新烘焙后通过。）
+
+**运行时摆放（`Props::Place`，xorshift32 种子同地形 20261224，确定性；共 26 实例 / 13 种网格）**
+- 落点规则：`ScanGrid` 在半径 172 m 内按 1~1.5 m 步长扫描 `HeightAt/NormalAt/SplatAt`，用 `NearVegetation` 避开树/灌/岩，用 anchors 列表避开已摆地标；`placeAt` 统一做落地（`y = HeightAt - sink`）、yaw、scale、描边系数、风摆/随波、接触阴影强度与半径（`clamp(0.5·max(w,d)·scale·radiusScale, 0.35, 2.4)`）。
+- 实测落点（独立控制台验证程序输出）：
+
+| 道具 | 实例 | 落点 / 说明 |
+|---|---:|---|
+| `torii_large` | 1 | `(-2.0, 43.3, -14.0)` 山脊最高最平草地，yaw 朝下山方向；两侧石墙 ×2、石灯 ×2、地藏 ×1 |
+| `water_well` + `hokora` | 1+1 | `(75.0, 16.3, -7.0)` 中坡平草地；小祠 `(76.9, 16.6, -10.3)` 朝水井；旁有石灯、木栅栏 ×2 |
+| `bench` | 2 | `(58.0, 3.1, -105.0)` 与 `(-130.0, 3.2, -58.0)` 沙滩上缘草坡、朝下坡；旁配石灯/地藏 |
+| `sakura_a` | 3 | `(83.6, 14.3, -1.6)`、`(83.6, 14.4, -26.8)`、`(64.4, 18.8, -58.0)` 中坡，彼此 ≥16 m，梢部风摆 0.22 |
+| `bamboo_clump` / `log` | 1 / 2 | 竹丛 1 处（风摆）；倒木 `(74.5, 20.4, 14.5)`、`(41.5, 21.8, -47.0)` |
+| `small_bridge` | 1 | `(-35.5, 0.43, 137.0)` 南岸水线，沿径向跨岸（内端高、外端入水） |
+| `reeds` | 4 | `(83.2, -0.2, -91.9)`、`(112.7, 0.0, 17.2)`、`(48.4, 0.0, 139.9)`、`(110.2, 0.0, -29.2)` 沿随机方位从 r=30 走到水线（`h<0.12` 且 `h≥-0.28`），风摆 0.22 |
+| `boat` | 1 | `(57.2, -0.16, 136.4)` 南岸近岸浅水（`h∈[-1.4,-0.35]`、6 m 内有 `h≥0.9` 岸、距桥 ≥9 m），船首朝外海，`bob=1` |
+| `stone_lantern` / `jizo` / `stone_wall` / `fence_wood` | 4 / 2 / 2 / 2 | 围绕鸟居、水井、长椅点缀（合计 26 实例） |
+
+（踩坑：首版 `ScanGrid` 跳过 `h<0.05` 且岸线相关扫描半径只有 100~125 m，实际岸线在 130~160 m，长椅/木桥/芦苇/小船全部落空；半径扩到 172 m、去掉高度跳过、芦苇改为沿方位走到水线后全部落地。另一处：`Place` 末尾忘更新 `m_contactIndexCount`，接触阴影不画且统计为 0，已补。）
+
+**GPU 与着色**
+- `Props` 每网格：顶点/索引/实例缓冲（48 B `PropVertex` + 48 B `PropInstance`，stepRate=1）+ 全局一张接触阴影 VB/IB（`ContactVertex` 28 B：pos3 + uv2 + strength + pad）。`PropDrawData` 缓存 3 个 VBV/IBV。
+- `PropPass` 根签名与 TerrainPass 同构（b0 根 CBV、t0..t2 SRV 表、s0/s1/s3 采样器），共用 `m_srvTableBase`；4 个 PSO：
+  - 主体：`VSMain/PSMain`，CULL_NONE、写深度；`StylizedShade(albedo, N, V, shadow, roughness, rim 0.32, Ramp 行 0)`，法线统一朝观察者翻转（兼容帆/纸罩薄片），自发光 `+= albedo·(1.0,0.88,0.62)·emissive·0.42·(0.65+0.35·shadow)`（石灯纸罩）。
+  - 描边：`VSOutline/PSOutline`，CULL_FRONT 背面壳外扩 `0.022 m × instOutline × scale`、`DepthWriteMask ZERO`、墨色 `(0.10,0.09,0.13)` + 距离雾；**与主体共用 `PropLocalMotion()`**（船随波 + 风摆），壳跟本体一起动。只画 `outlineUsed` 的 13 种网格。
+  - 接触阴影：`VSContact/PSContact`，alpha 混合 `SRC_ALPHA/INV_SRC_ALPHA`、不写深度；每件落地道具一张 3×3 贴地网格（`y = HeightAt + 0.07`），`a = smoothstep(1-|uv|)·strength`，颜色 `(0.09,0.10,0.17)`，一次 `DrawIndexedInstanced` 画完（160 tri）。
+  - 阴影：独立根签名（16 根常量）+ `ShadowDepth.hlsl::VSMainInstanced`，DepthBias 1200 / SlopeScaled 1.8，读 INSTPOS/INSTYAW/INSTSCALE；`ShadowPass::Render` 每级级联内画完植被后调 `PropPass::RenderShadow`（13 种网格 × 3 级 = 39 DC）。
+- 船随波（`instBob`）：升沉 `sin(1.15t)·0.055`、横摇 `0.040 rad`、纵摇 `0.026 rad`，相位由世界 XZ 决定；风摆（`instSway`）：局部 `y>1.1 m` 起弯 `bend = saturate((y-1.1)·0.30)²`，与植被同一套风向/阵风公式，`gain = instSway·scale·bend·(strength/0.6)`。
+- `Renderer`：Pass 重排 `0 SHADOW → 1 SKY → 2 TERRAIN → 3 VEG → 4 PROP → 5 WATER → 6 CLOUD → 7 HUD`（PROP 与 VEG 一样复用主深度不清深度，WATER 之后照旧切回 DEPTH_WRITE）；`Init` 里 `m_props.Load(ResolveAssetRoot()+"/props.siprop")` 成功后 `Place`；`CreateSceneResources/DestroySceneResources` 对应 `CreateGpu/DestroyGpu` 与 `PropPass::Create/Destroy`。
+- HUD：标题 `M4 PROPS & LANDMARKS`；TRI 行 `(TERR … VEG … PROP …)`（PROP 含描边+接触阴影）；新增 `PROP : 26 INST  13 MESH  BOAT 1  OUTLINE ON`；帮助行加 `O OUTLINE`。同时修正 DC 公式：草不投影，`3·vegShadowKinds` 只数树/灌/岩（M3 的 21 才是对的）。
+- `main.cpp`：`O` 键切换 `Renderer::ToggleOutline()`。
+
+**验证**
+- 独立控制台验证程序（仅链接 Terrain/Vegetation/Props/Log，不进仓库）：`meshes=24 instances=26 tris=11924 outlineTris=11284 contactTris=160 boat=1`；26 实例落点全部有效（见上表）。
+- Release 编译通过（exit 0）；DXC 离线 `6_5` / `6_0` 各 20/20 入口通过（含 `Prop.hlsl` 的 `VSMain/PSMain/VSOutline/PSOutline/VSContact/PSContact`）；`bin/shaders/Prop.hlsl` 与 `bin/assets/props.siprop` 已由 PostBuild 同步。
+- 预计 HUD：TRI ≈ **302,808**（地形 73,730 + 植被 204,904 + 道具 11,924 + 描边 11,284 + 接触阴影 160 + 云团 14 + HUD 792），DC = **87**（阴影 51 + 主通道 36）。
+- 本会话沙箱无法启动 GUI，**道具外观、描边粗细、接触阴影强度、船随波/风摆、`PROP` 槽耗时与 FPS 需用户双击一键启动后确认并截图**（待补 `docs/screenshots/M4_props.png` 与 README §6 实测列）。
+
+**可调参数速查（M4）**
+| 想改什么 | 位置 |
+|---|---|
+| 摆放位置/朝向/缩放/实例数 | `Props.cpp::Place`（各段扫描条件与 `placeAt` 参数） |
+| 描边宽度 / 开关 | `Prop.hlsl::VSOutline` 的 `0.022f`（及 `PropInstance.outline` 系数）；`O` 键 |
+| 描边颜色 | `Prop.hlsl::PSOutline` 的 `ink` |
+| 接触阴影强度/半径/颜色 | `Props.cpp::Place` 各 `placeAt` 的 `contactStrength / contactRadiusScale`；`Prop.hlsl::PSContact` |
+| 船随波幅度/频率 | `Prop.hlsl::PropLocalMotion` 的 heave 0.055 / roll 0.040 / pitch 0.026 与 1.15/0.95/1.35 频率 |
+| 梢部风摆幅度 | 各实例 `sway`（樱花/芦苇 0.22、竹丛更高）；起弯高度 `(lp.y - 1.1f)*0.30f` |
+| 道具明暗/自发光 | `Prop.hlsl::PSMain` 的 `rim 0.32`、`emissive*0.42`；烘焙时 `ROUGHNESS` / `COLOR_TWEAK` |
+| 加/换道具 | `tools/bake_props.py` 的 `PROPS` 清单 → 重新烘焙 → `Props::Place` 加规则 |
+
+### 下一步（M5）
+HDR 中间缓冲 → SSAO → 描边（全场景）→ Bloom → TAA → ACES；同时把色板切到线性空间；地形细节法线可顺带补。

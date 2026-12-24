@@ -1,7 +1,8 @@
 #pragma once
 // 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
-// M3 内容：CSM 阴影(地形+树/灌木/岩) → 天空(云穹) → 地形(水下焦散)
-//          → 植被(树/灌木/草/岩，实例化+风场) → 海水 → 云团 → HUD
+// M4 内容：CSM 阴影(地形+植被+道具) → 天空(云穹) → 地形(水下焦散)
+//          → 植被(树/灌木/草/岩，实例化+风场) → 道具(地标/建筑/小帆船 + 接触阴影 + 细描边)
+//          → 海水 → 云团 → HUD
 #include <string>
 
 #include "core/CommandQueue.h"
@@ -13,6 +14,7 @@
 #include "core/SwapChain.h"
 #include "core/Uploader.h"
 #include "passes/CloudPass.h"
+#include "passes/PropPass.h"
 #include "passes/ShadowPass.h"
 #include "passes/SkyPass.h"
 #include "passes/TerrainPass.h"
@@ -21,6 +23,7 @@
 #include "render/FrameConstants.h"
 #include "render/GpuProfiler.h"
 #include "scene/Camera.h"
+#include "scene/Props.h"
 #include "scene/Terrain.h"
 #include "scene/Vegetation.h"
 #include "shading/RampBaker.h"
@@ -59,6 +62,8 @@ public:
     bool HudVisible() const { return m_hudVisible; }
     void ToggleVsync() { m_vsync = !m_vsync; }
     bool Vsync() const { return m_vsync; }
+    void ToggleOutline() { m_outlineVisible = !m_outlineVisible; }
+    bool OutlineVisible() const { return m_outlineVisible; }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -87,9 +92,11 @@ private:
     uint32_t m_height = 0;
     bool m_vsync = true;
     bool m_hudVisible = true;
+    bool m_outlineVisible = true;
     uint64_t m_frameCounter = 0;
     bool m_terrainGenerated = false;
     bool m_vegetationGenerated = false;
+    bool m_propsGenerated = false;
 
     // GPU 侧对象
     Device m_device;
@@ -107,11 +114,13 @@ private:
     Camera m_camera;
     Terrain m_terrain;
     Vegetation m_vegetation;
+    Props m_props;
     RampBaker m_ramp;
     ShadowPass m_shadowPass;
     SkyPass m_skyPass;
     TerrainPass m_terrainPass;
     VegetationPass m_vegetationPass;
+    PropPass m_propPass;
     WaterPass m_waterPass;
     CloudPass m_cloudPass;
     uint32_t m_srvTableBase = 0;   // 连续 4 张 SRV 的起始索引：splat / ramp / shadow / depth

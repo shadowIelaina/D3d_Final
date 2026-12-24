@@ -6,7 +6,9 @@
 #include "core/Log.h"
 #include "core/RootSignatureBuilder.h"
 #include "core/ShaderCompiler.h"
+#include "passes/PropPass.h"
 #include "passes/VegetationPass.h"
+#include "scene/Props.h"
 #include "scene/Terrain.h"
 #include "scene/Vegetation.h"
 
@@ -181,7 +183,7 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
 }
 
 void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain, const Vegetation& vegetation,
-                        VegetationPass* vegetationPass) {
+                        VegetationPass* vegetationPass, const Props& props, PropPass* propPass) {
     if (!m_texture || !terrain.HasGpu()) return;
 
     if (!m_firstRender) {
@@ -199,13 +201,14 @@ void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain,
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     const bool drawVegetation = vegetationPass && vegetationPass->Valid() && vegetation.HasGpu();
+    const bool drawProps = propPass && propPass->Valid() && props.HasGpu();
 
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
         const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_dsvHeap.Cpu(c);
         list->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 
-        // 地形深度（植被绘制会换掉 PSO/根签名/顶点与索引缓冲，所以每级都重新绑定）
+        // 地形深度（植被/道具绘制会换掉 PSO/根签名/顶点与索引缓冲，所以每级都重新绑定）
         list->SetPipelineState(m_pso.Get());
         list->SetGraphicsRootSignature(m_rootSignature.Get());
         list->SetGraphicsRoot32BitConstants(0, 16, &m_matrices[c]._11, 0);
@@ -213,10 +216,16 @@ void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain,
         list->IASetIndexBuffer(&ib);
         list->DrawIndexedInstanced(terrain.IndexCount(), 1, 0, 0, 0);
 
+        const XMMATRIX lightVP = XMLoadFloat4x4(&m_matrices[c]);
+
         // M3 植被深度（树/灌木/岩石，共享同一级联 DSV）
         if (drawVegetation) {
-            const XMMATRIX lightVP = XMLoadFloat4x4(&m_matrices[c]);
             vegetationPass->RenderShadow(list, lightVP, vegetation);
+        }
+
+        // M4 道具深度（鸟居/石灯/建筑/树/船…，共享同一级联 DSV）
+        if (drawProps) {
+            propPass->RenderShadow(list, lightVP, props);
         }
     }
 

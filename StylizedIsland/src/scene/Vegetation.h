@@ -66,6 +66,10 @@ public:
     uint32_t InstanceCount(VegKind kind) const {
         return static_cast<uint32_t>(m_instances[static_cast<uint32_t>(kind)].size());
     }
+    // 实例列表（M4 道具摆放用来避让树/灌木/岩石）
+    const std::vector<VegetationInstance>& Instances(VegKind kind) const {
+        return m_instances[static_cast<uint32_t>(kind)];
+    }
     uint32_t TriangleCount() const { return m_triangleCount; }
 
 private:

@@ -1,0 +1,136 @@
+#pragma once
+// 道具与地标（M4）：读 assets/props.siprop（tools/bake_props.py 离线烘焙的低模道具），
+// 按地形规则摆放实例，GPU 侧每件道具一份静态网格 VB/IB + 一份实例缓冲，DrawIndexedInstanced 绘制。
+//   · 含 鸟居 / 石灯 / 水井 / 长椅 / 小祠 / 地藏 / 樱花 / 木拱桥 / 栅栏 / 石墙 / 芦苇 / 竹丛 / 小帆船 等
+//   · 接触阴影：每个落地实例在 CPU 侧生成一小块贴合地形的 3×3 网格（ContactVertex），PropPass 半透明画
+//   · 描边：实例的 outline 字段给出宽度系数，PropPass 用 inverted-hull 画细墨线
+#include <DirectXMath.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "core/D3D12Common.h"
+
+namespace si {
+
+class Uploader;
+class Terrain;
+class Vegetation;
+
+// 48 字节/顶点：位置 12 + 法线 12 + 顶点色 16 + extra 8
+//   color.rgb = 显示色 albedo（材质基色 × 顶点 AO），color.a = Ramp LUT 行号（0 = Cel）
+//   extra.x = roughness，extra.y = 自发光强度（0..1）
+struct PropVertex {
+    DirectX::XMFLOAT3 position;
+    DirectX::XMFLOAT3 normal;
+    DirectX::XMFLOAT4 color;
+    DirectX::XMFLOAT2 extra;
+};
+static_assert(sizeof(PropVertex) == 48, "PropVertex 布局需与 bake_props.py / Prop.hlsl 一致");
+
+// 48 字节/实例（输入槽 1，PER_INSTANCE_DATA）
+struct PropInstance {
+    DirectX::XMFLOAT3 position;  // 0   落点（世界坐标）
+    float yaw;                   // 12  绕 Y 轴旋转（弧度）
+    float scale;                 // 16  整体缩放
+    float bob;                   // 20  >0：随波起伏（船）；幅度系数
+    float sway;                  // 24  >0：风摆（樱花/竹/芦苇）；梢部最大摆幅（米）
+    float tint;                  // 28  明度抖动 0..1
+    float outline;               // 32  描边宽度系数（0 = 不描边）
+    float pad0;                  // 36
+    float pad1;                  // 40
+    float pad2;                  // 44
+};
+static_assert(sizeof(PropInstance) == 48, "PropInstance 布局需与 PropPass 输入布局一致");
+
+// 接触阴影斑顶点（28B）：世界坐标 + [-1,1] 局部 UV + 强度 + 填充
+struct ContactVertex {
+    DirectX::XMFLOAT3 position;
+    DirectX::XMFLOAT2 uv;
+    float strength;
+    float pad;
+};
+static_assert(sizeof(ContactVertex) == 28, "ContactVertex 布局需与 Prop.hlsl 输入布局一致（偏移 0/12/20）");
+
+struct PropDrawData {
+    D3D12_VERTEX_BUFFER_VIEW meshVb{};
+    D3D12_INDEX_BUFFER_VIEW meshIb{};
+    D3D12_VERTEX_BUFFER_VIEW instanceVb{};
+    uint32_t indexCount = 0;
+    uint32_t instanceCount = 0;
+};
+
+struct PropMeshInfo {
+    std::string name;
+    uint32_t triangleCount = 0;
+    uint32_t instanceCount = 0;
+    bool outlineUsed = false;  // 是否有实例开启描边（描边通道据此跳过整件网格）
+    DirectX::XMFLOAT3 bboxMin{};
+    DirectX::XMFLOAT3 bboxMax{};
+};
+
+class Props {
+public:
+    // 读取 assets/props.siprop（失败返回 false，渲染器跳过道具）
+    bool Load(const std::wstring& path);
+
+    // 一次性摆放：按地形高度/法线/splat 与植被位置避让，生成实例与接触阴影网格
+    void Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed);
+
+    void CreateGpu(ID3D12Device* device, Uploader& uploader);
+    void DestroyGpu();
+    bool HasGpu() const { return m_gpuReady; }
+    bool Loaded() const { return !m_meshes.empty(); }
+
+    uint32_t MeshCount() const { return static_cast<uint32_t>(m_meshes.size()); }
+    const PropMeshInfo& Mesh(uint32_t i) const { return m_meshes[i].info; }
+    const PropDrawData& Draw(uint32_t i) const { return m_meshes[i].draw; }
+    const std::vector<PropInstance>& Instances(uint32_t i) const { return m_meshes[i].instances; }
+    int FindMesh(const char* name) const;
+
+    uint32_t InstanceTotal() const;
+    uint32_t ActiveMeshCount() const;   // 有实例的道具网格数（主通道 DC 数）
+    uint32_t OutlineMeshCount() const;  // 开描边的道具网格数（描边通道 DC 数）
+    uint32_t TriangleCount() const { return m_triangleCount; }        // 主通道三角
+    uint32_t OutlineTriangleCount() const { return m_outlineTris; }   // 描边额外三角
+    uint32_t ContactTriangleCount() const { return m_contactIndexCount / 3; }
+    uint32_t BoatCount() const { return m_boatCount; }
+
+    const D3D12_VERTEX_BUFFER_VIEW& ContactVb() const { return m_contactVbView; }
+    const D3D12_INDEX_BUFFER_VIEW& ContactIb() const { return m_contactIbView; }
+    uint32_t ContactIndexCount() const { return m_contactIndexCount; }
+
+private:
+    struct MeshData {
+        PropMeshInfo info;
+        std::vector<PropVertex> verts;
+        std::vector<uint32_t> indices;
+        std::vector<PropInstance> instances;
+        ComPtr<ID3D12Resource> vb;
+        ComPtr<ID3D12Resource> ib;
+        ComPtr<ID3D12Resource> instVb;
+        PropDrawData draw;
+    };
+
+    void AddInstance(uint32_t meshIndex, const PropInstance& inst);
+    void BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength);
+    void CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
+                      D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out);
+
+    std::vector<MeshData> m_meshes;
+    std::vector<ContactVertex> m_contactVerts;
+    std::vector<uint32_t> m_contactIndices;
+    ComPtr<ID3D12Resource> m_contactVb;
+    ComPtr<ID3D12Resource> m_contactIb;
+    D3D12_VERTEX_BUFFER_VIEW m_contactVbView{};
+    D3D12_INDEX_BUFFER_VIEW m_contactIbView{};
+    uint32_t m_contactIndexCount = 0;
+    uint32_t m_contactCount = 0;
+    uint32_t m_triangleCount = 0;
+    uint32_t m_outlineTris = 0;
+    uint32_t m_boatCount = 0;
+    bool m_gpuReady = false;
+};
+
+}  // namespace si

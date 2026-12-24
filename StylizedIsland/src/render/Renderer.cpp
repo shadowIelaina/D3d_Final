@@ -26,6 +26,17 @@ std::wstring ResolveShaderRoot() {
     return L"shaders";
 }
 
+// 资源目录（assets/）：同样优先 exe 同级，其次工作目录
+std::wstring ResolveAssetRoot() {
+    wchar_t exePath[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (len > 0) {
+        const std::filesystem::path candidate = std::filesystem::path(exePath).parent_path() / L"assets";
+        if (std::filesystem::exists(candidate)) return candidate.wstring();
+    }
+    return L"assets";
+}
+
 float Saturate(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 float Smooth01(float t) {
     t = Saturate(t);
@@ -53,6 +64,13 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     if (!m_vegetationGenerated) {
         m_vegetation.Generate(m_terrain, kTerrainSeed);
         m_vegetationGenerated = true;
+    }
+    // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
+    if (!m_propsGenerated) {
+        if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
+            m_props.Place(m_terrain, m_vegetation, kTerrainSeed);
+        }
+        m_propsGenerated = true;
     }
 
     m_camera.Reset();
@@ -98,10 +116,12 @@ void Renderer::CreateSceneResources() {
     m_ramp.Create(m_device.Get(), m_uploader, m_srvHeap, m_srvTableBase + 1);
     m_shadowPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_srvTableBase + 2);
     m_vegetation.CreateGpu(m_device.Get(), m_uploader);
+    m_props.CreateGpu(m_device.Get(), m_uploader);
 
     m_skyPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_terrainPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_vegetationPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_propPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_waterPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_cloudPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
 
@@ -112,11 +132,13 @@ void Renderer::DestroySceneResources(bool waitForGpu) {
     if (waitForGpu && m_queue.Get()) m_queue.Flush();
     m_cloudPass.Destroy();
     m_waterPass.Destroy();
+    m_propPass.Destroy();
     m_vegetationPass.Destroy();
     m_terrainPass.Destroy();
     m_skyPass.Destroy();
     m_shadowPass.Destroy();
     m_ramp.Destroy();
+    m_props.DestroyGpu();
     m_vegetation.DestroyGpu();
     m_terrain.DestroyGpu();
     DestroyDepthTarget();
@@ -345,9 +367,9 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &barrier);
     }
 
-    // ── Pass 0：CSM 阴影（地形 + 植被） ──
+    // ── Pass 0：CSM 阴影（地形 + 植被 + 道具） ──
     m_profiler.BeginPass(list, frameIndex, 0, "SHADOW");
-    m_shadowPass.Render(list, m_terrain, m_vegetation, &m_vegetationPass);
+    m_shadowPass.Render(list, m_terrain, m_vegetation, &m_vegetationPass, m_props, &m_propPass);
     m_profiler.EndPass(list, frameIndex, 0);
 
     // ── Pass 1：天空 ──
@@ -365,6 +387,11 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_vegetationPass.Render(list, cbAddr, rtv, dsv, m_vegetation, m_srvHeap, m_srvTableBase, m_width, m_height);
     m_profiler.EndPass(list, frameIndex, 3);
 
+    // ── Pass 4：道具（地标/建筑/小帆船 + 接触阴影 + 细描边，共用主深度） ──
+    m_profiler.BeginPass(list, frameIndex, 4, "PROP");
+    m_propPass.Render(list, cbAddr, rtv, dsv, m_props, m_srvHeap, m_srvTableBase, m_width, m_height, m_outlineVisible);
+    m_profiler.EndPass(list, frameIndex, 4);
+
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（水面 Pass 要采样它做遮挡与水深）
     {
         D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
@@ -372,10 +399,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 4：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
-    m_profiler.BeginPass(list, frameIndex, 4, "WATER");
+    // ── Pass 5：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
+    m_profiler.BeginPass(list, frameIndex, 5, "WATER");
     m_waterPass.Render(list, cbAddr, rtv, m_width, m_height, m_srvHeap, m_srvTableBase);
-    m_profiler.EndPass(list, frameIndex, 4);
+    m_profiler.EndPass(list, frameIndex, 5);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（云团要深度测试，下一帧地形也要清深度）
     {
@@ -384,17 +411,17 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 5：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
-    m_profiler.BeginPass(list, frameIndex, 5, "CLOUD");
+    // ── Pass 6：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
+    m_profiler.BeginPass(list, frameIndex, 6, "CLOUD");
     {
         const D3D12_VERTEX_BUFFER_VIEW cloudVb =
             m_cloudPass.BuildBillboards(camPos, static_cast<float>(ctx.totalSeconds), slot.upload);
         m_cloudPass.Render(list, cbAddr, rtv, dsv, cloudVb, m_width, m_height);
     }
-    m_profiler.EndPass(list, frameIndex, 5);
+    m_profiler.EndPass(list, frameIndex, 6);
 
-    // ── Pass 6：HUD ──
-    m_profiler.BeginPass(list, frameIndex, 6, "HUD");
+    // ── Pass 7：HUD ──
+    m_profiler.BeginPass(list, frameIndex, 7, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -402,7 +429,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
     }
-    m_profiler.EndPass(list, frameIndex, 6);
+    m_profiler.EndPass(list, frameIndex, 7);
 
     // ── 提交 ──
     D3D12_RESOURCE_BARRIER toPresent =
@@ -423,7 +450,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M3 VEGETATION";
+    m_hudData.title = "STYLIZED ISLAND  /  M4 PROPS & LANDMARKS";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -455,16 +482,37 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     const uint32_t terrainTris = m_terrain.TriangleCount();
     const uint32_t vegTris = m_vegetation.TriangleCount();
+    const uint32_t propTris = m_props.TriangleCount();
+    const uint32_t propExtraTris = m_props.OutlineTriangleCount() + m_props.ContactTriangleCount();
     const uint32_t cloudTris = 7u * 2u;
     const uint32_t hudTris = m_hud.VertexCount() / 3;
-    // DrawCall：阴影(地形 3 + 植被 9) + 天空 1 + 地形 1 + 植被 4 + 水面 1 + 云团 1 + HUD 1 = 21
-    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u)  DC : %u",
-                  terrainTris + vegTris + cloudTris + hudTris, terrainTris, vegTris, 21u);
+    // DrawCall：阴影(地形 3 + 植被投影 3×Ns + 道具 3×M) + 天空 1 + 地形 1 + 植被 N + 道具(接触 1 + 主体 M + 描边 K)
+    //           + 水面 1 + 云团 1 + HUD 1；草不投影（见 VegetationPass::RenderShadow），Ns 不含草
+    uint32_t vegKinds = 0;
+    uint32_t vegShadowKinds = 0;
+    for (uint32_t k = 0; k < Vegetation::kKindCount; ++k) {
+        const VegKind kind = static_cast<VegKind>(k);
+        if (m_vegetation.InstanceCount(kind) > 0) {
+            ++vegKinds;
+            if (kind != VegKind::Grass) ++vegShadowKinds;
+        }
+    }
+    const uint32_t propMeshes = m_props.ActiveMeshCount();
+    const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
+    const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + 1u;
+    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
+                  terrainTris + vegTris + propTris + propExtraTris + cloudTris + hudTris, terrainTris, vegTris,
+                  propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
     std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
                   m_vegetation.InstanceCount(VegKind::Tree), m_vegetation.InstanceCount(VegKind::Bush),
                   m_vegetation.InstanceCount(VegKind::Rock), m_vegetation.InstanceCount(VegKind::Grass));
+    m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+
+    std::snprintf(buf, sizeof(buf), "PROP : %u INST  %u MESH  BOAT %u  OUTLINE %s", m_props.InstanceTotal(),
+                  propMeshes, m_props.BoatCount(), m_outlineVisible ? "ON" : "OFF");
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
     std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),
@@ -477,7 +525,7 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     m_hudData.lines.push_back({"RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP", 0xFF8FA8C0u});
     m_hudData.lines.push_back({"ARROWS SUN / 1-2-3 MORN-NOON-DUSK / R RESET", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"F1 HUD / V VSYNC / ESC QUIT", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / ESC QUIT", 0xFF8FA8C0u});
 }
 
 }  // namespace si

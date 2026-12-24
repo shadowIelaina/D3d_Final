@@ -59,7 +59,7 @@
       <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul</Command>
+      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul &amp; if exist "$(ProjectDir)assets" xcopy /Y /E /I /Q "$(ProjectDir)assets" "$(OutDir)assets" &gt;nul</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -84,7 +84,7 @@
       <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul</Command>
+      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul &amp; if exist "$(ProjectDir)assets" xcopy /Y /E /I /Q "$(ProjectDir)assets" "$(OutDir)assets" &gt;nul</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -107,11 +107,13 @@
     <ClCompile Include="src\scene\Camera.cpp" />
     <ClCompile Include="src\scene\Terrain.cpp" />
     <ClCompile Include="src\scene\Vegetation.cpp" />
+    <ClCompile Include="src\scene\Props.cpp" />
     <ClCompile Include="src\shading\RampBaker.cpp" />
     <ClCompile Include="src\passes\ShadowPass.cpp" />
     <ClCompile Include="src\passes\SkyPass.cpp" />
     <ClCompile Include="src\passes\TerrainPass.cpp" />
     <ClCompile Include="src\passes\VegetationPass.cpp" />
+    <ClCompile Include="src\passes\PropPass.cpp" />
     <ClCompile Include="src\passes\WaterPass.cpp" />
     <ClCompile Include="src\passes\CloudPass.cpp" />
     <ClCompile Include="src\ui\BitmapFont.cpp" />
@@ -138,11 +140,13 @@
     <ClInclude Include="src\scene\Camera.h" />
     <ClInclude Include="src\scene\Terrain.h" />
     <ClInclude Include="src\scene\Vegetation.h" />
+    <ClInclude Include="src\scene\Props.h" />
     <ClInclude Include="src\shading\RampBaker.h" />
     <ClInclude Include="src\passes\ShadowPass.h" />
     <ClInclude Include="src\passes\SkyPass.h" />
     <ClInclude Include="src\passes\TerrainPass.h" />
     <ClInclude Include="src\passes\VegetationPass.h" />
+    <ClInclude Include="src\passes\PropPass.h" />
     <ClInclude Include="src\passes\WaterPass.h" />
     <ClInclude Include="src\passes\CloudPass.h" />
     <ClInclude Include="src\ui\BitmapFont.h" />
@@ -153,6 +157,7 @@
     <None Include="shaders\Sky.hlsl" />
     <None Include="shaders\Terrain.hlsl" />
     <None Include="shaders\Vegetation.hlsl" />
+    <None Include="shaders\Prop.hlsl" />
     <None Include="shaders\Water.hlsl" />
     <None Include="shaders\CloudBillboard.hlsl" />
     <None Include="shaders\ShadowDepth.hlsl" />
@@ -162,6 +167,8 @@
     <None Include="shaders\common\SharedTypes.h" />
     <None Include="build.ps1" />
     <None Include="run.ps1" />
+    <None Include="tools\bake_props.py" />
+    <None Include="assets\props.siprop" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
