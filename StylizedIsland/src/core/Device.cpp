@@ -28,7 +28,8 @@ void Device::Create() {
     m_maxShaderModel = sm.HighestShaderModel;
 
     // DXC 目标 profile 不能高于设备支持的最高 SM（如 RTX 30 系最高 6.5，用 6.6 编出的 DXIL 建 PSO 会 E_INVALIDARG）
-    const unsigned minor = std::min<unsigned>((static_cast<unsigned>(m_maxShaderModel) >> 4) & 0xF, 6u);
+    // D3D_SHADER_MODEL 编码：高 4 位主版本、低 4 位次版本（0x65 = 6.5）
+    const unsigned minor = std::min<unsigned>(static_cast<unsigned>(m_maxShaderModel) & 0xFu, 6u);
     m_vsProfile = L"vs_6_" + std::to_wstring(minor);
     m_psProfile = L"ps_6_" + std::to_wstring(minor);
 

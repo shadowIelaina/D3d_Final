@@ -163,7 +163,9 @@
 `vs_6_6`/`ps_6_6`（`Device::VsProfile()/PsProfile()` 本来只给 HUD 用了）。DXIL 目标 SM 高于设备最高支持时，
 `CreateGraphicsPipelineState` 返回 `E_INVALIDARG`，首个建 PSO 的 ShadowPass 先报错。
 **修复**：
-- `Device` 缓存实际 profile 字符串（`vs_6_<minor>` / `ps_6_<minor>`，minor = min(设备最高 SM, 6)），并写入启动日志。
+- `Device` 缓存实际 profile 字符串（`vs_6_<minor>` / `ps_6_<minor>`，minor = 设备最高 SM 的低 4 位，上限 6），并写入启动日志。
+- 二次修正：首版把 minor 误写成 `(SM >> 4) & 0xF`（恒为 6），日志出现 `最高SM=6.5 (profile vs_6_6 / ps_6_6)`，
+  于是 HUD 又报 `CreateGraphicsPipelineState(HUD) E_INVALIDARG [行 77]`；改为 `SM & 0xF` 后 3060 得 `vs_6_5 / ps_6_5`。
 - `ShaderCompiler` 增加 `SetDeviceProfiles()` / `VsProfile()` / `PsProfile()`；`Renderer::CreateDeviceSide` 与
   `HandleDeviceLost` 在设备创建后同步 profile；`Compile` 对 `vs_*` / `ps_*` 目标自动对齐设备 profile（防以后新增 Pass 再踩坑）。
 - ShadowPass / SkyPass / TerrainPass / WaterPass / CloudPass 全部改用 `compiler.VsProfile()/PsProfile()`。
