@@ -146,7 +146,9 @@ float4 PSBloomPrefilter(VSOut input) : SV_Target {
     c += gTex0.SampleLevel(gLinearClamp, input.uv + float2(texel.x, texel.y), 0).rgb;
     c *= 0.25f;
 
-    const float br = max(c.r, max(c.g, c.b));
+    // 按亮度而非最大通道取阈值：青蓝天空的 B 通道接近 1 但亮度只有 ~0.83，
+    // 用 max(r,g,b) 会让整片天空自己发光、把云和天的对比洗掉；用亮度则只有白云/白沫/高光真正发光。
+    const float br = Luminance(max(c, 0.0f));
     float soft = clamp(br - th + knee, 0.0f, 2.0f * knee);
     soft = soft * soft / (4.0f * knee + 1e-5f);
     const float contrib = max(soft, br - th) / max(br, 1e-5f);
@@ -205,7 +207,10 @@ float4 PSTonemap(VSOut input) : SV_Target {
     // ACES 会略微压平中间调：轻量对比 + 饱和补偿（数值经实机截图离线对比选定）
     c = (c - 0.5f) * 1.06f + 0.5f;
     const float l = Luminance(c);
-    c = lerp(float3(l, l, l), c, 1.06f);
+    // ACES 对高光去饱和：青蓝天空/白云会被一起压到近白，天空发灰、云没对比。
+    // 按亮度对高光回补饱和度（中性白不受影响），让天空回到风之杖式的通透青蓝。
+    const float hi = smoothstep(0.58f, 0.94f, l);
+    c = lerp(float3(l, l, l), c, 1.06f + 0.70f * hi);
 
     c += DitherNoise(input.position.xy);
     return float4(saturate(c), 1.0f);

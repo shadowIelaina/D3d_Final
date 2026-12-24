@@ -537,13 +537,19 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - `PSSsao` 最初在 `ddx/ddy` 之前对天空早退 → 轮廓处 2×2 像素组内控制流分叉、导数可能取到无效值；把法线求值提到早退之前。
 
 **验证**：DXC 离线 `Post.hlsl` 7 入口 × (`6_5` / `6_0`) 全部通过；Release 编译 exit 0；`bin/shaders/Post.hlsl` 已同步。
-**待实机确认**：Bloom 是否过亮/过弱（`postParams.x`）、ACES 后整体亮度与草地/海水饱和度（`postParams.y` + 对比/饱和系数）、SSAO 是否有噪点/黑边或过重（`postParams.z` / 半径 / 双边上限）、`SSAO`/`BLOOM`/`POST` 三槽耗时。
+**实机复核（18:21，两张截图：默认机位 / 俯角 15° 近景，已归档 `docs/screenshots/M5a_post.png`、`M5a_closeup.png`）**
+- 实测：TRI **311,566 / 311,568**、DC **96**、GPU **2.03 ms（远）/ 1.73 ms（近）**、CPU 3.73~3.85 ms、FPS **240.6 / 239.1**；新槽耗时 **SSAO 0.12 / BLOOM 0.07 / POST 0.06 ms**（与预估一致）；其余槽 Shadow 0.30~0.33 / Sky 0.10 / Terrain 0.59~0.70 / VEG 0.16~0.20 / PROP 0.01~0.02 / Water 0.10~0.56 / Cloud 0.02~0.04 / HUD 0.01。
+- 观感：SSAO 在树冠底部、树根、岩石与山坡凹处给出干净柔和暗部，无噪点/黑边；Bloom 让云边与白沫有轻微柔光；高光裁切（像素最大通道 ≥0.99）从 M4.5 的 8.2% 降到 2.9%；海水更深更饱和（平均 (0.10,0.29,0.59) → (0.05,0.27,0.70)）、岛屿更鲜活（p95 亮度 0.80 → 0.91）。**唯一回归：ACES + Bloom 把青蓝天空洗淡**——纯蓝天像素饱和度 0.36 → 0.28（近景 0.48 → 0.28），云与天对比变弱。
+- 根因：① ACES 对高光去饱和，天空线性 B≈0.86 被压到 0.77，R 从 0.61 抬到 0.69；② Bloom 预过滤按 `max(r,g,b)` 取阈值，天空 B≈0.97 让整片天空自己发光，再抬亮约 +0.07。
+- 修复（M5a 复核）：`Post.hlsl::PSBloomPrefilter` 改按**亮度**取阈值（`Luminance(c)`），`PostPass.cpp` 阈值/膝宽 0.80/0.16 → **0.82/0.14**、`Renderer.cpp` Bloom 强度 0.32 → **0.38**（天空亮度 ~0.83 只贡献 ~2%，白云/白沫/高光仍发光）；`PSTonemap` 在对比 +6% 后按亮度回补饱和度：`hi = smoothstep(0.58, 0.94, l)`，`lerp(luma, c, 1.06 + 0.70 * hi)`（中性白不受影响，仅高亮彩色回补）。离线在 18:21 截图上重放（`docs/assets/preview_m5a_sky.png`）：纯蓝天饱和度 0.28 → 0.31，云更立体、岛/水更通透，草地（亮度 ~0.5）不受影响。
+- 验证：DXC `Post.hlsl` 7 入口 × 2 通过；Release exit 0；`bin/shaders/Post.hlsl` 已同步。待下一次实机复测天空。
 
 **可调参数速查（M5a）**
 | 想改什么 | 位置 |
 |---|---|
-| Bloom 强弱 / 阈值 / 膝宽 | `Renderer.cpp` 的 `pfc.postParams.x`（0.32）；`PostPass.cpp::RenderBloom` 的 `pre[2] = 0.80`、`pre[3] = 0.16` |
-| 曝光 / 对比 / 饱和 | `Renderer.cpp` 的 `pfc.postParams.y`（0.92）；`Post.hlsl::PSTonemap` 的 `1.06f` 两处 |
+| Bloom 强弱 / 阈值 / 膝宽 | `Renderer.cpp` 的 `pfc.postParams.x`（0.38）；`PostPass.cpp::RenderBloom` 的 `pre[2] = 0.82`、`pre[3] = 0.14`（按亮度判定，见 `Post.hlsl::PSBloomPrefilter`） |
+| 曝光 / 对比 / 饱和 | `Renderer.cpp` 的 `pfc.postParams.y`（0.92）；`Post.hlsl::PSTonemap` 的 `(c-0.5)*1.06+0.5` 与基础饱和 1.06 |
+| 高光回补饱和度（天空/云） | `Post.hlsl::PSTonemap` 的 `smoothstep(0.58, 0.94, l)` 与系数 `0.70`（0 = 关闭，回到 ACES 原样） |
 | SSAO 强度 / 半径 | `Renderer.cpp` 的 `pfc.postParams.z`（0.80）/ `.w`（1.0）；`Post.hlsl::PSSsao` 的 `clamp(distCam*0.006,1,4)`、`nd > 0.08`、`* 0.90` |
 | SSAO 噪点 / 模糊 | `Post.hlsl::PSSsaoBlur` 的 `0.6f`（深度权重）、`PSSsao` 的 `kSamples = 12` |
 | Bloom 级数 / 金字塔 | `PostPass.h` 的 `kBloomLevels = 4` |

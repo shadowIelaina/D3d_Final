@@ -135,8 +135,8 @@ core  ←─ render ←─ passes
   - 一个根签名挂 6 个 PSO：`PSSsao`、`PSSsaoBlur`、`PSBloomPrefilter`、`PSBloomDown`、`PSBloomUp`（加法混合 ONE/ONE）、`PSTonemap`（输出后台缓冲格式）；顶点统一用 `VSFullscreen`（`SV_VertexID` 全屏三角形）。
   - 根签名：`b0` 每帧常量（根 CBV）、`b1` 每 Pass 参数（4 个根常量，`SetGraphicsRoot32BitConstants`）、`t0`/`t1`/`t2` **三张各 1 个描述符的独立表**（调用方把任意 SRV 槽指给它们，所以一个着色器文件能服务所有后处理 Pass）、静态采样器 `s0` 线性 Clamp、`s1` 点 Clamp。
   - SSAO：由主深度重建世界点，`cross(ddy, ddx)` 求法线（放在天空早退之前，保证导数在统一控制流里）；世界半径 `clamp(distCam*0.006, 1, 4) * postParams.w`，12 采样黄金角半球 + 交错梯度噪声旋转，视距 550~950 m 淡出；再做 3×3 深度双边模糊。
-  - Bloom：`PSBloomPrefilter` 软膝阈值（0.80 / 膝宽 0.16）从场景提取亮部到 bloom0；`PSBloomDown` 盒式降采样到 1/16；`PSBloomUp` 3×3 tent 加法累加回 bloom0。
-  - `PSTonemap`：`scene × AO + bloom × postParams.x` → `pow(2.2)` 线性化（允许 >1 交给 ACES 滚降）→ 曝光 `postParams.y` → ACES（Narkowicz 拟合）→ `pow(1/2.2)` → 对比 1.06 / 饱和 1.06 补偿 → 抖动。
+  - Bloom：`PSBloomPrefilter` **按亮度**（`Luminance(c)`）软膝阈值（0.82 / 膝宽 0.14）从场景提取亮部到 bloom0——不要改回 `max(r,g,b)`：青蓝天空的 B 通道接近 1 但亮度只有 ~0.83，按最大通道会让整片天空自己发光；`PSBloomDown` 盒式降采样到 1/16；`PSBloomUp` 3×3 tent 加法累加回 bloom0。
+  - `PSTonemap`：`scene × AO + bloom × postParams.x` → `pow(2.2)` 线性化（允许 >1 交给 ACES 滚降）→ 曝光 `postParams.y` → ACES（Narkowicz 拟合）→ `pow(1/2.2)` → 对比 1.06 → 饱和 `1.06 + 0.70 * smoothstep(0.58, 0.94, 亮度)`（高光回补，抵消 ACES 对青蓝天空/云的去饱和；中性白不变）→ 抖动。
   - `PostPass::Resize` 重建全部 7 张 RT 并重写同槽 SRV；`Destroy()` 在 `DestroySceneResources` 调用；新增后处理 Pass 时改 `Post.hlsl` 入口 + `PostPass::Create` 的 `makePso` + `Renderer::Frame` 调用即可。
 - 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
 - 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。

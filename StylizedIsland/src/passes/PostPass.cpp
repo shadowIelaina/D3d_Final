@@ -207,8 +207,9 @@ void PostPass::RenderBloom(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_AD
     // 1) 亮部预过滤：scene → bloom0
     Transition(list, m_scene, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(list, m_bloom[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
+    // 阈值/软膝按亮度判定：0.82 / 0.14 只让白云、白沫与高光发光，天空底色不参与
     const float pre[4] = {1.0f / static_cast<float>(m_scene.width), 1.0f / static_cast<float>(m_scene.height),
-                          0.80f, 0.16f};
+                          0.82f, 0.14f};
     Draw(list, m_psoPrefilter.Get(), frameConstants, pre, srvHeap, m_srvBase + 0, m_srvBase + 0, m_srvBase + 0,
          m_bloom[0].rtv, m_bloom[0].width, m_bloom[0].height);
 

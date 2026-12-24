@@ -364,7 +364,7 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
 
         // M5 后处理参数：Bloom 强度 / 曝光 / SSAO 强度 / SSAO 半径倍率（关闭时把强度置 0，链路照常跑以便 A/B 对比）
-        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.32f : 0.0f, 0.92f, m_ssaoEnabled ? 0.80f : 0.0f, 1.0f);
+        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.38f : 0.0f, 0.92f, m_ssaoEnabled ? 0.80f : 0.0f, 1.0f);
 
         m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
                             pfc);
