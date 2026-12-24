@@ -1,4 +1,0 @@
-# Keep the bundled D3D12 NuGet package in version control so a fresh clone can
-# build offline (no NuGet restore needed). This deeper .gitignore overrides the
-# book repo's "*.dll / *.lib / *.exe" ignores for everything under packages/.
-!*
