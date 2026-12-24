@@ -259,10 +259,14 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         if (contactStrength > 0.0f) {
             const float w = m.info.bboxMax.x - m.info.bboxMin.x;
             const float d = m.info.bboxMax.z - m.info.bboxMin.z;
-            const float r = std::clamp(0.5f * std::max(w, d) * scale * contactRadiusScale, 0.35f, 2.4f);
+            const float r = std::clamp(0.5f * std::max(w, d) * scale * contactRadiusScale, 0.35f, 3.6f);
             BuildContactMesh(terrain, x, z, r, contactStrength);
         }
     };
+
+    // 比例基准：M4 首测（17:35）整套道具相对 400m 海岛偏小，俯瞰像散落的玩具；
+    // 统一放大到 1.5 倍左右（各类略有出入），摆位偏移量同步放大，避免放大后互相穿模。
+    constexpr float kS = 1.5f;
 
     // ── 1) 鸟居：山脊上的平坦草地（尽量高、尽量平） ──
     float toriiX = 0.0f, toriiZ = 0.0f, toriiYaw = 0.0f;
@@ -285,8 +289,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             toriiZ = bz;
             // 朝向默认机位方向（相机在 yaw≈0.63 rad 方位上），local +z → (sin, cos)
             toriiYaw = 0.63f + kPi;
-            placeAt(iToriiL, toriiX, toriiZ, toriiYaw, 1.0f, 0.10f, 1.0f, 0.0f, 0.0f, 0.32f, 0.62f);
-            anchors.push_back({toriiX, toriiZ, 5.0f});
+            placeAt(iToriiL, toriiX, toriiZ, toriiYaw, 1.6f, 0.14f, 1.0f, 0.0f, 0.0f, 0.32f, 0.62f);
+            anchors.push_back({toriiX, toriiZ, 7.5f});
         }
     }
 
@@ -296,20 +300,20 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     // 鸟居旁的石灯（左右各一）+ 引道两侧石墙
     if (hasTorii) {
         if (iLantern >= 0) {
-            placeAt(iLantern, toriiX + rightX * 3.6f + fwdX * 2.8f, toriiZ + rightZ * 3.6f + fwdZ * 2.8f,
-                    toriiYaw, 0.95f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
-            placeAt(iLantern, toriiX - rightX * 3.6f + fwdX * 2.8f, toriiZ - rightZ * 3.6f + fwdZ * 2.8f,
-                    toriiYaw, 0.95f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
+            placeAt(iLantern, toriiX + rightX * 5.2f + fwdX * 4.2f, toriiZ + rightZ * 5.2f + fwdZ * 4.2f,
+                    toriiYaw, 1.45f, 0.08f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
+            placeAt(iLantern, toriiX - rightX * 5.2f + fwdX * 4.2f, toriiZ - rightZ * 5.2f + fwdZ * 4.2f,
+                    toriiYaw, 1.45f, 0.08f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
         }
         if (iWall >= 0) {
-            placeAt(iWall, toriiX + rightX * 5.6f + fwdX * 3.2f, toriiZ + rightZ * 5.6f + fwdZ * 3.2f,
-                    toriiYaw, 1.0f, 0.12f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
-            placeAt(iWall, toriiX - rightX * 5.6f + fwdX * 3.2f, toriiZ - rightZ * 5.6f + fwdZ * 3.2f,
-                    toriiYaw, 1.0f, 0.12f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+            placeAt(iWall, toriiX + rightX * 8.2f + fwdX * 4.8f, toriiZ + rightZ * 8.2f + fwdZ * 4.8f,
+                    toriiYaw, 1.5f, 0.16f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+            placeAt(iWall, toriiX - rightX * 8.2f + fwdX * 4.8f, toriiZ - rightZ * 8.2f + fwdZ * 4.8f,
+                    toriiYaw, 1.5f, 0.16f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
         }
         if (iJizo >= 0) {
-            placeAt(iJizo, toriiX + rightX * 2.0f + fwdX * 5.2f, toriiZ + rightZ * 2.0f + fwdZ * 5.2f,
-                    toriiYaw, 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
+            placeAt(iJizo, toriiX + rightX * 3.0f + fwdX * 7.6f, toriiZ + rightZ * 3.0f + fwdZ * 7.6f,
+                    toriiYaw, 1.5f, 0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
         }
     }
 
@@ -322,8 +326,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         ScanGrid(terrain, 78.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
             if (h < 6.0f || h > 18.0f || n.y < 0.965f || sp.z < 0.65f) return;
             if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 16.0f) return;
-            if (!freeOfAnchors(x, z, 4.0f)) return;
-            if (NearVegetation(vegetation, x, z, 4.6f, 2.2f, 1.8f)) return;
+            if (!freeOfAnchors(x, z, 4.0f * kS)) return;
+            if (NearVegetation(vegetation, x, z, 4.6f * kS, 2.2f * kS, 1.8f * kS)) return;
             const float score = 12.0f * n.y + 5.0f * sp.z - 0.35f * std::fabs(h - 11.0f) - 0.01f * (x * x + z * z);
             if (score > bestScore) {
                 bestScore = score;
@@ -335,40 +339,40 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             hasWell = true;
             wellX = bx;
             wellZ = bz;
-            placeAt(iWell, wellX, wellZ, rng.Range(0.0f, 2.0f * kPi), 1.0f, 0.06f, 1.0f, 0.0f, 0.0f, 0.30f, 0.60f);
-            anchors.push_back({wellX, wellZ, 3.2f});
+            placeAt(iWell, wellX, wellZ, rng.Range(0.0f, 2.0f * kPi), 1.5f, 0.09f, 1.0f, 0.0f, 0.0f, 0.30f, 0.60f);
+            anchors.push_back({wellX, wellZ, 3.2f * kS});
 
             if (iHokora >= 0) {
                 // 小祠放在水井旁较平的一侧，面向水井
                 float bestNy = -1.0f, hx = wellX, hz = wellZ;
                 for (int k = 0; k < 12; ++k) {
                     const float a = 2.0f * kPi * k / 12.0f;
-                    const float cx = wellX + std::cos(a) * 3.8f;
-                    const float cz = wellZ + std::sin(a) * 3.8f;
+                    const float cx = wellX + std::cos(a) * 3.8f * kS;
+                    const float cz = wellZ + std::sin(a) * 3.8f * kS;
                     const float ny = terrain.NormalAt(cx, cz).y;
                     if (terrain.HeightAt(cx, cz) > 2.0f && ny > bestNy &&
-                        !NearVegetation(vegetation, cx, cz, 2.6f, 1.6f, 1.2f)) {
+                        !NearVegetation(vegetation, cx, cz, 2.6f * kS, 1.6f * kS, 1.2f * kS)) {
                         bestNy = ny;
                         hx = cx;
                         hz = cz;
                     }
                 }
                 const float yaw = std::atan2(wellX - hx, wellZ - hz);  // local +z 朝向水井
-                placeAt(iHokora, hx, hz, yaw, 1.0f, 0.06f, 1.0f, 0.0f, 0.0f, 0.28f, 0.60f);
-                anchors.push_back({hx, hz, 2.0f});
+                placeAt(iHokora, hx, hz, yaw, 1.5f, 0.09f, 1.0f, 0.0f, 0.0f, 0.28f, 0.60f);
+                anchors.push_back({hx, hz, 2.0f * kS});
                 if (iLantern >= 0) {
-                    placeAt(iLantern, wellX + std::cos(yaw) * 2.9f, wellZ - std::sin(yaw) * 2.9f, yaw, 0.9f, 0.05f, 1.0f,
-                            0.0f, 0.0f, 0.24f, 0.55f);
+                    placeAt(iLantern, wellX + std::cos(yaw) * 2.9f * kS, wellZ - std::sin(yaw) * 2.9f * kS, yaw, 1.35f,
+                            0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
                 }
             }
             if (iFence >= 0) {
                 // 水井后方一小段木栅栏（两段相接）
-                const float fx = wellX - std::cos(0.6f) * 3.4f;
-                const float fz = wellZ - std::sin(0.6f) * 3.4f;
+                const float fx = wellX - std::cos(0.6f) * 3.4f * kS;
+                const float fz = wellZ - std::sin(0.6f) * 3.4f * kS;
                 const float px = -std::sin(0.6f), pz = std::cos(0.6f);  // 栅栏走向（local +x → (cos yaw, -sin yaw)）
                 const float yaw = std::atan2(-pz, px);
-                placeAt(iFence, fx - px * 1.03f, fz - pz * 1.03f, yaw, 1.0f, 0.06f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
-                placeAt(iFence, fx + px * 1.03f, fz + pz * 1.03f, yaw, 1.0f, 0.06f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
+                placeAt(iFence, fx - px * 1.03f * kS, fz - pz * 1.03f * kS, yaw, 1.5f, 0.09f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
+                placeAt(iFence, fx + px * 1.03f * kS, fz + pz * 1.03f * kS, yaw, 1.5f, 0.09f, 0.9f, 0.0f, 0.0f, 0.22f, 0.5f);
             }
         }
     }
@@ -385,8 +389,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
                 if (sp.y + sp.z < 0.55f) return;  // 草/沙交界
                 if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 26.0f) return;
                 if (hasWell && Dist2D(x, z, wellX, wellZ) < 14.0f) return;
-                if (!freeOfAnchors(x, z, 2.5f)) return;
-                if (NearVegetation(vegetation, x, z, 3.4f, 1.8f, 1.5f)) return;
+                if (!freeOfAnchors(x, z, 2.5f * kS)) return;
+                if (NearVegetation(vegetation, x, z, 3.4f * kS, 1.8f * kS, 1.5f * kS)) return;
                 if (pass == 1 && benchCount == 1 && Dist2D(x, z, benchX[0], benchZ[0]) < 24.0f) return;
                 const float score = 10.0f * n.y - 0.8f * std::fabs(h - 3.2f) + 2.0f * sp.y;
                 if (score > bestScore) {
@@ -401,8 +405,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             const float gx = terrain.HeightAt(bx + e, bz) - terrain.HeightAt(bx - e, bz);
             const float gz = terrain.HeightAt(bx, bz + e) - terrain.HeightAt(bx, bz - e);
             const float yaw = std::atan2(-gx, -gz);  // local +z 朝下坡
-            placeAt(iBench, bx, bz, yaw, 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.26f, 0.62f);
-            anchors.push_back({bx, bz, 2.0f});
+            placeAt(iBench, bx, bz, yaw, 1.5f, 0.08f, 1.0f, 0.0f, 0.0f, 0.26f, 0.62f);
+            anchors.push_back({bx, bz, 2.0f * kS});
             benchX[benchCount] = bx;
             benchZ[benchCount] = bz;
             benchYaw[benchCount] = yaw;
@@ -410,18 +414,18 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         }
         if (benchCount >= 1 && iLantern >= 0) {
             // 长椅旁一盏石灯（靠内侧）
-            const float lx = benchX[0] - std::sin(benchYaw[0]) * 1.6f + std::cos(benchYaw[0]) * 1.5f;
-            const float lz = benchZ[0] - std::cos(benchYaw[0]) * 1.6f - std::sin(benchYaw[0]) * 1.5f;
+            const float lx = benchX[0] - std::sin(benchYaw[0]) * 1.6f * kS + std::cos(benchYaw[0]) * 1.5f * kS;
+            const float lz = benchZ[0] - std::cos(benchYaw[0]) * 1.6f * kS - std::sin(benchYaw[0]) * 1.5f * kS;
             if (terrain.HeightAt(lx, lz) > 1.5f) {
-                placeAt(iLantern, lx, lz, benchYaw[0], 0.9f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
+                placeAt(iLantern, lx, lz, benchYaw[0], 1.35f, 0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
             }
         }
         if (benchCount >= 2 && iJizo >= 0) {
             // 第二张长椅旁的地藏
-            const float jx = benchX[1] - std::sin(benchYaw[1]) * 1.4f - std::cos(benchYaw[1]) * 1.5f;
-            const float jz = benchZ[1] - std::cos(benchYaw[1]) * 1.4f + std::sin(benchYaw[1]) * 1.5f;
+            const float jx = benchX[1] - std::sin(benchYaw[1]) * 1.4f * kS - std::cos(benchYaw[1]) * 1.5f * kS;
+            const float jz = benchZ[1] - std::cos(benchYaw[1]) * 1.4f * kS + std::sin(benchYaw[1]) * 1.5f * kS;
             if (terrain.HeightAt(jx, jz) > 1.2f) {
-                placeAt(iJizo, jx, jz, benchYaw[1], 1.0f, 0.05f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
+                placeAt(iJizo, jx, jz, benchYaw[1], 1.5f, 0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.6f);
             }
         }
     }
@@ -435,10 +439,10 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             float bx = 0.0f, bz = 0.0f;
             ScanGrid(terrain, 88.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
                 if (h < 5.0f || h > 24.0f || n.y < 0.90f || sp.z < 0.55f) return;
-                if (!freeOfAnchors(x, z, 6.5f)) return;
-                if (NearVegetation(vegetation, x, z, 5.2f, 2.2f, 1.6f)) return;
+                if (!freeOfAnchors(x, z, 6.5f * kS)) return;
+                if (NearVegetation(vegetation, x, z, 5.2f * kS, 2.2f * kS, 1.6f * kS)) return;
                 for (int k = 0; k < placed; ++k) {
-                    if (Dist2D(x, z, sx[k], sz[k]) < 16.0f) return;
+                    if (Dist2D(x, z, sx[k], sz[k]) < 20.0f) return;
                 }
                 const float score = 8.0f * n.y + 4.0f * sp.z - 0.18f * std::fabs(h - 12.0f) + rng.Unit() * 2.5f;
                 if (score > bestScore) {
@@ -448,9 +452,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
                 }
             });
             if (bestScore <= -1e29f) break;
-            const float scale = rng.Range(0.92f, 1.18f);
-            placeAt(iSakura, bx, bz, rng.Range(0.0f, 2.0f * kPi), scale, 0.12f, 0.9f, 0.26f, 0.0f, 0.24f, 0.52f);
-            anchors.push_back({bx, bz, 4.5f});
+            const float scale = rng.Range(1.35f, 1.68f);
+            placeAt(iSakura, bx, bz, rng.Range(0.0f, 2.0f * kPi), scale, 0.16f, 0.9f, 0.30f, 0.0f, 0.24f, 0.52f);
+            anchors.push_back({bx, bz, 4.5f * kS});
             sx[placed] = bx;
             sz[placed] = bz;
             ++placed;
@@ -463,8 +467,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 80.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
             if (h < 4.0f || h > 15.0f || n.y < 0.92f || sp.z < 0.6f) return;
-            if (!freeOfAnchors(x, z, 5.0f)) return;
-            if (NearVegetation(vegetation, x, z, 5.0f, 2.0f, 1.5f)) return;
+            if (!freeOfAnchors(x, z, 5.0f * kS)) return;
+            if (NearVegetation(vegetation, x, z, 5.0f * kS, 2.0f * kS, 1.5f * kS)) return;
             const float score = 8.0f * n.y - 0.2f * std::fabs(h - 8.0f) + rng.Unit() * 3.0f;
             if (score > bestScore) {
                 bestScore = score;
@@ -473,9 +477,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             }
         });
         if (bestScore > -1e29f) {
-            placeAt(iBamboo, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(0.9f, 1.1f), 0.08f, 0.0f, 0.30f, 0.0f,
+            placeAt(iBamboo, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(1.4f, 1.65f), 0.10f, 0.0f, 0.34f, 0.0f,
                     0.22f, 0.42f);
-            anchors.push_back({bx, bz, 3.5f});
+            anchors.push_back({bx, bz, 3.5f * kS});
         }
     }
 
@@ -486,8 +490,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             float bx = 0.0f, bz = 0.0f;
             ScanGrid(terrain, 80.0f, 1.5f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
                 if (h < 4.0f || h > 22.0f || n.y < 0.90f || sp.z < 0.5f) return;
-                if (!freeOfAnchors(x, z, 3.0f)) return;
-                if (NearVegetation(vegetation, x, z, 2.0f, 1.4f, 1.0f)) return;
+                if (!freeOfAnchors(x, z, 3.0f * kS)) return;
+                if (NearVegetation(vegetation, x, z, 2.0f * kS, 1.4f * kS, 1.0f * kS)) return;
                 const float score = 8.0f * n.y + rng.Unit() * 4.0f;
                 if (score > bestScore) {
                     bestScore = score;
@@ -496,8 +500,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
                 }
             });
             if (bestScore <= -1e29f) break;
-            placeAt(iLog, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(0.9f, 1.15f), 0.10f, 0.8f, 0.0f, 0.0f, 0.24f, 0.55f);
-            anchors.push_back({bx, bz, 2.4f});
+            placeAt(iLog, bx, bz, rng.Range(0.0f, 2.0f * kPi), rng.Range(1.35f, 1.72f), 0.14f, 0.8f, 0.0f, 0.0f, 0.24f,
+                    0.55f);
+            anchors.push_back({bx, bz, 2.4f * kS});
         }
     }
 
@@ -513,11 +518,11 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             const float len = std::sqrt(x * x + z * z);
             if (len < 1.0f) return;
             const float rx = x / len, rz = z / len;
-            const float hIn = terrain.HeightAt(x - rx * 3.2f, z - rz * 3.2f);
-            const float hOut = terrain.HeightAt(x + rx * 3.2f, z + rz * 3.2f);
-            if (hIn < 0.9f || hIn > 2.8f) return;   // 内端要落在沙滩上
-            if (hOut > -0.25f || hOut < -2.2f) return;  // 外端要在浅水里
-            if (NearVegetation(vegetation, x, z, 3.0f, 1.6f, 1.4f)) return;
+            const float hIn = terrain.HeightAt(x - rx * 5.0f, z - rz * 5.0f);
+            const float hOut = terrain.HeightAt(x + rx * 5.0f, z + rz * 5.0f);
+            if (hIn < 0.8f || hIn > 3.2f) return;   // 内端要落在沙滩上
+            if (hOut > -0.25f || hOut < -3.0f) return;  // 外端要在浅水里
+            if (NearVegetation(vegetation, x, z, 3.0f * kS, 1.6f * kS, 1.4f * kS)) return;
             const float score = 6.0f * n.y - 0.9f * (std::fabs(hIn - 1.7f) + std::fabs(hOut + 0.9f));
             if (score > bestScore) {
                 bestScore = score;
@@ -531,17 +536,17 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             bridgeZ = bz;
             const float len = std::sqrt(bx * bx + bz * bz);
             bridgeYaw = std::atan2(-(bz / len), bx / len);  // local +x → 径向朝外
-            const float baseY = std::max(terrain.HeightAt(bx, bz), 0.0f) - 0.34f;
+            const float baseY = std::max(terrain.HeightAt(bx, bz), 0.0f) - 0.46f;
             PropInstance inst{};
             inst.position = XMFLOAT3(bx, baseY, bz);
             inst.yaw = bridgeYaw;
-            inst.scale = 1.0f;
+            inst.scale = 1.6f;
             inst.bob = 0.0f;
             inst.sway = 0.0f;
             inst.tint = rng.Unit();
             inst.outline = 1.0f;
             AddInstance(static_cast<uint32_t>(iBridge), inst);
-            anchors.push_back({bx, bz, 5.0f});
+            anchors.push_back({bx, bz, 5.0f * kS});
         }
     }
 
@@ -564,11 +569,11 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
                 }
             }
             if (!found) continue;
-            if (!freeOfAnchors(x, z, 2.0f)) continue;
-            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 4.0f) continue;
-            const float scale = rng.Range(0.85f, 1.25f);
-            placeAt(iReeds, x, z, rng.Range(0.0f, 2.0f * kPi), scale, 0.05f, 0.0f, 0.22f, 0.0f, 0.0f, 0.0f);
-            anchors.push_back({x, z, 1.2f});
+            if (!freeOfAnchors(x, z, 2.4f)) continue;
+            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 5.5f) continue;
+            const float scale = rng.Range(1.25f, 1.85f);
+            placeAt(iReeds, x, z, rng.Range(0.0f, 2.0f * kPi), scale, 0.07f, 0.0f, 0.28f, 0.0f, 0.0f, 0.0f);
+            anchors.push_back({x, z, 1.8f});
             ++placed;
         }
     }
@@ -580,16 +585,16 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         ScanGrid(terrain, 172.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
             (void)n;
             (void)sp;
-            if (h < -1.4f || h > -0.35f) return;
-            // 要求 8m 内有岸（h > 0.8），避免船跑到远海
+            if (h < -1.6f || h > -0.45f) return;
+            // 要求 9m 内有岸（h > 1.0），避免船跑到远海
             float nearLand = -10.0f;
             for (int k = 0; k < 8; ++k) {
                 const float a = 2.0f * kPi * k / 8.0f;
-                nearLand = std::max(nearLand, terrain.HeightAt(x + std::cos(a) * 6.0f, z + std::sin(a) * 6.0f));
+                nearLand = std::max(nearLand, terrain.HeightAt(x + std::cos(a) * 9.0f, z + std::sin(a) * 9.0f));
             }
-            if (nearLand < 0.9f) return;
-            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 9.0f) return;
-            const float score = -std::fabs(h + 0.75f) * 3.0f + 0.5f * nearLand + rng.Unit() * 0.6f;
+            if (nearLand < 1.0f) return;
+            if (hasBridge && Dist2D(x, z, bridgeX, bridgeZ) < 11.0f) return;
+            const float score = -std::fabs(h + 0.85f) * 3.0f + 0.5f * nearLand + rng.Unit() * 0.6f;
             if (score > bestScore) {
                 bestScore = score;
                 bx = x;
@@ -600,9 +605,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             const float len = std::sqrt(bx * bx + bz * bz);
             const float yaw = std::atan2(-(bz / len), bx / len);  // 船首朝外海
             PropInstance inst{};
-            inst.position = XMFLOAT3(bx, -0.16f, bz);
+            inst.position = XMFLOAT3(bx, -0.36f, bz);
             inst.yaw = yaw;
-            inst.scale = 1.0f;
+            inst.scale = 1.55f;
             inst.bob = 1.0f;
             inst.sway = 0.0f;
             inst.tint = 0.5f;

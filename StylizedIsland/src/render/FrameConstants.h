@@ -25,12 +25,14 @@ struct alignas(16) PerFrameConstants {
     DirectX::XMFLOAT4 windParams;
     DirectX::XMFLOAT4 screenParams;
     DirectX::XMFLOAT4 ambientTint;
+    DirectX::XMFLOAT4 waterFx;  // M4.5：xy = 小帆船世界 XZ, z = 泡沫环半径, w = 强度
 };
 
 static_assert(offsetof(PerFrameConstants, invViewProj) == 64, "布局漂移");
 static_assert(offsetof(PerFrameConstants, lightViewProj) == 128, "布局漂移");
 static_assert(offsetof(PerFrameConstants, cameraPosition) == 320, "布局漂移");
 static_assert(offsetof(PerFrameConstants, ambientTint) == 480, "布局漂移");
-static_assert(sizeof(PerFrameConstants) == 496, "布局漂移：需同步 shaders/common/SharedTypes.h");
+static_assert(offsetof(PerFrameConstants, waterFx) == 496, "布局漂移");
+static_assert(sizeof(PerFrameConstants) == 512, "布局漂移：需同步 shaders/common/SharedTypes.h");
 
 }  // namespace si

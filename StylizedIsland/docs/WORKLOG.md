@@ -429,3 +429,63 @@
 
 ### 下一步（M5）
 HDR 中间缓冲 → SSAO → 描边（全场景）→ Bloom → TAA → ACES；同时把色板切到线性空间；地形细节法线可顺带补。
+
+## 2026-12-24 17:55 M4 复核修复 + 风之杖 HD 海水（M4.5）
+
+用户实机首测（17:35 截图）：M4 跑通，GPU 1.23~1.76 ms / FPS 239~244 / TRI 302,942 / DC 86 / `PROP` 槽 0.01~0.02 ms。反馈三件事：
+① 山顶鸟居旁的石头「破碎」；② M4 新道具整体偏小、比例奇怪；③ 任务列表与渲染方向融合《塞尔达风之杖 HD》（卡通动态水）。
+
+### ① 岩石破碎（M3 遗留 bug，`Vegetation.cpp::BuildRock`）
+- **根因**：20 面 icosahedron 非索引展开，每个面三个角调用 `deform(d, cornerSeed)` 时分别传了 `11/23/37` 三个不同种子 →
+  同一个共享角点在相邻面里被噪声推到不同位置，面片之间裂开，实机看是几块漂浮的碎瓦片（截图放大确认）。
+- **修复**：扰动只依赖单位方向 `d`（`seed` 与 `seed+97` 两档 fbm 决定径向缩放 1.0±0.28），共享角点必然重合 → 水密；
+  细分 1（80 面）更圆润；底部 `q.y = max(q.y, -0.42)` 压平便于落地；逐面平面法线 + 逐面明度抖动保留块面感。
+- 代价：岩石 141 块，三角 2,820 → 11,280（整帧 TRI 预计 302,808 → 311,268）。
+
+### ② M4 道具放大（`Props.cpp::Place`）
+- 新增比例基准 `constexpr float kS = 1.5f`，**所有摆位偏移与 anchors 半径都乘 kS**，避免放大后石灯/石墙/小祠穿模。
+- 实例缩放：鸟居 1.6、石灯 1.45（水井/长椅旁 1.35）、石墙 1.5、地藏 1.5、水井 1.5、小祠 1.5、长椅 1.5、木栅栏 1.5、
+  樱花 1.35~1.68、竹 1.4~1.65、倒木 1.35~1.72、芦苇 1.25~1.85、木拱桥 1.6、小帆船 1.55。
+- 木桥：跨距检查 ±3.2 m → ±5.0 m（内端 h 0.8~3.2、外端 h −3.0~−0.25），下沉 0.34 → 0.46；小船：吃水 y −0.16 → −0.36，
+  近岸判定半径 6 → 9 m（h>1.0）、距桥 9 → 11 m；接触阴影半径上限 2.4 → 3.6 m。
+- 木桥实机像黑剪影：`bake_props.py` 新增 `PROP_GAIN = {"small_bridge": 1.55}`（按件提亮基色，不影响同名 Wood 材质的其他道具），重新烘焙（仍 24 件 / 13,800 三角 / 27,098 顶点）。
+- 复测落点（`si_proptest`）：`instances=26 / tris=11924 / outlineTris=11284 / contactTris=160 / boat=1`；
+  鸟居 (−2, 43.2, −14) scale 1.6、水井 (75, 16.3, −7) scale 1.5、长椅 (−130, −58) 与 (−38, 127)、木桥 (36.5, −0.04, −139) scale 1.6、小船 (59.6, −0.36, 135.2) scale 1.55、芦苇 4 处。
+
+### ③ 风之杖 HD 风格动态海水（`shaders/Water.hlsl` + `waterFx`）
+**参考**（用户提示自行检索）：Zelda Dungeon 对风之杖水面技术的拆解（三层泡沫贴图叠加 + 位移图扰动、岛屿边缘 UV 泡沫、多层拍岸）、
+Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + 物体交界泡沫）、RE-N-Y/waves（风之杖式 caustics 的 Voronoi 边）。
+归纳特征：深蓝海面 + 成圈白沫格网 + 格网下一层深蓝暗环；泡沫随流漂移扭动；岛缘同心泡沫环；物体交界面白环；HD 版更饱和、带柔光与真实涌浪。
+
+**实现（全部在片元里，不新增 Pass / 三角 / DC）**
+| 元素 | 做法 |
+|---|---|
+| 涌浪 Cel 色带 | `SwellField` = 3 组解析长波（波长约 55/33/21 m）叠加 → `smoothstep(0.50,0.57)` 切带，`baseColor *= lerp(0.90,1.08,band)`；海面出现缓慢滚动的大块明暗 |
+| Voronoi 泡沫格网 | `VoronoiEdge`（3×3 邻域，`F2−F1`）；`q = (p + drift·cell)/cell + warp·1.9`，`warp` 为 0.011 频率的两层 fbm；`cell = 34 m`；线宽 `max(0.034, fwidth·1.25)` 白沫、暗环宽 `max(0.085, fwidth·3.0)` 乘 `(0.70,0.80,0.93)`（0.50 强度）；大尺度噪声 `smoothstep(0.40,0.62)` 决定覆盖成片；`latticeFade = (1−smoothstep(120,260,dist))·smoothstep(1.6,4.2,depth)` |
+| 顺风白浪 | 沿风向 `(0.86,0.50)` 拉长的 fbm 条纹（`su·0.042 − 0.17t, sv·0.34`）+ 波峰遮罩 `smoothstep(0.74,0.86,swellN)`，只在深水（3.2~6.5 m 淡入）、140~300 m 淡出 |
+| 岸线同心环 | 保留原舌状白沫；新增 `lapPhase = 水深·4.4 − 1.7t + n1·4.5`，`sin` 切环 × 噪声破口，0~3 m 水深 |
+| 小船泡沫环 | `PerFrameConstants.waterFx`（xy=船 XZ，z=2.55×船缩放，w=强度）：环半径带 `0.30·sin(1.7t+2θ)+0.18·sin(2.9t−3θ)` 脉动、噪声破口 + 船底内侧泡沫；`Renderer::Frame` 从 `Props` 的 boat 实例填 |
+| 常量布局 | `SharedTypes.h` / `FrameConstants.h` 末尾加 `float4 waterFx`：`offsetof == 496`、`sizeof == 512`（原 496），两处 `static_assert` 同步 |
+
+**预览迭代（纯 Python 按公式重放 260² 俯视，约 230 m 半径；最终版存 `docs/assets/preview_water_ww.png`）**：第一版 `cell = 19 m` + `warp·1.15` + 暗环 0.60 + 覆盖阈值 0.30~0.58 →
+满屏蜂窝状小格、暗环过重；改 `cell = 34 m`、`warp·1.9`、覆盖 0.40~0.62、暗环 0.50、白浪阈值 0.66~0.74 后是风之杖式的大泡沫圈 + 深蓝暗环 + 滚动色带。
+（踩坑：着色器里把格网线变量命名为 `line`，DXC 报 `modifiers must appear before type`——`line` 是 HLSL 保留字，改名 `latticeLine`。）
+
+**验证**：DXC 离线 `6_5` / `6_0` 各 20/20 入口通过；Release 编译 exit 0；`bin/shaders/Water.hlsl`、`bin/assets/props.siprop` 已同步；`si_proptest` 复测 26 实例全部落地。
+**待实机确认**：岩石圆润度、放大后的道具比例与穿模、木桥亮度、海面格网密度/亮度/船泡沫环位置、WATER 槽耗时（预计 +0.1~0.3 ms）。
+
+**可调参数速查（M4.5）**
+| 想改什么 | 位置 |
+|---|---|
+| 泡沫格网大小 / 线宽 / 暗环 | `Water.hlsl` 的 `cell`、`wLine/wDark`、`darkRing * 0.50` 的色与强度 |
+| 格网覆盖范围 / 淡出距离 | `cov = smoothstep(0.40,0.62,…)`、`latticeFade` 的 120/260 |
+| 涌浪色带强弱 | `SwellField` 三组波长/速度、`smoothstep(0.50,0.57)`、`lerp(0.90,1.08,band)` |
+| 白浪多少 | `streak` 的 `smoothstep(0.66,0.74)` 与 `patchN` 的 `smoothstep(0.50,0.66)` |
+| 岸线泡沫环速度/范围 | `lapPhase` 的 4.4 与 1.7、`(1 - smoothstep(1.9,3.0,depth))` |
+| 船泡沫环半径/脉动 | `Renderer.cpp` 的 `2.55f * boat.scale`；`Water.hlsl` 的 `pulse` 两项 |
+| 岩石形态 | `Vegetation.cpp::BuildRock`（`MakeIcosphere(1)`、`radii`、噪声幅度 0.44/0.12、底 `-0.42`） |
+| 道具整体比例 | `Props.cpp::Place` 的 `kS` 与各 `placeAt` 的 scale |
+| 木桥亮度 | `bake_props.py` 的 `PROP_GAIN["small_bridge"]` |
+
+### 下一步（M5）
+HDR 中间缓冲 → SSAO → 描边（全场景）→ Bloom（顺带风之杖 HD 式柔光）→ TAA → ACES；色板切线性；地形细节法线。

@@ -100,7 +100,8 @@ core  ←─ render ←─ passes
 ## 5. 每帧常量与着色器约定
 
 `shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
-字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==496)` 把关）。改动步骤：
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==512)` 把关；M4.5 新增 `waterFx` 在偏移 496）。
+`waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。改动步骤：
 
 1. 改 `SharedTypes.h` 的 `PerFrameConstants`；
 2. 改 `FrameConstants.h` 同步字段，并更新 `offsetof` / `sizeof` 断言；
@@ -123,6 +124,9 @@ core  ←─ render ←─ passes
   - 同一个根签名挂 4 个 PSO：主通道（CULL_NONE、写深度、`VSMain/PSMain`）、描边（CULL_FRONT、`DepthWriteMask ZERO`、`VSOutline/PSOutline`，外扩 `0.022 m × instOutline × scale`）、接触阴影（alpha 混合 `SRC_ALPHA/INV_SRC_ALPHA`、不写深度、输入 `ContactVertex` 28 B：POSITION / TEXCOORD0(uv) / TEXCOORD1(strength)）、以及阴影通道（独立根签名 = 16 个根常量 + `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE）。
   - `Render` 顺序：接触阴影 1 次 `DrawIndexedInstanced` → 道具主体（每个有实例的网格 1 次）→ 描边（只画 `Mesh(i).outlineUsed` 的网格，可由 `O` 键关闭）。`RenderShadow` 对全部有实例的网格实例化绘制，由 `ShadowPass::Render` 在每级级联调用。
   - 新增道具只需改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙 + 在 `Props::Place` 里加摆放规则，**不用动 Pass**。
+  - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
+  - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。
+- 海水（M4.5，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField()`（3 组长波 → Cel 色带）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 控制 120~260 m 淡出与浅水淡入）、顺风条纹白浪（`su/sv` 沿 `(0.86,0.50)` 拉长）、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出俯视预览再实机确认。
 - 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
 - 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。
   主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
@@ -191,7 +195,8 @@ core  ←─ render ←─ passes
    辅助接口：`Terrain::HeightAt / NormalAt / SplatAt` 可用于贴地与按地表类型散布；新植被直接往 `Vegetation::Scatter` 里加规则即可。
 3. ~~**M4**：道具（和风地标全套：鸟居/石灯/水井/小祠/地藏/长椅/樱花/竹/倒木/木拱桥/芦苇/石墙/栅栏 + 程序化小帆船）+ 接触阴影 + 只对道具生效的 1~2px 细描边 + 风摆/船随波 + 道具投影。~~ ✅ 已完成（见 WORKLOG M4 与 [ASSETS.md](ASSETS.md)）
    辅助接口：`Props::Load / Place`（种子同地形）、`Props::Instances / MeshCount / Draw`；加道具改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙，再在 `Props::Place` 加摆放规则。
-4. **M5（下一步）**：HDR 中间缓冲 → SSAO → 描边 → Bloom → TAA → ACES；同时把色板切到线性空间；地形细节法线可顺带补。
+4. ~~**M4.5**：风之杖 HD 方向融合——卡通动态海水（Voronoi 泡沫格网 + 深蓝暗环 / Cel 涌浪色带 / 顺风白浪 / 岸线同心泡沫环 / 小船泡沫环）、岩石水密修复（80 面块面）、道具整体放大 ~1.5× 与木桥提亮。~~ ✅ 已完成（见 WORKLOG「M4 复核 + 风之杖 HD 海水」、PLAN §8）
+5. **M5（下一步）**：HDR 中间缓冲 → SSAO → 描边 → Bloom（顺带做风之杖 HD 式柔光）→ TAA → ACES；同时把色板切到线性空间；地形细节法线可顺带补。
 5. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子）+ 预设对比图。
 6. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
 

@@ -100,6 +100,12 @@ COLOR_TWEAK = {
     "Vermilion": (0.98, 0.96, 0.96),
 }
 
+# 单件道具整体明度增益（材质基色偏暗的素材单独提亮；不影响同材质名的其他道具）
+PROP_GAIN = {
+    # Quaternius 木桥基色很暗，实机在沙滩上几乎成黑剪影
+    "small_bridge": 1.55,
+}
+
 
 # ── glb 解析 ──────────────────────────────────────────────────────────────
 COMPONENT = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
@@ -220,7 +226,7 @@ def norm3(v):
     return (v[0] / l, v[1] / l, v[2] / l)
 
 
-def bake_prop(path, scale=1.0):
+def bake_prop(path, scale=1.0, gain=1.0):
     """返回 (verts, indices, stats)。verts 为 (pos, nrm, rgba, extra) 元组列表。"""
     gltf, blob = load_glb(path)
     nodes = gltf.get("nodes", [])
@@ -258,6 +264,8 @@ def bake_prop(path, scale=1.0):
             tw = COLOR_TWEAK.get(mname)
             if tw:
                 base = (base[0] * tw[0], base[1] * tw[1], base[2] * tw[2])
+            if gain != 1.0:
+                base = (min(1.0, base[0] * gain), min(1.0, base[1] * gain), min(1.0, base[2] * gain))
 
         first = len(verts)
         for i, p in enumerate(pos):
@@ -594,7 +602,7 @@ def main():
         if not os.path.exists(full):
             print("!! missing %s (%s)" % (name, rel))
             continue
-        verts, indices, stats = bake_prop(full, scale)
+        verts, indices, stats = bake_prop(full, scale, PROP_GAIN.get(name, 1.0))
         baked.append((name, verts, indices, stats))
         total_v += stats["verts"]
         total_t += stats["tris"]

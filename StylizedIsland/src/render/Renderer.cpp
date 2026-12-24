@@ -350,6 +350,14 @@ void Renderer::Frame(const FrameContext& ctx) {
             XMFLOAT4(static_cast<float>(m_width), static_cast<float>(m_height),
                      1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
 
+        // 风之杖式动态水：小帆船周围的泡沫环（半径取船体半长，随缩放）
+        pfc.waterFx = XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
+        const int boatMesh = m_props.FindMesh("boat");
+        if (boatMesh >= 0 && !m_props.Instances(static_cast<uint32_t>(boatMesh)).empty()) {
+            const PropInstance& boat = m_props.Instances(static_cast<uint32_t>(boatMesh)).front();
+            pfc.waterFx = XMFLOAT4(boat.position.x, boat.position.z, 2.55f * boat.scale, 1.0f);
+        }
+
         m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
                             pfc);
     }

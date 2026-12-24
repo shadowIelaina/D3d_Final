@@ -329,26 +329,31 @@ void BuildGrass(std::vector<VegVertex>& verts, std::vector<uint32_t>& indices, u
 }
 
 void BuildRock(std::vector<VegVertex>& verts, std::vector<uint32_t>& indices, uint32_t seed) {
-    // 低模岩石：icosahedron 20 面，径向扰动 + 逐面平面法线（平直棱面 → 风格化块面）
-    const std::vector<Tri> tris = MakeIcosphere(0);
-    const Vec3 radii(1.0f, 0.74f, 0.88f);
+    // 低模岩石：icosahedron 细分 1（80 面），径向扰动 + 逐面平面法线（平直棱面 → 风格化块面）。
+    // 注意：扰动必须只依赖单位方向 d（共享角点才能得到同一位置，网格水密）；
+    // 旧版给三个角传了不同 cornerSeed，相邻面各自位移 → 面片被撕开成碎块。
+    const std::vector<Tri> tris = MakeIcosphere(1);
+    const Vec3 radii(1.0f, 0.72f, 0.88f);
 
-    auto deform = [&](const Vec3& d, uint32_t cornerSeed) {
-        const float n1 = Fbm2(d.x * 1.9f + 3.1f, d.z * 1.9f + d.y * 1.3f + 8.7f, 2, seed + cornerSeed) - 0.5f;
-        const float lum = 1.0f + 0.30f * n1 * 2.0f;
-        Vec3 p = d * lum;
-        return Vec3(p.x * radii.x, p.y * radii.y + 0.10f, p.z * radii.z);
+    auto deform = [&](const Vec3& d) {
+        const float n1 = Fbm2(d.x * 1.7f + 3.1f, d.z * 1.7f + d.y * 1.1f + 8.7f, 2, seed) - 0.5f;
+        const float n2 = Fbm2(d.x * 3.9f + 21.4f, d.z * 3.9f - d.y * 2.6f + 5.3f, 2, seed + 97u) - 0.5f;
+        const float lum = 1.0f + 0.44f * n1 + 0.12f * n2;
+        const Vec3 p = d * lum;
+        Vec3 q(p.x * radii.x, p.y * radii.y + 0.06f, p.z * radii.z);
+        q.y = std::max(q.y, -0.42f);  // 压平底部：落地更稳，不露尖角
+        return q;
     };
 
     for (size_t fi = 0; fi < tris.size(); ++fi) {
         const Tri& t = tris[fi];
-        const Vec3 p0 = deform(t.a, 11u);
-        const Vec3 p1 = deform(t.b, 23u);
-        const Vec3 p2 = deform(t.c, 37u);
+        const Vec3 p0 = deform(t.a);
+        const Vec3 p1 = deform(t.b);
+        const Vec3 p2 = deform(t.c);
         const Vec3 centroid = (p0 + p1 + p2) * (1.0f / 3.0f);
         Vec3 n = Normalize(Cross(p1 - p0, p2 - p0));
-        if (Dot(n, centroid) < 0.0f) n = n * -1.0f;  // 保证朝外
-        const float b = 0.86f + 0.16f * HashToUnit(Hash32(static_cast<uint32_t>(fi) * 2654435761u + seed));
+        if (Dot(n, centroid - Vec3(0.0f, 0.06f, 0.0f)) < 0.0f) n = n * -1.0f;  // 保证朝外
+        const float b = 0.84f + 0.18f * HashToUnit(Hash32(static_cast<uint32_t>(fi) * 2654435761u + seed));
 
         const uint32_t base = static_cast<uint32_t>(verts.size());
         auto push = [&](const Vec3& p) {

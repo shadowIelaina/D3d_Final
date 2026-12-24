@@ -44,6 +44,7 @@ glb ──tools/bake_props.py（纯 Python 标准库）──▶ assets/props.si
 - 遍历节点层级，把矩阵/TRS 变换烘进顶点（多 prim 合并成一个网格）；
 - 材质 `baseColorFactor` → 顶点 `albedo.rgb`；`COLOR_0`（Sakura 的顶点 AO，0.58~1.0）→ 乘进 `albedo`；
 - 材质名 → `roughness`（`ROUGHNESS` 表，默认 0.82）、`emissiveFactor` → 自发光强度（石灯纸罩、神社纸窗）；
+- `COLOR_TWEAK`（按材质名压饱和）与 `PROP_GAIN`（按道具名整体提亮；`small_bridge` 1.55，Quaternius 木桥基色太暗，实机像黑剪影）；
 - 重定位：XZ 包围盒中心归零、底面 y=0，方便按地形高度直接摆；
 - 输出 48 B/顶点：`position(12) + normal(12) + color(16: rgb albedo, a = Ramp 行号) + extra(8: roughness, emissive)`。
 
