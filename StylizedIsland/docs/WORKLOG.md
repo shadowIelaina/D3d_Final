@@ -491,6 +491,7 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
   | 涌浪色带 | 过渡 0.49~0.60、幅度 0.92~1.07；`bandAA = 1 - smoothstep(0.45, 1.80, footWorld*0.20)` → 贴地平线淡成均匀蓝，不再碎成噪点 |
 - **预览方法**：新写透视预览 `%TEMP%\si_ww_persp.py`（按 `Camera` 参数 ray→y=0 求交、400×220/640×352 逐像素重放着色器公式，用相邻像素差分近似 `fwidth`），**并把像素足迹按 1010/H 折算回实机 1920×1010**（否则预览分辨率低 3~4.5 倍，会把淡出阈值判得过严）。结果存 `docs/assets/preview_water_ww_low.png`（yaw 17°/pitch 4°）与 `preview_water_ww_default.png`（yaw 36°/pitch 15.5°）：低角度下白线消失、只剩前景细格网 + 平滑色带 + 地平线干净蓝。
 - **验证**：DXC `Water.hlsl` 4/4 通过；Release exit 0；`bin/shaders/Water.hlsl` 已同步。实机数据（17:53 截图）：TRI 311,400 / DC 86 / GPU 1.23~1.59 ms（WATER 0.24~0.59 ms）/ FPS 239~240 → 已回填 README §6。
+- **实机确认（18:00 俯角 3° / 18:04 默认机位，截图归档 `docs/screenshots/M4.5_props.png`、`M4.5_water_lowangle.png`）**：低角度下粗白条与横向划痕消失，格网只在近景淡淡出现并平滑淡出，地平线干净；默认机位前景细格网 + 涌浪色带 + 岸线泡沫环观感正常。实测 TRI **311,398** / DC **86** / GPU **1.42~1.78 ms**（Shadow 0.24~0.30 / Sky 0.10~0.15 / Terrain 0.29~0.40 / VEG 0.16~0.17 / PROP 0.01 / Water 0.51~0.56 / Cloud 0.04 / HUD 0.01）/ CPU 3.84~3.86 ms / FPS **236.8~236.9**。M4.5 收口，进入 M5。
 
 **可调参数速查（M4.5）**
 | 想改什么 | 位置 |
