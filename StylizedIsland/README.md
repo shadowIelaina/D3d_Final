@@ -8,7 +8,7 @@
 - **程序化生成**：地形、splat、色阶 LUT、植被、道具全部代码生成，不下载任何外部模型/贴图。
 
 ![M1 地形](docs/screenshots/M1_terrain.png)
-![M2 海水与云](docs/screenshots/M2_ocean_clouds.png)
+![M2 海水与云（调优第一轮实机 13:56；云团矩形裁切、海面细碎白条已在后续轮次修正，待新一轮截图替换）](docs/screenshots/M2_ocean_clouds.png)
 
 ---
 
@@ -19,7 +19,7 @@
 | M0 | 窗口 / Flip 交换链(×3, AllowTearing) / 清屏 / HUD / GPU 逐 Pass 计时 / 设备丢失重建 | ✅ |
 | M1 | 程序化地形（高度场+侵蚀+splat+网格）/ 解析天空 / CSM×3 阴影 / Cel 光照 / 环绕相机 / 太阳调参 | ✅ |
 | M2 | 分层海水（深度分层色/白沫/双层法线/菲涅尔/高光/水下焦散）+ 卡通云（穹顶 FBM + 视差云团） | ✅ |
-| M3 | 植被（树/灌木/草簇 Instanced + 风场） | ⬜ |
+| M3 | 植被（树/灌木/草簇/岩石 程序化低模 + 实例化 + 风场顶点动画 + 双面草光照 + 植被投影） | ✅ |
 | M4 | 道具（遗迹拱门/栈桥/木船/岩石组）+ 接触阴影 + 克制描边 | ⬜ |
 | M5 | 后处理（SSAO → 描边 → Bloom → TAA → ACES） | ⬜ |
 | M6 | HUD 调参（太阳/时段/色板/Cel 阶数/雾/风/种子） | ⬜ |
@@ -73,7 +73,7 @@ cmake --build build --config Release
 | `Q / E` | 目标点升高 / 降低 |
 | 左键拖拽 / 右键按住 | 旋转视角（右键会捕获鼠标） |
 | 滚轮 | 推拉视距 |
-| `R` | 相机复位（斜俯视 45°） |
+| `R` | 相机复位（默认 15.5° 斜俯视，露出天空带） |
 | `← →` / `↑ ↓` | 太阳方位角 / 高度角 |
 | `1 / 2 / 3` | 晨 / 午 / 黄昏 预设 |
 | `F1` / `V` / `Esc` | 显隐 HUD / 切换垂直同步 / 退出 |
@@ -90,7 +90,8 @@ StylizedIsland/
 │  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
 │  └─ screenshots/                           # 里程碑截图
 ├─ shaders/
-│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Water.hlsl  CloudBillboard.hlsl  ShadowDepth.hlsl
+│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Vegetation.hlsl  Water.hlsl
+│  ├─ CloudBillboard.hlsl  ShadowDepth.hlsl
 │  └─ common/
 │     ├─ Common.hlsl                         # 数学工具 / 屏幕射线
 │     ├─ Noise.hlsl                          # 值噪声 / fBm / 抖动
@@ -102,23 +103,23 @@ StylizedIsland/
    │                                         # DescriptorHeap FrameResources(UploadArena) Uploader
    │                                         # RootSignatureBuilder PsoCache ShaderCompiler
    ├─ render/                                # Renderer（Pass 编排）GpuProfiler FrameConstants
-   ├─ scene/                                 # Camera  Terrain
+   ├─ scene/                                 # Camera  Terrain  Vegetation（树木/灌木/草/岩网格与散布）
    ├─ shading/                               # RampBaker（256×8 Cel/材质渐变 LUT）
-   ├─ passes/                                # ShadowPass(CSM×3)  SkyPass  TerrainPass
-   │                                         # WaterPass(全屏解析海面)  CloudPass(视差云团)
+   ├─ passes/                                # ShadowPass(CSM×3，含植被投影)  SkyPass  TerrainPass
+   │                                         # VegetationPass(实例化植被)  WaterPass(全屏解析海面)  CloudPass(视差云团)
    └─ ui/                                    # BitmapFont（内嵌字模） Hud
 ```
 
 ## 6. 当前实测预算（Release 1920×1055，RTX 3060 Laptop，VSync 开）
 
-| 指标 | 当前（M2 实测） | 目标 |
-|---|---|---|
-| 三角 | 74,420（地形 73,730 + 云团 30 + HUD） | < 600k |
-| DrawCall | 8（阴影 3 / 天空 1 / 地形 1 / 水面 1 / 云团 1 / HUD 1） | < 150 |
-| GPU 整帧 | **1.59 ms**（Shadow 0.25 / Sky 0.05 / Terrain 0.75 / Water 0.54 / Cloud 0.00 / HUD 0.01） | 1080p 60fps |
-| CPU 提交 | 4.17 ms，实测 FPS 248 | — |
-| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT + 主深度 SRV 复用原深度资源） | < 1.5 GB |
-| 地形 CPU 生成 | ≈ 500 ms（仅启动一次） | 启动可接受 |
+| 指标 | M2 实测（基线） | M3 预期 / 待实测 | 目标 |
+|---|---|---|---|
+| 三角 | 74,420（地形 73,730 + 云团 30 + HUD） | ≈ 279k（地形 73,730 + 植被 204,904 + 云 14 + HUD） | < 600k |
+| DrawCall | 8（阴影 3 / 天空 1 / 地形 1 / 水面 1 / 云团 1 / HUD 1） | 21（阴影 12 = 地形 3 + 植被 9 / 天空 1 / 地形 1 / 植被 4 / 水面 1 / 云团 1 / HUD 1） | < 150 |
+| GPU 整帧 | **1.59 ms**（Shadow 0.25 / Sky 0.05 / Terrain 0.75 / Water 0.54 / Cloud 0.00 / HUD 0.01） | M3 新增 VEG Pass 后的逐 Pass 耗时待实机补测 | 1080p 60fps |
+| CPU 提交 | 4.17 ms，实测 FPS 248 | 待实机补测 | — |
+| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT + 主深度 SRV 复用原深度资源） | ≈ 57 MB（植被静态网格 < 0.1 MB + 实例缓冲 ≈ 1.0 MB：树/灌/岩 ≈ 220 实例 + 草 20,000 簇） | < 1.5 GB |
+| 地形 + 植被 CPU 生成 | 地形 ≈ 500 ms | 植被散布另加 ≈ 数十 ms（仅启动一次，日志打印实际值） | 启动可接受 |
 
 ## 7. 已知限制
 
@@ -127,7 +128,9 @@ StylizedIsland/
 - **HUD 只支持 ASCII**：HUD 是自绘 5×7 点阵字体（为了零依赖），界面文案用英文缩写，中文只出现在日志与错误弹窗。
 - **地形为统一密度网格**（2m 一格）：M1 为保证无缝先关掉了 LOD，动态 3 级 LOD + 接缝吸附在 M2/M3 补。
 - **海面是全屏解析面**：M2 换成了视线与 y=0 平面求交的解析水面（不写几何深度、没有真实折射与顶点位移，波浪只体现在法线/泡沫上）；海床与近岸由主深度采样驱动深度分层色与白沫，焦散画在 Terrain 着色器里。真正的折射/Gerstner 位移留给后续里程碑。
-- **云分两层**：Sky.hlsl 的云穹是天空方向穹顶上的 FBM 密度层，CloudPass 的 7 朵云团是程序化噪声 billboard（不写深度、只做深度测试，会被山体遮挡）。
+- **云分两层**：Sky.hlsl 的云穹是天空方向穹顶上的 FBM 密度层；CloudPass 的 7 朵云团是 billboard（不写深度、只做深度测试，会被山体遮挡），造型为 9 个圆形云团的密度场并集 + 低频域扭曲 + 平底裁切，光照由场梯度伪法线切两阶 Cel。
+- **植被（M3）**：全部程序化低模 + 实例化（单次 `DrawIndexedInstanced`/类），无 LOD、无视锥/距离剔除——远景 2 万簇草仍全量提交（预算内，M7 再做 chunk 剔除）；风场是纯顶点位移（法线不随摆动变化，树影也不摆）；草簇 20,000 为上限，超过按均匀随机剔除；地形细节法线尚未补（留 M4/M5）。
+- **M3 画面待实机确认**：现阶段只做了 Release 编译、DXC 6_5/6_0 全入口校验与独立控制台程序散布统计（树 182 / 灌木 162 / 岩石 141 / 草 20,000，植被 204,904 三角）；实际画面与 GPU 耗时需双击一键启动后确认。
 - **色彩空间**：M1-M4 直接输出显示色到 8bit 后台缓冲；M5 引入 HDR 中间缓冲 + ACES 后再切线性工作流。
 - **M2 首轮实机画面（RTX 3060 Laptop, 1920×1055，调优前）**：运行稳定（GPU 1.59 ms / 248 FPS）。该截图采集时默认俯角 41° > 半 FOV，地平线在屏幕外，画面里没有真实天空，云也看不到（顶部灰白是远海被雾化的结果）；近岸白沫偏连续白带、海面细碎高光偏密。
   已做 M2 观感调优：默认机位改 15.5° 俯角 / 51.6° FOV 露出 0~10° 天空带；天空渐变与色板、云穹覆盖与淡出、云团位置与硬边、白沫断续斑块、海面高光收敛（详见 `docs/WORKLOG.md`「M2 观感调优」）。

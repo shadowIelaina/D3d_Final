@@ -41,12 +41,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // 系统 DPI 感知：客户区按物理像素创建，保证 1080p 内容不被拉伸
     SetProcessDPIAware();
     si::LogInit();
-    si::LogInfo("=== StylizedIsland 启动（M2）===");
+    si::LogInfo("=== StylizedIsland 启动（M3）===");
 
     int exitCode = 0;
     try {
         si::Window window;
-        if (!window.Create(instance, L"StylizedIsland - Wind Isle (M2)", 1920, 1080)) {
+        if (!window.Create(instance, L"StylizedIsland - Wind Isle (M3)", 1920, 1080)) {
             throw std::runtime_error("窗口创建失败");
         }
 

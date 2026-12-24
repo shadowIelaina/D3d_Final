@@ -6,7 +6,9 @@
 #include "core/Log.h"
 #include "core/RootSignatureBuilder.h"
 #include "core/ShaderCompiler.h"
+#include "passes/VegetationPass.h"
 #include "scene/Terrain.h"
+#include "scene/Vegetation.h"
 
 using namespace DirectX;
 
@@ -178,7 +180,8 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
     pfc.cascadeSplits = XMFLOAT4(splits[0], splits[1], splits[2], 0.0f);
 }
 
-void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain) {
+void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain, const Vegetation& vegetation,
+                        VegetationPass* vegetationPass) {
     if (!m_texture || !terrain.HasGpu()) return;
 
     if (!m_firstRender) {
@@ -191,20 +194,30 @@ void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain)
     const D3D12_VERTEX_BUFFER_VIEW vb = terrain.VertexView();
     const D3D12_INDEX_BUFFER_VIEW ib = terrain.IndexView();
 
-    list->SetPipelineState(m_pso.Get());
-    list->SetGraphicsRootSignature(m_rootSignature.Get());
     list->RSSetViewports(1, &m_viewport);
     list->RSSetScissorRects(1, &m_scissor);
-    list->IASetVertexBuffers(0, 1, &vb);
-    list->IASetIndexBuffer(&ib);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    const bool drawVegetation = vegetationPass && vegetationPass->Valid() && vegetation.HasGpu();
 
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
         const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_dsvHeap.Cpu(c);
         list->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+
+        // 地形深度（植被绘制会换掉 PSO/根签名/顶点与索引缓冲，所以每级都重新绑定）
+        list->SetPipelineState(m_pso.Get());
+        list->SetGraphicsRootSignature(m_rootSignature.Get());
         list->SetGraphicsRoot32BitConstants(0, 16, &m_matrices[c]._11, 0);
+        list->IASetVertexBuffers(0, 1, &vb);
+        list->IASetIndexBuffer(&ib);
         list->DrawIndexedInstanced(terrain.IndexCount(), 1, 0, 0, 0);
+
+        // M3 植被深度（树/灌木/岩石，共享同一级联 DSV）
+        if (drawVegetation) {
+            const XMMATRIX lightVP = XMLoadFloat4x4(&m_matrices[c]);
+            vegetationPass->RenderShadow(list, lightVP, vegetation);
+        }
     }
 
     D3D12_RESOURCE_BARRIER toSrv = MakeTransition(m_texture.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,

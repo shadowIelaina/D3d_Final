@@ -1,6 +1,6 @@
 #pragma once
 // CSM 阴影 Pass：3 级级联（每级 2048²），正交包围球拟合 + 纹素对齐。
-// 只渲染地形深度；材质/植被的阴影投射在后续里程碑挂到同一条路径上。
+// 渲染地形深度；M3 起在同一级联里追加绘制植被（树/灌木/岩石）的实例化深度。
 #include <DirectXMath.h>
 
 #include "core/D3D12Common.h"
@@ -11,6 +11,8 @@ namespace si {
 
 class ShaderCompiler;
 class Terrain;
+class Vegetation;
+class VegetationPass;
 
 class ShadowPass {
 public:
@@ -25,7 +27,9 @@ public:
     void Update(const DirectX::XMMATRIX& invViewProj, const DirectX::XMFLOAT3& cameraPos, float cameraNear,
                 float cameraFar, float cameraDistance, const DirectX::XMFLOAT3& sunDir, PerFrameConstants& pfc);
 
-    void Render(ID3D12GraphicsCommandList* list, const Terrain& terrain);
+    // vegetationPass / vegetation 可为空指针（仅画地形）
+    void Render(ID3D12GraphicsCommandList* list, const Terrain& terrain, const Vegetation& vegetation,
+                VegetationPass* vegetationPass);
 
     bool Valid() const { return m_texture != nullptr; }
 

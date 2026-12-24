@@ -46,6 +46,12 @@ public:
     // 双线性采样高度（米）
     float HeightAt(float x, float z) const;
 
+    // 双线性采样地表法线（用于植被/道具贴地与坡度筛选）
+    DirectX::XMFLOAT3 NormalAt(float x, float z) const;
+
+    // 双线性采样 splat 权重（已归一化：R=岩 G=沙 B=草 A=水下），供植被按地表类型散布
+    DirectX::XMFLOAT4 SplatAt(float x, float z) const;
+
 private:
     void GenerateHeightfield(uint32_t seed);
     void ApplyErosion();

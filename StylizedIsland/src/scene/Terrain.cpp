@@ -425,6 +425,42 @@ D3D12_INDEX_BUFFER_VIEW Terrain::IndexView() const {
     return view;
 }
 
+XMFLOAT3 Terrain::NormalAt(float x, float z) const { return SampleNormal(x, z, 1.6f); }
+
+XMFLOAT4 Terrain::SplatAt(float x, float z) const {
+    if (m_splat.empty()) return XMFLOAT4(0.0f, 0.0f, 1.0f, 0.0f);
+
+    // 与高度场同一套世界坐标映射：像素中心对齐（i + 0.5 对应格子中心）
+    const float cell = kWorldSize / static_cast<float>(kSplatRes - 1);
+    const float u = std::clamp((x + kHalf) / cell, 0.0f, static_cast<float>(kSplatRes - 1));
+    const float v = std::clamp((z + kHalf) / cell, 0.0f, static_cast<float>(kSplatRes - 1));
+    const int x0 = static_cast<int>(u);
+    const int z0 = static_cast<int>(v);
+    const int x1 = std::min(x0 + 1, static_cast<int>(kSplatRes - 1));
+    const int z1 = std::min(z0 + 1, static_cast<int>(kSplatRes - 1));
+    const float fx = u - static_cast<float>(x0);
+    const float fz = v - static_cast<float>(z0);
+    const int N = static_cast<int>(kSplatRes);
+
+    auto texel = [&](int ix, int iz) {
+        const uint8_t* p = m_splat.data() + (static_cast<size_t>(iz) * N + ix) * 4;
+        return XMFLOAT4(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, p[3] / 255.0f);
+    };
+    const XMFLOAT4 c00 = texel(x0, z0);
+    const XMFLOAT4 c10 = texel(x1, z0);
+    const XMFLOAT4 c01 = texel(x0, z1);
+    const XMFLOAT4 c11 = texel(x1, z1);
+    auto lerp4 = [&](const XMFLOAT4& a, const XMFLOAT4& b, float t) {
+        return XMFLOAT4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
+                        a.w + (b.w - a.w) * t);
+    };
+    const XMFLOAT4 top = lerp4(c00, c10, fx);
+    const XMFLOAT4 bottom = lerp4(c01, c11, fx);
+    const XMFLOAT4 r = lerp4(top, bottom, fz);
+    const float sum = std::max(r.x + r.y + r.z + r.w, 1e-4f);
+    return XMFLOAT4(r.x / sum, r.y / sum, r.z / sum, r.w / sum);
+}
+
 float Terrain::HeightAt(float x, float z) const {
     if (m_heights.empty()) return 0.0f;
 

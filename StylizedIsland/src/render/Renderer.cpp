@@ -49,6 +49,11 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
         m_terrain.Generate(kTerrainSeed);
         m_terrainGenerated = true;
     }
+    // 植被网格 + 散布依赖地形数据，同样只生成一次
+    if (!m_vegetationGenerated) {
+        m_vegetation.Generate(m_terrain, kTerrainSeed);
+        m_vegetationGenerated = true;
+    }
 
     m_camera.Reset();
     RecomputeSun();
@@ -92,9 +97,11 @@ void Renderer::CreateSceneResources() {
     m_terrain.CreateGpu(m_device.Get(), m_srvHeap, m_uploader, m_srvTableBase + 0);
     m_ramp.Create(m_device.Get(), m_uploader, m_srvHeap, m_srvTableBase + 1);
     m_shadowPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_srvTableBase + 2);
+    m_vegetation.CreateGpu(m_device.Get(), m_uploader);
 
     m_skyPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_terrainPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_vegetationPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_waterPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_cloudPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
 
@@ -105,10 +112,12 @@ void Renderer::DestroySceneResources(bool waitForGpu) {
     if (waitForGpu && m_queue.Get()) m_queue.Flush();
     m_cloudPass.Destroy();
     m_waterPass.Destroy();
+    m_vegetationPass.Destroy();
     m_terrainPass.Destroy();
     m_skyPass.Destroy();
     m_shadowPass.Destroy();
     m_ramp.Destroy();
+    m_vegetation.DestroyGpu();
     m_terrain.DestroyGpu();
     DestroyDepthTarget();
 }
@@ -336,9 +345,9 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &barrier);
     }
 
-    // ── Pass 0：CSM 阴影 ──
+    // ── Pass 0：CSM 阴影（地形 + 植被） ──
     m_profiler.BeginPass(list, frameIndex, 0, "SHADOW");
-    m_shadowPass.Render(list, m_terrain);
+    m_shadowPass.Render(list, m_terrain, m_vegetation, &m_vegetationPass);
     m_profiler.EndPass(list, frameIndex, 0);
 
     // ── Pass 1：天空 ──
@@ -351,6 +360,11 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_terrainPass.Render(list, cbAddr, rtv, dsv, m_terrain, m_srvHeap, m_srvTableBase, m_width, m_height);
     m_profiler.EndPass(list, frameIndex, 2);
 
+    // ── Pass 3：植被（树/灌木/草簇/岩石，实例化 + 风场，接在地形之后共用主深度） ──
+    m_profiler.BeginPass(list, frameIndex, 3, "VEG");
+    m_vegetationPass.Render(list, cbAddr, rtv, dsv, m_vegetation, m_srvHeap, m_srvTableBase, m_width, m_height);
+    m_profiler.EndPass(list, frameIndex, 3);
+
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（水面 Pass 要采样它做遮挡与水深）
     {
         D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
@@ -358,10 +372,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 3：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
-    m_profiler.BeginPass(list, frameIndex, 3, "WATER");
+    // ── Pass 4：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
+    m_profiler.BeginPass(list, frameIndex, 4, "WATER");
     m_waterPass.Render(list, cbAddr, rtv, m_width, m_height, m_srvHeap, m_srvTableBase);
-    m_profiler.EndPass(list, frameIndex, 3);
+    m_profiler.EndPass(list, frameIndex, 4);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（云团要深度测试，下一帧地形也要清深度）
     {
@@ -370,17 +384,17 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 4：云团 billboard（每帧 30 顶点上传，深度测试、不写深度） ──
-    m_profiler.BeginPass(list, frameIndex, 4, "CLOUD");
+    // ── Pass 5：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
+    m_profiler.BeginPass(list, frameIndex, 5, "CLOUD");
     {
         const D3D12_VERTEX_BUFFER_VIEW cloudVb =
             m_cloudPass.BuildBillboards(camPos, static_cast<float>(ctx.totalSeconds), slot.upload);
         m_cloudPass.Render(list, cbAddr, rtv, dsv, cloudVb, m_width, m_height);
     }
-    m_profiler.EndPass(list, frameIndex, 4);
+    m_profiler.EndPass(list, frameIndex, 5);
 
-    // ── Pass 5：HUD ──
-    m_profiler.BeginPass(list, frameIndex, 5, "HUD");
+    // ── Pass 6：HUD ──
+    m_profiler.BeginPass(list, frameIndex, 6, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -388,7 +402,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
     }
-    m_profiler.EndPass(list, frameIndex, 5);
+    m_profiler.EndPass(list, frameIndex, 6);
 
     // ── 提交 ──
     D3D12_RESOURCE_BARRIER toPresent =
@@ -409,7 +423,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M2 OCEAN + CLOUDS";
+    m_hudData.title = "STYLIZED ISLAND  /  M3 VEGETATION";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -440,10 +454,18 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     }
 
     const uint32_t terrainTris = m_terrain.TriangleCount();
+    const uint32_t vegTris = m_vegetation.TriangleCount();
+    const uint32_t cloudTris = 7u * 2u;
     const uint32_t hudTris = m_hud.VertexCount() / 3;
-    // DrawCall：阴影 3 + 天空 1 + 地形 1 + 水面 1 + 云团 1 + HUD 1 = 8
-    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERRAIN %u)   DC : %u", terrainTris + hudTris, terrainTris, 8u);
+    // DrawCall：阴影(地形 3 + 植被 9) + 天空 1 + 地形 1 + 植被 4 + 水面 1 + 云团 1 + HUD 1 = 21
+    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u)  DC : %u",
+                  terrainTris + vegTris + cloudTris + hudTris, terrainTris, vegTris, 21u);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
+                  m_vegetation.InstanceCount(VegKind::Tree), m_vegetation.InstanceCount(VegKind::Bush),
+                  m_vegetation.InstanceCount(VegKind::Rock), m_vegetation.InstanceCount(VegKind::Grass));
+    m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
     std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),
                   m_camera.Yaw() * 57.29578f, m_camera.Pitch() * 57.29578f);

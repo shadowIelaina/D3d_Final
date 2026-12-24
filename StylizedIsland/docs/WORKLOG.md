@@ -221,3 +221,75 @@
   根 `.gitignore` 去掉 `_resources/` 规则。
 **验证**：Release 重新编译通过；DXC 用 `vs_6_5/ps_6_5`（以及 `6_0`）复核全部着色器入口；实机画面待用户确认。
 
+
+### M2 补：截图替换 + 云团圆润化（用户反馈「云团不够自然，应更圆润」）
+
+- **截图**：`docs/screenshots/M2_ocean_clouds.png` 已替换为 13:56 实机截图（1920×1035，调优第一轮画面）：
+  HUD 显示 `PITCH 15 / YAW 36`、GPU 1.67 ms、TRI 74,422、DC 8；`- VEG` 槽位当时还未加入（M3 新增，见下）。
+  注意该截图仍是第二轮修正前的状态（云团矩形裁切、海面白条、白沫连续），等 M3 跑出新画面后再替换一次。
+- **云团重做（`shaders/CloudBillboard.hlsl`）**：原来的"单椭圆 + 高频 fbm 扰动"轮廓容易碎、边缘带锯齿；
+  现在改为**积云团块并集**：
+  | 项 | 做法 |
+  |---|---|
+  | 轮廓 | 9 个圆形团块（底部 3 个撑宽、顶部 3 个堆圆顶、两侧小鼓包），密度场 `Σ saturate(1 - |d|²)²`，`smoothstep(0.34,0.44)` 取轮廓 |
+  | 圆润保持 | 每团只在半径（±14%）和圆心（±0.05）上按 `Hash21(seed, i)` 微扰；域扭曲只用 2 个倍频、幅度 0.14/0.10，不破坏圆度 |
+  | 平底 | `smoothstep(-0.50,-0.36,q.y)` 水平压平云底（积云特征） |
+  | 明暗 | 对密度场做 ±0.06 差分求伪法线 `N=normalize(-∂F/∂x, -∂F/∂y, 0.11)`，固定上方主光 `(-0.28,0.72,0.46)`，`smoothstep(0.40,0.52,N·L)` 切两阶：顶亮白 (1,0.995,0.985) / 底淡蓝紫 (0.70,0.79,0.95)，云底再压 6% 冷色、最亮处叠 7% 暖阳色 |
+  | 边界 | `1 - smoothstep(0.94,1.0,max(|q.x|,|q.y|))` 防 quad 裁切（云体外扩到 ~0.9 以内） |
+- **验证**：DXC 离线 6_5/6_0 通过；并用 Python 逐像素重放同一套公式渲染默认机位顶部天空带（960×310 预览，临时文件已删），
+  确认 7 朵云团呈圆润积云、平底、白顶蓝底两阶干净、无矩形裁切。
+
+### M3 植被（树 / 灌木 / 草簇 / 岩石：程序化网格 + 实例化 + 风场）
+
+**新增文件**：`src/scene/Vegetation.h/.cpp`、`src/passes/VegetationPass.h/.cpp`、`shaders/Vegetation.hlsl`；
+`ShadowDepth.hlsl` 增加 `VSMainInstanced`；`Terrain` 新增公共采样 `NormalAt(x,z)`（1.6m 差分）与 `SplatAt(x,z)`（双线性 RGBA，已归一化）。
+
+**程序化网格（单株，全部非索引展开写顶点/索引；CULL_NONE 双面渲染规避绕序风险）**
+
+| 资产 | 做法 | 单株三角 | 实例数（实测） |
+|---|---|---|---|
+| 阔叶树 | 树干 7 边 × 4 圈（根部外扩 0.46→0.19，带 0.22m 弯曲）+ 4 团 icosphere(subdiv1) 噪声椭球树冠（主体 y4.55 r2.2 / 顶 y6.15 / 左 / 右），整株高 7.6m，每树 362 tri | 362 | **182** |
+| 灌木 | icosphere(subdiv1) 主体 r(1.02,0.74,0.98) + 侧团 subdiv0，径向噪声 0.24~0.26 | 100 | **162** |
+| 草簇 | 3 片扇叶（0.45~0.60m 高），每片 1 个梯形 quad，法线向上偏置 (`d*0.32 + up*0.92`) | 6 | **20000**（触顶） |
+| 岩石 | icosahedron 20 面，径向噪声 0.30 + 逐面平面法线（保证朝外）+ 逐面明度抖动 | 20 | **141** |
+
+**散布（`Vegetation::Scatter`，xorshift32 确定性，种子同地形 20261224）**
+- 树：7m 网格抖动撒点，条件 `h∈[3.4,33]`、`N.y≥0.86`、splat 草权重 ≥0.45；低频聚落噪声 `Fbm(x*0.014,z*0.014)` `smoothstep(0.44,0.62)` 控制密度（成片成林）；scale 0.78~1.52，个别 +0.22。
+- 灌木：6.4m 网格，`h∈[2.6,36]`、`N.y≥0.80`、草 ≥0.35，丛生噪声 0.03 频率，密度较低（林缘/草坡点缀）。
+- 岩石：8.2m 网格，`h∈[-2.2,44]`；概率按地表加权（岩权重>0.28 +0.30 / 沙 >0.30 +0.18 / 陡坡 N.y<0.84 +0.20 / h>30 +0.16 / 近水 h<1.8 +0.10，草地基础 0.025）；12% 概率大石 1.5~2.6 倍，其余 0.55~1.35。
+- 草：0.95m 网格，`h∈[2.9,30]`、`N.y≥0.86`、草 ≥0.50；0.045 频率丛生噪声，概率 `0.50+0.48*clump`；上限 20000（超出按均匀随机剔除，保持空间分布无偏）。
+- 所有植被 `position.y = HeightAt - 小量`（树 -0.12 / 灌木 -0.08 / 草 -0.02 / 岩 -0.10×scale），斜坡不露根不悬空。
+
+**GPU 资源与绘制**
+- 每类 3 个常驻 DEFAULT 缓冲：静态网格 VB（48B/顶点）、IB（u32）、实例缓冲 VB（48B/实例，共 ≈ 1.0 MB）。
+- 输入布局：槽 0 = `POSITION/NORMAL/COLOR/TEXCOORD`；槽 1 = `INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND`（`PER_INSTANCE_DATA`，stepRate=1）。
+- `VegetationPass::Render`：根签名与 TerrainPass **完全同构并复用它的 SRV 表**（t1=Ramp LUT、t2=CSM，t0 不采样），一次 `SetPipelineState` 后循环 4 次 `DrawIndexedInstanced`（4 DC）；接在 TERRAIN 之后、共用主深度且不清理深度。
+- **阴影**：`ShadowPass::Render` 每级级联里先画地形，再回调 `VegetationPass::RenderShadow` 用 `ShadowDepth.hlsl::VSMainInstanced` 画 树/灌木/岩石（3 类 × 3 级 = 9 DC）；草不投影（2 万簇 × 3 级代价高且几乎不可见）。地形/植被的 PSO、根签名、VB/IB 在每级循环内重新绑定（植被绘制会改状态）。
+- 风场（`Vegetation.hlsl::VSMain`）：`uv.x` 为归一化高度，弯曲权重 `bend=hf²`；沿风向 `(0.86,0.50)` 双频摆动（2.2 / 3.7 倍频）+ 大尺度阵风（0.55）+ 侧向叶片抖动（5.3 倍频 ×0.22）；`windParams = (0.6, 0.7, 秒, 1)`，`gain = amp*scale*bend*strength/0.6`，各资产梢部摆幅 amp：树 0.42m / 灌木 0.10m / 草 0.20m / 岩 0。
+- 片元（`Vegetation.hlsl::PSMain`）：`SampleRamp(uv.y, color.a)` × 顶点色明度，实例 tint 做偏青↔偏黄；树冠叠低频斑块（0.38 频率 ±8%，不闪）；岩石朝上面略亮；统一走 `StylizedShade` + `SampleShadow` + `ApplyFog`。
+  **双面草光照**：草不按 `SV_IsFrontFace` 翻法线（法线本来向上偏置，两面受光一致），并加视线朝太阳时的透光项 `albedo * sun * saturate(dot(-V,L))² * 0.55 * shadow`；其余资产背面翻法线。
+
+**Renderer / HUD / 工程**
+- Pass 重排为 `0 SHADOW → 1 SKY → 2 TERRAIN → 3 VEG → 4 WATER → 5 CLOUD → 6 HUD`；窗口标题/日志改 M3；HUD 标题 `M3 VEGETATION`；
+  TRI 改为 `地形 + 植被 + 云团 + HUD`，并新起一行显示 `VEG : TREE / BUSH / ROCK / GRASS` 实例数；DC 恒为 21。
+- `StylizedIsland.vcxproj` 已登记 2 组新 cpp/h 与 `Vegetation.hlsl`；`Init` 里植被 CPU 生成只做一次（与地形一样），`CreateSceneResources / DestroySceneResources` 负责 GPU 侧创建/释放（设备丢失可重建）。
+- `SplatAt` / `NormalAt` 供散布与后续 M4 道具复用。
+
+**验证**
+- Release 编译通过；DXC 离线用 `6_5` / `6_0` 两种 profile 校验 14 个着色器入口（含 `Vegetation.hlsl` VS/PS、`ShadowDepth.hlsl::VSMainInstanced`）全部通过（14/14）。
+- 另用临时控制台工程（仅链接 Terrain/Vegetation/Log 等，不进仓库）跑了一遍 CPU 生成与散布：
+  `TREE 182 / BUSH 162 / ROCK 141 / GRASS 20000`，植被合计 **204,904 三角**（树 65,884 + 灌木 16,200 + 岩石 2,820 + 草 120,000），加上地形 73,730 共 ≈ 279k，预算 < 600k；抽查 25 个世界点的 `HeightAt/NormalAt/SplatAt` 与原有地形分布一致（草地权重 1.0 覆盖岛内缓坡、沙滩只在 h<2.5）。
+- 本会话沙箱仍无法启动 GUI（exe 立即退出码 5、无 island.log），**M3 画面与逐 Pass GPU 耗时需用户双击一键启动后确认**。
+
+**可调参数速查（M3）**
+| 想改什么 | 位置 |
+|---|---|
+| 树/灌木/草/岩数量与分布 | `Vegetation.cpp::Scatter`（spacing / 概率 / `ThinTo` 上限） |
+| 树高、树冠大小与团数 | `Vegetation.cpp::BuildTree`（blobs 表） |
+| 草的颜色梯度 | `RampBaker.cpp` 行 2；树冠/树皮行 6/7；岩石行 4 |
+| 风的摆幅/频率 | `Renderer.cpp::Frame` 的 `pfc.windParams` 与实例 `wind.x`（树 0.42 / 草 0.20） |
+| 双面草透光强度 | `Vegetation.hlsl::PSMain` 里 `back*back*0.55` |
+| 草是否投影 | `VegetationPass.cpp::RenderShadow` 的 `shadowKinds` |
+
+### 下一步（M4）
+道具（遗迹拱门 / 木栈桥 / 小木船）+ 接触阴影 + 只对道具生效的克制细描边；地形细节法线可顺带补。

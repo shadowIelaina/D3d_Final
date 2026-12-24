@@ -50,7 +50,7 @@ core  ←─ render ←─ passes
 | `src/core/` | 设备、队列、交换链、描述符堆、帧资源/上传竞技场、根签名、PSO 缓存、着色器编译器、日志、窗口、输入 | 只依赖 D3D12/Win32 |
 | `src/render/` | `Renderer` 负责 Pass 编排与设备丢失重建；`GpuProfiler` 计时；`FrameConstants.h` 每帧常量 | `core` |
 | `src/passes/` | 每个 Pass 自己的根签名 + PSO + Render 函数 | `core`、`render`、`scene` 的数据结构 |
-| `src/scene/` | `Camera`、`Terrain`（CPU 生成 + GPU 上传）等场景数据 | `core`（上传用） |
+| `src/scene/` | `Camera`、`Terrain`、`Vegetation`（CPU 生成 + GPU 上传）等场景数据 | `core`（上传用） |
 | `src/ui/` | 位图字体与 HUD（正交像素坐标） | `core` |
 | `shaders/` | 每个 Pass 一个 `.hlsl`，公共部分在 `common/` | — |
 
@@ -84,9 +84,10 @@ core  ←─ render ←─ passes
 5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
    连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
 6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
-   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 WATER / 4 CLOUD / 5 HUD，新 Pass 插在中间要顺延后面的编号）。
+   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 VEG / 4 WATER / 5 CLOUD / 6 HUD，新 Pass 插在中间要顺延后面的编号）。
    注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换；
-   主深度在 TERRAIN 之后是 `DEPTH_WRITE`，WATER 读深度前切到 `PIXEL_SHADER_RESOURCE`，WATER 之后切回 `DEPTH_WRITE`
+   主深度在 TERRAIN 之后是 `DEPTH_WRITE`；VEG（M3）接在 TERRAIN 之后、与地形共用同一 DSV/深度缓冲且**不清理深度**；
+   WATER 读深度前切到 `PIXEL_SHADER_RESOURCE`，WATER 之后切回 `DEPTH_WRITE`
    （CLOUD 要 depth test，下一帧 TERRAIN 要清深度）。**同一深度资源不能同时绑 DSV 和做 SRV**：WATER 的 PSO 不绑 DSV，
    遮挡在着色器里用深度重建世界点自行判断。
 7. **设备丢失**：把新 Pass 加进 `CreateSceneResources()` 与 `DestroySceneResources()`；CPU 侧只需要的（如地形数据）留在对象里不要重建。
@@ -116,7 +117,9 @@ core  ←─ render ←─ passes
   | `s0` | 线性 Wrap（albedo/splat） |
   | `s1` | 比较采样器（`COMPARISON_MIN_MAG_LINEAR_MIP_POINT` + `LESS_EQUAL`，阴影专用） |
   | `s3` | 点采样 Clamp（Ramp 色阶，保证阶跃干净） |
-  说明：TerrainPass 的根签名描述符表只声明 3 张（t0..t2），WaterPass 声明 4 张（t0..t3），两者共用 `m_srvTableBase` 起始的同一段连续描述符。
+  说明：TerrainPass 的根签名描述符表只声明 3 张（t0..t2），VegetationPass（M3）用同构根签名并**直接复用 TerrainPass 的表**（只用 t1 ramp 与 t2 shadow，t0 不采样），WaterPass 声明 4 张（t0..t3），三者共用 `m_srvTableBase` 起始的同一段连续描述符。
+- 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
+- 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。
   主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
 - Ramp LUT 行号约定：`0` Cel 3 阶、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
 - 光照统一走 `common/StylizedLighting.hlsl` 的 `StylizedShade()` / `SampleShadow()` / `ApplyFog()`，
@@ -179,10 +182,9 @@ core  ←─ render ←─ passes
 ## 9. 路线图（下一步做什么）
 
 1. ~~**M2**：水面 Pass（分层深度色、岸边白沫、双层法线、菲涅尔、浅水焦散）+ 卡通云（云穹 FBM + 视差云团）。~~ ✅ 已完成（见 WORKLOG M2）
-2. **M3（下一步）**：植被（树干 6~8 边 + 3~5 颗 icosphere 树冠合并；草簇 3 片交叉扇叶；全部 Instanced + 风场顶点动画）。
-   接口提示：`Terrain::HeightAt(x,z)` 可用于贴地摆放；实例数据写进每帧 `UploadArena` 或启动时上传常驻 VB；
-   风场用 `PerFrameConstants::windParams`（z 已填总秒数）。
-3. **M4**：道具（遗迹拱门 / 木栈桥 / 小木船 / 岩石组）+ 接触阴影 + 只对道具生效的 1~1.5px 细描边。
+2. ~~**M3**：植被（树干 7 边锥柱 + 4 团 icosphere 树冠；灌木 2 团；草簇 3 扇叶；岩石 20 面低模；全部 Instanced + 风场顶点动画 + 双面草光照 + 阴影投射）。~~ ✅ 已完成（见 WORKLOG M3）
+   辅助接口：`Terrain::HeightAt / NormalAt / SplatAt` 可用于贴地与按地表类型散布；新植被直接往 `Vegetation::Scatter` 里加规则即可。
+3. **M4（下一步）**：道具（遗迹拱门 / 木栈桥 / 小木船）+ 接触阴影 + 只对道具生效的 1~1.5px 细描边；地形细节法线可顺带补。
 4. **M5**：HDR 中间缓冲 → SSAO → 描边 → Bloom → TAA → ACES；同时把色板切到线性空间。
 5. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子）+ 预设对比图。
 6. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。

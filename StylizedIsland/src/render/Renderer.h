@@ -1,7 +1,7 @@
 #pragma once
 // 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
-// M2 内容：CSM 阴影 → 天空(含云穹) → 地形 BasePass（Cel 光照 + 水下焦散）
-//          → 海水（深度分层色/白沫/法线/菲涅尔/高光）→ 云团 billboard → HUD
+// M3 内容：CSM 阴影(地形+树/灌木/岩) → 天空(云穹) → 地形(水下焦散)
+//          → 植被(树/灌木/草/岩，实例化+风场) → 海水 → 云团 → HUD
 #include <string>
 
 #include "core/CommandQueue.h"
@@ -16,11 +16,13 @@
 #include "passes/ShadowPass.h"
 #include "passes/SkyPass.h"
 #include "passes/TerrainPass.h"
+#include "passes/VegetationPass.h"
 #include "passes/WaterPass.h"
 #include "render/FrameConstants.h"
 #include "render/GpuProfiler.h"
 #include "scene/Camera.h"
 #include "scene/Terrain.h"
+#include "scene/Vegetation.h"
 #include "shading/RampBaker.h"
 #include "ui/Hud.h"
 
@@ -87,6 +89,7 @@ private:
     bool m_hudVisible = true;
     uint64_t m_frameCounter = 0;
     bool m_terrainGenerated = false;
+    bool m_vegetationGenerated = false;
 
     // GPU 侧对象
     Device m_device;
@@ -103,10 +106,12 @@ private:
     // 场景
     Camera m_camera;
     Terrain m_terrain;
+    Vegetation m_vegetation;
     RampBaker m_ramp;
     ShadowPass m_shadowPass;
     SkyPass m_skyPass;
     TerrainPass m_terrainPass;
+    VegetationPass m_vegetationPass;
     WaterPass m_waterPass;
     CloudPass m_cloudPass;
     uint32_t m_srvTableBase = 0;   // 连续 4 张 SRV 的起始索引：splat / ramp / shadow / depth
