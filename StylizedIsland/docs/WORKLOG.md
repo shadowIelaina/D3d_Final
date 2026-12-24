@@ -353,3 +353,15 @@
 
 
 
+
+## 2026-12-24 17:15 素材调研：资源/场景素材 里挑 M4 道具
+
+- 用临时脚本（GLB 解析 + 平直着色预览）扫了 `资源/场景素材/` 的 6 个包：
+  - **SakuraRally_MIT**（104 个 props `.glb`）：纯 `baseColorFactor` 材质、0 张贴图、带 `COLOR_0` 顶点 AO（0.58~1.0），低模、和风赛璐璐小岛风格，与当前管线最匹配 → 首选。
+  - **Quaternius**（CC0）：`small_bridge.glb`（2880 tri 木拱桥，单色 Wood 材质）可用；其余 torii/shrine/lantern/bamboo 为图集贴图，mountain* 与现有地形重复。
+  - **KayKit 四套**（459 gltf）：全部单张图集贴图 → 不用；**FabinhoSC 树**（blend/fbx+贴图）→ 不用；**doodlebuilt 瀑布**（17 prim/14 贴图材质）→ 不用；**KayLousberg** 贴图且与 Sakura 重复 → 不用。
+  - 全部素材里没有 boat/ship/pier/dock 命名模型 → 木船需程序化自建或略过。
+- 新增 `tools/bake_props.py`（纯标准库）：glb → `assets/props.siprop`（magic `SIPROP1\n`，48 B/顶点：pos/normal/color(rgb=albedo×AO, a=Ramp 行)/extra(roughness, emissive)；重定位到 XZ 居中、底面 y=0）。材质名→粗糙度表 `ROUGHNESS`，`COLOR_TWEAK` 轻压 Gold/Vermilion 饱和。
+- 烘焙 23 个道具：13,448 三角 / 26,392 顶点 / 1.6 MB；用独立 reader 重新读出渲染接触表核对往返正确。
+- 归档：`docs/ASSETS.md`、`docs/assets/preview_*.png`（4 张）、`assets/licenses/SakuraRally_LICENSE.txt` + `SakuraRally_README.md`（MIT 要求保留声明）。
+- 下一步（M4 待用户确认清单）：运行时 `scene/Props`（读 siprop + 按地形摆放）+ `passes/PropPass` + `shaders/Prop.hlsl`（复用 StylizedShade，行 0 Cel）+ 阴影实例化 + 克制描边/接触阴影。
