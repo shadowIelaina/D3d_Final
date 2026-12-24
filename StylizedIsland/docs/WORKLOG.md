@@ -606,5 +606,14 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **预览**：`docs/assets/preview_m5a_farwater.png` 已替换为 19:05 版（远海 = 干净波浪带 + 稀疏锐利白冠点线，无糊斑；近场格网为预览脚本的 `aa = foot/cell` 近似，实机为连续细线）。
 **验证**：DXC `Water.hlsl` 2 入口 × 2 通过；Release exit 0；`bin/shaders/Water.hlsl` 已同步（19:06）。待实机复测。
 
+### M5a 远景海面二轮复核 + 收尾（19:15）
+
+**用户 19:14~19:15 三张实机截图（默认 400 m/15.5°、近岸、俯视 86°）**：远海层次、天空保色、海天分界均成立；剩 3 个问题，已修并编译（Release exit 0，`bin/shaders/Water.hlsl` 19:17 同步）：
+1. **海面漂着白色椭圆圈**：上一版远海白沫用 `swellN` 等值线 `crestLine = 1 - smoothstep(0, fwidth*1.4, |swellN-0.78|)`，远波（λ≈470 m）的等值线会闭合成长圆环 —— 实机里像孤立的白色椭圆圈。→ 弃用等值线，改为**峰顶填充**：`crestTop = smoothstep(0.80,0.90,swellN)` × `breakup`（`su*0.030/sv*0.045` 中尺度噪声，`breakupAA` 随足迹淡回 0.5 → 远处白沫自然退场）× 0.55，不再有闭合环。
+2. **近场格网仍是"线框网"**：`latticeFade` 120~340 m + `cov` 0.25~0.60（线条连续）在默认 400 m 机位把下半屏铺成整张白线网。→ 退回真正近景点缀：淡出 **70~190 m**、`cov` 0.34~0.68（更稀、断续）、线强 0.78→0.52、暗环 0.42→0.30、最终混合 0.72（不变）。
+3. **俯视 86° 海面像"碎块迷彩"**：垂直往下看时近波 Cel 色带 + 白浪硬边色块铺满整屏。→ 加 `steepFade = lerp(0.42, 1.0, saturate(1.0 - (-dir.y)))`，陡视角把色带增益（±6%/8%）、偏青 0.06、亮青边 0.08 与白浪强度各按 0.42~0.60 压低；掠射/默认视角不变。
+
+**归档**：`docs/screenshots/M5a_final_default.png` / `M5a_final_shore.png` / `M5a_final_topdown.png`；交接文档 `docs/STATUS.md`。**M5a 至此收尾，下一里程碑 M5b**。
+
 ### 下一步（M5b）
 TAA（Halton 抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）→ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）→ 地形细节法线；随后 M6 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数）。
