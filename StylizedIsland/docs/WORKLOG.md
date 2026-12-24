@@ -662,5 +662,16 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **验证**：DXC `Terrain.hlsl` PSMain 与 `Post.hlsl` PSOutline 6_5/6_0 全过；Release exit 0；`bin/StylizedIsland.exe` 23:03、`bin/shaders/Terrain.hlsl` / `Post.hlsl` 23:02 同步。归档首轮问题截图 `docs/screenshots/M5b_review1_default.png` / `M5b_review1_torii.png` / `M5b_review1_grass.png` / `M5b_review1_topdown.png`。**待实机复测**：草应为绿色不再发黑、树冠无粗黑边；近景岩石/草地无流纹拉丝、只有很轻的微起伏；地形/岩石折痕描边保留。
 
+### M5b 实机确认 + 收尾（23:10）
+
+**用户 23:04~23:05 四张复测截图（默认 400 m / 15.5°、俯视 86°、山顶草坡近景、鸟居近景）**：两处回归全部消失，效果确认通过：
+
+- 草簇恢复绿色、树冠/山坡无粗黑边、俯视整岛无黑点（OUTLINE 重排生效，植被不进深度）；
+- 近景草坡/岩石山脊无流纹拉丝，只剩很轻的微起伏（细节法线幅值 0.085 / 0.070 生效）；
+- 地形/岩石折痕描边、道具描边保留；TAA 稳定（无拖影、细高光不闪）。
+- 实测（四张截图）：TRI **311,662** / DC **98** / GPU **2.10~2.42 ms** / FPS **228.8~240.3** / CPU **3.96~4.15 ms**；分项 SHADOW 0.24~0.35 / SKY 0.05~0.10 / TERRAIN 0.70~0.76 / PROP 0.00~0.02 / **OUTLINE 0.03~0.25** / VEG 0.19~0.20 / WATER 0.23~0.70 / CLOUD 0.01~0.04 / **TAA 0.10~0.11** / SSAO 0.11~0.16 / BLOOM 0.07 / POST 0.06 / HUD 0.01~0.02。
+
+**归档**：`docs/screenshots/M5b_final_default.png` / `M5b_final_topdown.png` / `M5b_final_grass.png` / `M5b_final_torii.png`（首轮问题截图保留在 `M5b_review1_*.png` 作对照）。**M5b 至此收尾，渲染线 M0~M5 全部完成并实机确认；下一里程碑 M6（HUD 调参面板）**。
+
 ### 下一步（M6）
 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数 Bloom/曝光/SSAO/TAA/描边）+ 预设对比图；再 M7 性能收口。
