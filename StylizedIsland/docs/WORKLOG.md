@@ -617,6 +617,8 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **19:22 再复测（默认 + 俯视 86°）**：默认机位确认干净；俯视仍有浅蓝碎块（采样 (9,69,191) vs 底 (0,44,181)）。根因不是白浪：深海蓝的绿通道极暗（线性 ≈0.026），近波 Cel 色带增益 + 偏青 + `crestRim` 在俯视下叠出 G +25 的硬边块（形状 = 近波 λ≈60 m 的色带轮廓，所以带直角/长条）；×0.34 的线性压低不够。→ 陡视角改为**非线性**：`steepT = smoothstep(0.03, 0.38, 1 - (-dir.y))`，`steepFade = lerp(0.10, 1.0, steepT)`、白浪同样 `lerp(0.10, 1.0, steepT)` —— 俯视 86° 压到 10%（几乎只剩深蓝），俯角 45° 以下仍 ≈0.86~1.0 不衰减。DXC 2×2 通过、Release exit 0、`bin/shaders/Water.hlsl` 19:23 同步。
 
+**19:26 实机确认通过**：默认 / 近岸 / 俯视 86° 三个角度均干净（白圈、线框网、俯视碎块全部消失）。**M5a 收尾，项目按组内安排暂停；M5b 尚未开工**，恢复后从 M5b 继续（TAA + 全屏深度/法线描边 + 地形细节法线）。暂停时的代码状态：`master` 最新提交 `ab69d17`，Release 可编译运行，`bin/shaders` 与源码同步（19:23）。
+
 **归档**：`docs/screenshots/M5a_final_default.png` / `M5a_final_shore.png` / `M5a_final_topdown.png`；交接文档 `docs/STATUS.md`。**M5a 至此收尾，下一里程碑 M5b**。
 
 ### 下一步（M5b）
