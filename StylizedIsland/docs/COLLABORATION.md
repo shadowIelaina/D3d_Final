@@ -1,0 +1,186 @@
+# 协作指南（COLLABORATION）
+
+> 面向**接手或参与开发**的同学：这份文档告诉你环境怎么配、代码怎么放、加一个新功能要动哪些文件、
+> 以及怎么验证"真的能跑"。技术方案见 [PLAN.md](PLAN.md)，历史踩坑见 [WORKLOG.md](WORKLOG.md)。
+
+---
+
+## 0. 三分钟上手
+
+```powershell
+cd StylizedIsland
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release   # 编译
+powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 启动
+```
+
+启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。
+日志在 `bin\island.log`（共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
+
+---
+
+## 1. 环境与工具链（重要，先读这一节能省两小时）
+
+| 事项 | 结论 |
+|---|---|
+| 构建入口 | 两套：`CMakeLists.txt`（有 cmake 时）与 `StylizedIsland.vcxproj`（本机唯一的验证通道） |
+| **新增源文件** | `.cpp/.h` 必须**同时**加进 `StylizedIsland.vcxproj` 的 `ItemGroup`；CMake 用 GLOB 自动收 |
+| 着色器 | **运行时用 DXC 编译**（`src/core/ShaderCompiler.cpp`），改 `.hlsl` 不用重编 C++，但必须同步到 `bin\shaders\`（build.ps1 / 后期生成事件会自动拷） |
+| DXC 依赖 | 链接 `dxcompiler.lib`；`build.ps1` 会把 SDK 的 `dxcompiler.dll` / `dxil.dll` 拷到 `bin\` |
+| 本机 SDK 命名 | SDK 10.0.26100 的枚举是 `D3D_FEATURE_LEVEL_12_2`、`D3D_SHADER_MODEL_6_6`（**没有** `D3D12_` 前缀），别改回书上的写法 |
+| 调试层 | 本机无 `d3d12SDKLayers.dll`，代码里是容错降级（日志 WARN），不要当成 bug |
+| 数学库 | 只用系统自带 `DirectXMath`（视为系统库），不引第三方 |
+| 禁止 | DirectXTK / ImGui / d3dx12.h / D3D12MA / 任何 NuGet 包 / 下载外部模型贴图 |
+
+---
+
+## 2. 模块边界（改代码前先确认该放哪）
+
+```
+core  ←─ render ←─ passes
+ ↑        ↑
+ └────── scene（只产出几何/材质数据，不碰 GPU 状态）
+```
+
+| 目录 | 职责 | 允许依赖 |
+|---|---|---|
+| `src/core/` | 设备、队列、交换链、描述符堆、帧资源/上传竞技场、根签名、PSO 缓存、着色器编译器、日志、窗口、输入 | 只依赖 D3D12/Win32 |
+| `src/render/` | `Renderer` 负责 Pass 编排与设备丢失重建；`GpuProfiler` 计时；`FrameConstants.h` 每帧常量 | `core` |
+| `src/passes/` | 每个 Pass 自己的根签名 + PSO + Render 函数 | `core`、`render`、`scene` 的数据结构 |
+| `src/scene/` | `Camera`、`Terrain`（CPU 生成 + GPU 上传）等场景数据 | `core`（上传用） |
+| `src/ui/` | 位图字体与 HUD（正交像素坐标） | `core` |
+| `shaders/` | 每个 Pass 一个 `.hlsl`，公共部分在 `common/` | — |
+
+**硬规则**：`core` 里不出现 `scene/passes` 的 include；`scene` 不直接创建 PSO；所有 GPU 状态只在 `passes` / `render` 里设置。
+
+---
+
+## 3. 代码风格
+
+- 命名空间统一 `si`；文件名 = 类名（`ShadowPass.h/.cpp`）；私有成员 `m_camelCase`；常量 `kPascalCase`。
+- C++20，禁止裸 `new/delete`，GPU 对象一律 `ComPtr`。
+- **错误处理**：所有 HRESULT 走 `SI_CHECK(hr, "中文说明")`；设备丢失会自动抛 `DeviceLostError` 由主循环重建，不要把这类错误吞掉。
+- 注释写**中文**、解释"为什么"而不是"是什么"；不写无信息量的注释。
+- 不要为了一个临时需求加抽象层：需要第二个调用者时再抽。
+
+---
+
+## 4. 新增一个渲染 Pass 的标准流程
+
+以"水面 Pass"为例，按顺序做，缺一步就会崩或画不出：
+
+1. **写蓝图**：确定输入（要哪些 SRV/CB）、输出（RT/DSV/UAV）、是否写深度、是否要 Stencil。
+2. `shaders/Water.hlsl`：入口函数命名统一 `VSMain` / `PSMain`；公共代码放 `shaders/common/`。
+3. `src/passes/WaterPass.h/.cpp`：
+   - `Create(device, compiler, rtvFormat, ...)`：建根签名 + 编译着色器 + 建 PSO；
+   - `Render(list, frameConstants, rtv, dsv, ...)`：`OMSetRenderTargets` → `RSSetViewports/ScissorRects` → `SetDescriptorHeaps`
+     → `SetPipelineState` → `SetGraphicsRootSignature` → 绑根参数 → `IASet*` → `Draw*`；
+   - `Destroy()`：释放全部 ComPtr（**设备丢失时会重新 Create，Destroy 必须干净**）。
+4. **根签名**：用 `RootSignatureBuilder`（`AddRootCbv` / `AddRootConstants` / `AddSrvTable` / `AddStaticSampler`）；
+   不要手写 `D3D12_ROOT_SIGNATURE_DESC` 序列化。
+5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
+   连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
+6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
+   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 HUD，新 Pass 插在中间要顺延后面的编号）。
+   注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换。
+7. **设备丢失**：把新 Pass 加进 `CreateSceneResources()` 与 `DestroySceneResources()`；CPU 侧只需要的（如地形数据）留在对象里不要重建。
+8. **Resize**：如果创建了与分辨率相关的 RT/DSV，放进 `CreateDepthTarget()` 同级的重建路径。
+9. **HUD**：需要暴露的参数在 `Renderer::ComposeHudData` 里加一行（ASCII，短）。
+10. **验证**：Release 编译 → 启动截图 → 看 HUD 的 Pass 耗时与 TRI/DC 是否合理。
+
+---
+
+## 5. 每帧常量与着色器约定
+
+`shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==496)` 把关）。改动步骤：
+
+1. 改 `SharedTypes.h` 的 `PerFrameConstants`；
+2. 改 `FrameConstants.h` 同步字段，并更新 `offsetof` / `sizeof` 断言；
+3. 在 `Renderer::Frame` 里填值（每帧写进该帧的上传竞技场，**不要重建资源**）。
+
+其它约定：
+
+- 矩阵一律 **`row_major`**，着色器里用 `mul(rowVector, matrix)`，与 DirectXMath 行向量约定一致。
+- 绑定槽位（沿用至今，别随意改）：
+  | 槽 | 内容 |
+  |---|---|
+  | `b0` | `PerFrameConstants`（根 CBV） |
+  | `t0/t1/t2` | 地形表：splat / Ramp LUT / CSM 阴影数组 |
+  | `s0` | 线性 Wrap（albedo/splat） |
+  | `s1` | 比较采样器（`COMPARISON_MIN_MAG_LINEAR_MIP_POINT` + `LESS_EQUAL`，阴影专用） |
+  | `s3` | 点采样 Clamp（Ramp 色阶，保证阶跃干净） |
+- Ramp LUT 行号约定：`0` Cel 3 阶、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
+- 光照统一走 `common/StylizedLighting.hlsl` 的 `StylizedShade()` / `SampleShadow()` / `ApplyFog()`，
+  **不要在单个 Pass 里另写一套**，否则风格会散。
+
+---
+
+## 6. 验证流程（每次改动都要走）
+
+1. **编译**：
+   ```powershell
+   & "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe" `
+       StylizedIsland.vcxproj /nologo /m /v:minimal /p:Configuration=Release /p:Platform=x64
+   ```
+   （`build.ps1` 是同一套流程的封装；本机没装 cmake，所以 MSBuild 是强制验证通道。）
+2. **实机截图**：`Shell` 一旦结束就会杀掉子进程，所以"启动 + 截图"必须写在**同一次**命令里，
+   仓库外的临时脚本 `si_capture.ps1 -Exe <exe> -Out <png> -WaitSeconds 8` 就是干这个的，它会顺带打印日志尾。
+3. **看日志**：`bin\island.log` 里确认没有 `ERROR`；`WARN` 只允许"调试层不可用"这一条。
+4. **看 HUD**：GPU 总计与各 Pass 耗时、TRI/DC、FPS 是否在预算内（目标 <600k 三角、<150 DC、1080p 60fps）。
+5. **截图存放**：`docs/screenshots/Mx_<主题>.png`，并在 `docs/WORKLOG.md` 追加一节（做了什么 / 怎么验证 / 踩了什么坑）。
+
+---
+
+## 7. 提交与协作约定
+
+- 分支：`main` 保持可编译可运行；功能分支 `feat/m2-water`、修复 `fix/shadow-acne`。
+- 提交信息（中文说明 + 类型前缀）：
+  ```
+  feat: 新增水面 Pass（分层色 + 白沫 + 菲涅尔）
+  fix: 修正 CSM 级联纹素对齐导致的阴影抖动
+  docs: 补充协作指南
+  ```
+- **一次提交只做一件事**：不要把"加 Pass"和"调色板"混在一个提交里，方便回滚与 review。
+- 改动清单自检（提 PR 前逐条确认）：
+  - [ ] Release 编译 0 warning 新增
+  - [ ] 启动截图正常，无全黑/全白
+  - [ ] 新文件已加入 `.vcxproj`
+  - [ ] 新着色器已随 `shaders/` 一起提交（不是只改了 `bin\shaders`）
+  - [ ] 设备丢失路径（`Destroy`/`Create`）未遗漏新资源
+  - [ ] 预算表（README §6）已更新
+  - [ ] `docs/WORKLOG.md` 记录了本轮结论与踩坑
+
+---
+
+## 8. 常见问题排查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 启动弹窗 + 日志 `CreateGraphicsPipelineState 失败` | 着色器编译报错或输入布局不匹配 | 日志里有 DXC 原文，按行修 `.hlsl`；确认 `bin\shaders` 是最新的 |
+| `Close` 返回 `E_INVALIDARG` | `ResolveQueryData` 直接写 UPLOAD 堆（该运行时拒绝） | 先 Resolve 到 DEFAULT(COPY_DEST)，再 `CopyBufferRegion` 到映射上传缓冲（`GpuProfiler` 已这样做） |
+| 画面全黑但 HUD 正常 | RT/DSV 未绑定、深度状态残留、或 Pass 里没设根签名 | 检查 `OMSetRenderTargets` 与 `SetGraphicsRootSignature` 顺序 |
+| 地形出现深色格线 | 分块 LOD 之间有 T 型裂缝，露出被阴影压暗的裙边 | 当前用统一密度网格规避；重做 LOD 时必须做接缝吸附 |
+| 远处出现方形亮/暗块 | 海洋平台与海床顶点色/高度不一致 | 两者 AO 与高度对齐（见 `Terrain::BuildMesh`） |
+| 阴影抖动/爬行 | 光源矩阵未纹素对齐 | 见 `ShadowPass::Update`：投影原点按 `2/2048` 量化后再平移矩阵 |
+| 中文变乱码 | 用 shell 批量替换源码（PowerShell 默认编码） | 只用编辑工具改源码，不要 `Set-Content` 批量改 |
+| 截图抓到对话框 | 启动即抛异常，主窗口未显示 | 先看日志修错误 |
+
+---
+
+## 9. 路线图（下一步做什么）
+
+1. **M2**：水面 Pass（分层深度色、岸边白沫、双层法线、菲涅尔、浅水焦散）+ 卡通云（云穹 FBM + 视差云团）。
+2. **M3**：植被（树干 6~8 边 + 3~5 颗 icosphere 树冠合并；草簇 3 片交叉扇叶；全部 Instanced + 风场顶点动画）。
+3. **M4**：道具（遗迹拱门 / 木栈桥 / 小木船 / 岩石组）+ 接触阴影 + 只对道具生效的 1~1.5px 细描边。
+4. **M5**：HDR 中间缓冲 → SSAO → 描边 → Bloom → TAA → ACES；同时把色板切到线性空间。
+5. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子）+ 预设对比图。
+6. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
+
+---
+
+## 10. 资源与归档
+
+- 仓库外的参考代码与旧课程项目（IslandTycoon + `d3d12book_2ed-main`）已归档在工作区
+  `_resources/legacy_island_tycoon/`，**与本工程无代码复用**，不参与构建，也不要 `#include` 里面的头文件。
+- 本工程的一切运行时数据（高度场、splat、Ramp、网格）都在启动时由代码生成；
+  `bin/` 与 `obj/` 已被 `.gitignore` 排除，仓库里只提交源码、着色器、脚本与截图。

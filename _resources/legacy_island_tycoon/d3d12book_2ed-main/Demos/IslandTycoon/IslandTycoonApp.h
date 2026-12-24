@@ -52,6 +52,7 @@ enum class RenderLayer : int
     Debug,
     Sky,
     Water,
+    Ghost,      // A：建造幽灵预览（成员 C 往该层加 RenderItem）
     Count
 };
 
@@ -180,6 +181,11 @@ private:
     float mRainEmitRate = 0.0f;
     float mRainScale = 1.0f;
     DirectX::XMFLOAT3 mAcceleration { -1.0f, -9.8f, 0.0f };
+
+    // A：赛璐璐渲染开关与可调参数（后续 D 可接到 gState.toonEnabled）
+    bool mToonEnabled = true;
+    float mOutlineWidth = 0.22f;        // 描边宽度（世界单位）
+    float mToonBandSharpness = 0.03f;   // 明暗过渡宽度，越小越硬
 
     bool mIsWireframe = false;
     float mMaxTess = 4.0f;

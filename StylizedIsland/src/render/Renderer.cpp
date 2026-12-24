@@ -1,0 +1,409 @@
+#include "render/Renderer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+
+#include "core/Input.h"
+#include "core/Log.h"
+
+using namespace DirectX;
+
+namespace si {
+namespace {
+constexpr uint64_t kUploadBytesPerFrame = 2ull * 1024 * 1024;  // 每帧常量/顶点上传预算
+constexpr uint32_t kTerrainSeed = 20261224u;
+
+// 着色器目录：优先 exe 同级的 shaders/，否则退回工作目录下的 shaders/
+std::wstring ResolveShaderRoot() {
+    wchar_t exePath[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (len > 0) {
+        const std::filesystem::path candidate = std::filesystem::path(exePath).parent_path() / L"shaders";
+        if (std::filesystem::exists(candidate)) return candidate.wstring();
+    }
+    return L"shaders";
+}
+
+float Saturate(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+float Smooth01(float t) {
+    t = Saturate(t);
+    return t * t * (3.0f - 2.0f * t);
+}
+}  // namespace
+
+void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
+    m_hwnd = hwnd;
+    m_width = width;
+    m_height = height;
+
+    // 着色器编译器只依赖 dxcompiler.dll，与设备无关
+    if (!m_compilerReady) {
+        m_compiler.Create(ResolveShaderRoot());
+        m_compilerReady = true;
+    }
+
+    // 地形 CPU 生成只做一次（设备丢失后直接复用）
+    if (!m_terrainGenerated) {
+        m_terrain.Generate(kTerrainSeed);
+        m_terrainGenerated = true;
+    }
+
+    m_camera.Reset();
+    RecomputeSun();
+
+    CreateDeviceSide();
+    CreateSwapChainSide();
+
+    LogInfo("渲染器初始化完成: %ux%u, %u 帧环形缓冲", m_width, m_height, kFrameCount);
+}
+
+void Renderer::CreateDeviceSide() {
+    m_device.Create();
+    m_queue.Create(m_device.Get());
+    m_uploader.Create(m_device, m_queue);
+}
+
+void Renderer::CreateSwapChainSide() {
+    m_swapChain.Create(m_device, m_queue, m_hwnd, m_width, m_height, m_vsync);
+
+    m_frames.Create(m_device.Get(), kFrameCount, kUploadBytesPerFrame);
+
+    m_srvHeap.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 256, true, L"ShaderVisibleSRVHeap");
+    m_srvHeap.Reset();
+
+    m_profiler.Create(m_device.Get(), m_queue.Get(), kFrameCount, GpuProfiler::kMaxPasses);
+
+    m_hud.Create(m_device.Get(), m_compiler, m_device.VsProfile(), m_device.PsProfile(), m_srvHeap, m_uploader,
+                 m_swapChain.Format());
+
+    CreateSceneResources();
+
+    m_frameCounter = 0;
+}
+
+void Renderer::CreateSceneResources() {
+    // 三张连续 SRV：splat(t0) / ramp(t1) / 阴影数组(t2)，供地形 Pass 的单一描述符表使用
+    m_srvTableBase = m_srvHeap.Allocate(3);
+    m_terrain.CreateGpu(m_device.Get(), m_srvHeap, m_uploader, m_srvTableBase + 0);
+    m_ramp.Create(m_device.Get(), m_uploader, m_srvHeap, m_srvTableBase + 1);
+    m_shadowPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_srvTableBase + 2);
+
+    m_skyPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_terrainPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+
+    CreateDepthTarget();
+}
+
+void Renderer::DestroySceneResources(bool waitForGpu) {
+    if (waitForGpu && m_queue.Get()) m_queue.Flush();
+    m_terrainPass.Destroy();
+    m_skyPass.Destroy();
+    m_shadowPass.Destroy();
+    m_ramp.Destroy();
+    m_terrain.DestroyGpu();
+    DestroyDepthTarget();
+}
+
+void Renderer::DestroySwapChainSide(bool waitForGpu) {
+    if (waitForGpu && m_queue.Get()) m_queue.Flush();  // 保证 GPU 不再引用任何资源
+
+    DestroySceneResources(false);
+    m_hud.Destroy();
+    m_profiler.Destroy();
+    m_frames.Destroy();
+    m_srvHeap.Destroy();
+    m_swapChain.Destroy();
+}
+
+void Renderer::CreateDepthTarget() {
+    m_dsvHeap.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, false, L"MainDsvHeap");
+
+    D3D12_RESOURCE_DESC desc =
+        Texture2DDesc(m_width, m_height, DXGI_FORMAT_D32_FLOAT, 1, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = DXGI_FORMAT_D32_FLOAT;
+    clear.DepthStencil.Depth = 1.0f;
+    clear.DepthStencil.Stencil = 0;
+
+    const D3D12_HEAP_PROPERTIES heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+    SI_CHECK(m_device.Get()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                     D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear,
+                                                     IID_PPV_ARGS(&m_depth)),
+             "CreateCommittedResource(MainDepth)");
+    m_depth->SetName(L"MainDepthBuffer");
+
+    D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+    dsv.Format = DXGI_FORMAT_D32_FLOAT;
+    dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    dsv.Flags = D3D12_DSV_FLAG_NONE;
+    dsv.Texture2D.MipSlice = 0;
+    m_device.Get()->CreateDepthStencilView(m_depth.Get(), &dsv, m_dsvHeap.Cpu(0));
+}
+
+void Renderer::DestroyDepthTarget() {
+    m_depth.Reset();
+    m_dsvHeap.Destroy();
+}
+
+void Renderer::Shutdown() {
+    if (m_queue.Get()) m_queue.Flush();
+    DestroySwapChainSide(false);
+    m_uploader.Destroy();
+    m_queue.Destroy();
+    m_device.Destroy();
+    if (m_compilerReady) {
+        m_compiler.Destroy();
+        m_compilerReady = false;
+    }
+    LogInfo("渲染器已关闭");
+}
+
+void Renderer::Resize(uint32_t width, uint32_t height) {
+    if (!m_swapChain.Valid() || width == 0 || height == 0) return;
+    if (width == m_width && height == m_height && m_swapChain.Width() == width &&
+        m_swapChain.Height() == height) {
+        return;
+    }
+
+    m_width = width;
+    m_height = height;
+
+    m_queue.Flush();  // ResizeBuffers 前必须等 GPU 用完后台缓冲
+    m_swapChain.Resize(width, height);
+    DestroyDepthTarget();
+    CreateDepthTarget();
+    m_frameCounter = 0;
+    LogInfo("Renderer::Resize -> %ux%u", width, height);
+}
+
+void Renderer::HandleDeviceLost() {
+    LogWarn("检测到设备丢失，开始重建 GPU 资源...");
+    try {
+        DestroySwapChainSide(false);  // 设备已丢失，不能再等 GPU
+        m_uploader.Destroy();
+        m_queue.Destroy();
+        m_device.Destroy();
+
+        m_device.Create();
+        m_queue.Create(m_device.Get());
+        m_uploader.Create(m_device, m_queue);
+        CreateSwapChainSide();
+
+        LogInfo("设备重建完成，已恢复渲染");
+    } catch (const std::exception& e) {
+        LogError("设备重建失败: %s", e.what());
+        throw;
+    }
+}
+
+std::string Renderer::Narrow(const std::wstring& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (wchar_t c : text) out += (c < 0x80) ? static_cast<char>(c) : '?';
+    return out;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 太阳 / 天空色板（显示色，直接写入 8bit 后台缓冲）
+// ─────────────────────────────────────────────────────────────
+void Renderer::RecomputeSun() {
+    const float ce = std::cos(m_sunElevation);
+    const float se = std::sin(m_sunElevation);
+    m_sunDir = XMFLOAT3(ce * std::sin(m_sunAzimuth), se, ce * std::cos(m_sunAzimuth));
+
+    // 高度决定色温：低角度暖金，高角度亮白
+    const float t = Smooth01((m_sunElevation - 0.10f) / 1.05f);
+
+    m_sunColor = XMFLOAT4(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
+    m_skyTop = XMFLOAT4(0.18f + 0.00f * t, 0.38f + 0.16f * t, 0.66f + 0.26f * t, 1.0f);
+    m_skyHorizon = XMFLOAT4(1.00f - 0.24f * t, 0.80f + 0.10f * t, 0.60f + 0.36f * t, 1.0f);
+    m_ambientTint = XMFLOAT4(0.40f, 0.47f, 0.72f, 0.75f - 0.22f * t);
+}
+
+void Renderer::ApplyTimeOfDay(float t) {
+    t = Saturate(t);
+    m_sunElevation = std::clamp(0.10f + 1.15f * std::sin(3.14159265f * t), 0.10f, 1.28f);
+    RecomputeSun();
+}
+
+void Renderer::UpdateSun(const Input& input, float deltaSeconds) {
+    const float rate = 0.55f * deltaSeconds;
+    bool changed = false;
+    if (input.IsDown(VK_LEFT)) { m_sunAzimuth -= rate; changed = true; }
+    if (input.IsDown(VK_RIGHT)) { m_sunAzimuth += rate; changed = true; }
+    if (input.IsDown(VK_UP)) { m_sunElevation += rate * 0.7f; changed = true; }
+    if (input.IsDown(VK_DOWN)) { m_sunElevation -= rate * 0.7f; changed = true; }
+
+    if (input.WasPressed('1')) ApplyTimeOfDay(0.12f);   // 晨
+    if (input.WasPressed('2')) ApplyTimeOfDay(0.50f);   // 午
+    if (input.WasPressed('3')) ApplyTimeOfDay(0.88f);   // 黄昏
+
+    if (changed) {
+        m_sunElevation = std::clamp(m_sunElevation, 0.10f, 1.30f);
+        RecomputeSun();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 每帧
+// ─────────────────────────────────────────────────────────────
+void Renderer::Frame(const FrameContext& ctx) {
+    if (!m_swapChain.Valid() || m_width == 0 || m_height == 0 || !ctx.input) return;
+
+    const uint32_t frameIndex = m_frameCounter % kFrameCount;
+    FrameSlot& slot = m_frames[frameIndex];
+
+    // 1) 等待该帧资源被 GPU 释放
+    if (slot.fenceValue != 0) m_queue.WaitForFenceValue(slot.fenceValue);
+
+    // 2) 读回上一轮已完成的 GPU 计时（此时数据一定就绪）
+    m_profiler.Collect(frameIndex);
+
+    // 3) 重置命令行与上传竞技场
+    SI_CHECK(slot.allocator->Reset(), "CommandAllocator::Reset");
+    slot.upload.Reset();
+    SI_CHECK(slot.list->Reset(slot.allocator.Get(), nullptr), "CommandList::Reset");
+    ID3D12GraphicsCommandList* list = slot.list.Get();
+
+    m_profiler.BeginFrame(list, frameIndex);
+
+    // 4) 输入 → 相机 / 太阳
+    const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
+    m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
+    UpdateSun(*ctx.input, ctx.deltaSeconds);
+
+    // 5) 组装每帧常量
+    PerFrameConstants pfc{};
+    {
+        const XMMATRIX viewProj = m_camera.ViewProj();
+        const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
+        XMStoreFloat4x4(&pfc.viewProj, viewProj);
+        XMStoreFloat4x4(&pfc.invViewProj, invViewProj);
+
+        const XMFLOAT3 camPos = m_camera.Position();
+        pfc.cameraPosition = XMFLOAT4(camPos.x, camPos.y, camPos.z, static_cast<float>(ctx.totalSeconds));
+        pfc.sunDirection = XMFLOAT4(m_sunDir.x, m_sunDir.y, m_sunDir.z, 1.0f);
+        pfc.sunColor = m_sunColor;
+        pfc.skyTop = m_skyTop;
+        pfc.skyHorizon = m_skyHorizon;
+        pfc.ambientTint = m_ambientTint;
+        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.35f, 0.0f);
+        pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
+        pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);
+        pfc.screenParams =
+            XMFLOAT4(static_cast<float>(m_width), static_cast<float>(m_height),
+                     1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
+
+        m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
+                            pfc);
+    }
+
+    const D3D12_GPU_VIRTUAL_ADDRESS cbAddr = slot.upload.Write(&pfc, sizeof(pfc), 256);
+
+    const uint32_t backBufferIndex = m_swapChain.CurrentBackBufferIndex();
+    ID3D12Resource* backBuffer = m_swapChain.BackBuffer(backBufferIndex);
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_swapChain.Rtv(backBufferIndex);
+    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_dsvHeap.Cpu(0);
+
+    {
+        D3D12_RESOURCE_BARRIER barrier =
+            MakeTransition(backBuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        list->ResourceBarrier(1, &barrier);
+    }
+
+    // ── Pass 0：CSM 阴影 ──
+    m_profiler.BeginPass(list, frameIndex, 0, "SHADOW");
+    m_shadowPass.Render(list, m_terrain);
+    m_profiler.EndPass(list, frameIndex, 0);
+
+    // ── Pass 1：天空 ──
+    m_profiler.BeginPass(list, frameIndex, 1, "SKY");
+    m_skyPass.Render(list, cbAddr, rtv, m_width, m_height);
+    m_profiler.EndPass(list, frameIndex, 1);
+
+    // ── Pass 2：地形 ──
+    m_profiler.BeginPass(list, frameIndex, 2, "TERRAIN");
+    m_terrainPass.Render(list, cbAddr, rtv, dsv, m_terrain, m_srvHeap, m_srvTableBase, m_width, m_height);
+    m_profiler.EndPass(list, frameIndex, 2);
+
+    // ── Pass 3：HUD ──
+    m_profiler.BeginPass(list, frameIndex, 3, "HUD");
+    {
+        ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
+        m_hud.Build(m_hudData);
+        if (m_hud.HasContent()) {
+            m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
+        }
+    }
+    m_profiler.EndPass(list, frameIndex, 3);
+
+    // ── 提交 ──
+    D3D12_RESOURCE_BARRIER toPresent =
+        MakeTransition(backBuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+    list->ResourceBarrier(1, &toPresent);
+
+    m_profiler.Resolve(list, frameIndex);
+
+    SI_CHECK(slot.list->Close(), "CommandList::Close");
+    m_queue.Execute(list);
+
+    m_device.CheckDeviceRemoved();
+    m_swapChain.Present(m_vsync, !m_vsync);
+    m_device.CheckDeviceRemoved();
+
+    slot.fenceValue = m_queue.Signal();
+    ++m_frameCounter;
+}
+
+void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
+    m_hudData.title = "STYLIZED ISLAND  /  M1 TERRAIN + CSM";
+    m_hudData.showPanel = m_hudVisible;
+    m_hudData.gradientBackground = false;
+    m_hudData.screenW = m_width;
+    m_hudData.screenH = m_height;
+    m_hudData.scale = 2.0f;
+    m_hudData.lines.clear();
+
+    char buf[256];
+    const uint32_t frameIndex = m_frameCounter % kFrameCount;
+
+    m_hudData.lines.push_back({std::string("GPU  : ") + Narrow(m_device.AdapterName()), 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "RES  : %ux%u  VSYNC %s  T %.1fS", m_width, m_height, m_vsync ? "ON" : "OFF",
+                  totalSeconds);
+    m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "FPS  : %.1f   CPU %.2f MS", fps, cpuMs);
+    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
+
+    std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS", m_profiler.TotalMs(frameIndex));
+    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
+
+    const uint32_t passCount = m_profiler.PassCount(frameIndex);
+    for (uint32_t i = 0; i < passCount; ++i) {
+        std::snprintf(buf, sizeof(buf), "  - %-7s %5.2f MS", m_profiler.PassName(frameIndex, i),
+                      m_profiler.PassMs(frameIndex, i));
+        m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+    }
+
+    const uint32_t terrainTris = m_terrain.TriangleCount();
+    const uint32_t hudTris = m_hud.VertexCount() / 3;
+    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERRAIN %u)   DC : %u", terrainTris + hudTris, terrainTris, 6u);
+    m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),
+                  m_camera.Yaw() * 57.29578f, m_camera.Pitch() * 57.29578f);
+    m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "SUN  : ELEV %.0f  AZIM %.0f", m_sunElevation * 57.29578f,
+                  m_sunAzimuth * 57.29578f);
+    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
+
+    m_hudData.lines.push_back({"RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"ARROWS SUN / 1-2-3 MORN-NOON-DUSK / R RESET", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"F1 HUD / V VSYNC / ESC QUIT", 0xFF8FA8C0u});
+}
+
+}  // namespace si

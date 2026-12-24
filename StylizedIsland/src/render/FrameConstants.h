@@ -1,0 +1,36 @@
+#pragma once
+// 每帧常量的 C++ 镜像：字段顺序必须与 shaders/common/SharedTypes.h 完全一致。
+// 全部使用 DirectXMath（随 Windows SDK 提供），矩阵按行主序存放，配合 HLSL 的 row_major。
+#include <DirectXMath.h>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace si {
+
+inline constexpr uint32_t kMaxCascades = 3;
+
+struct alignas(16) PerFrameConstants {
+    DirectX::XMFLOAT4X4 viewProj{};
+    DirectX::XMFLOAT4X4 invViewProj{};
+    DirectX::XMFLOAT4X4 lightViewProj[kMaxCascades]{};
+    DirectX::XMFLOAT4 cameraPosition;   // xyz = 位置, w = 时间
+    DirectX::XMFLOAT4 sunDirection;     // xyz = 指向太阳, w = 强度
+    DirectX::XMFLOAT4 sunColor;         // rgb = 阳光色, a = 环境光强度
+    DirectX::XMFLOAT4 skyTop;
+    DirectX::XMFLOAT4 skyHorizon;
+    DirectX::XMFLOAT4 shadowParams;
+    DirectX::XMFLOAT4 cascadeSplits;
+    DirectX::XMFLOAT4 fogParams;
+    DirectX::XMFLOAT4 windParams;
+    DirectX::XMFLOAT4 screenParams;
+    DirectX::XMFLOAT4 ambientTint;
+};
+
+static_assert(offsetof(PerFrameConstants, invViewProj) == 64, "布局漂移");
+static_assert(offsetof(PerFrameConstants, lightViewProj) == 128, "布局漂移");
+static_assert(offsetof(PerFrameConstants, cameraPosition) == 320, "布局漂移");
+static_assert(offsetof(PerFrameConstants, ambientTint) == 480, "布局漂移");
+static_assert(sizeof(PerFrameConstants) == 496, "布局漂移：需同步 shaders/common/SharedTypes.h");
+
+}  // namespace si

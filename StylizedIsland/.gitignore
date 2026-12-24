@@ -1,0 +1,8 @@
+# 构建中间产物与运行产物
+bin/
+obj/
+build/
+.vs/
+*.user
+*.log
+*.VC.db

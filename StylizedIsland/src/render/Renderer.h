@@ -1,0 +1,125 @@
+#pragma once
+// 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
+// M1 内容：CSM 阴影 → 天空 → 地形 BasePass（Cel 光照）→ HUD，附逐 Pass GPU 耗时。
+#include <string>
+
+#include "core/CommandQueue.h"
+#include "core/D3D12Common.h"
+#include "core/DescriptorHeap.h"
+#include "core/Device.h"
+#include "core/FrameResources.h"
+#include "core/ShaderCompiler.h"
+#include "core/SwapChain.h"
+#include "core/Uploader.h"
+#include "passes/ShadowPass.h"
+#include "passes/SkyPass.h"
+#include "passes/TerrainPass.h"
+#include "render/FrameConstants.h"
+#include "render/GpuProfiler.h"
+#include "scene/Camera.h"
+#include "scene/Terrain.h"
+#include "shading/RampBaker.h"
+#include "ui/Hud.h"
+
+namespace si {
+
+class Input;
+
+// 每帧由主循环填充
+struct FrameContext {
+    double cpuMs = 0.0;
+    double fps = 0.0;
+    double totalSeconds = 0.0;
+    float deltaSeconds = 1.0f / 60.0f;
+    const Input* input = nullptr;
+};
+
+class Renderer {
+public:
+    static constexpr uint32_t kFrameCount = 3;
+
+    void Init(HWND hwnd, uint32_t width, uint32_t height);
+    void Shutdown();
+
+    // 交换链尺寸变化（WM_SIZE/拖动结束）
+    void Resize(uint32_t width, uint32_t height);
+
+    // 每帧调用
+    void Frame(const FrameContext& ctx);
+
+    // 设备丢失：重建全部 GPU 侧对象（CPU 侧地形数据 / 着色器编译器保留）
+    void HandleDeviceLost();
+
+    void ToggleHud() { m_hudVisible = !m_hudVisible; }
+    bool HudVisible() const { return m_hudVisible; }
+    void ToggleVsync() { m_vsync = !m_vsync; }
+    bool Vsync() const { return m_vsync; }
+
+    uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
+    const std::wstring& AdapterName() const { return m_device.AdapterName(); }
+    bool DebugLayerEnabled() const { return m_device.DebugLayerEnabled(); }
+
+private:
+    void CreateDeviceSide();
+    void CreateSwapChainSide();
+    void CreateSceneResources();
+    void DestroySceneResources(bool waitForGpu);
+    void DestroySwapChainSide(bool waitForGpu);
+
+    void CreateDepthTarget();
+    void DestroyDepthTarget();
+
+    // 由时间/方向键更新太阳与天空色板
+    void UpdateSun(const Input& input, float deltaSeconds);
+    void ApplyTimeOfDay(float t);
+    void RecomputeSun();
+
+    void ComposeHudData(double cpuMs, double fps, double totalSeconds);
+    static std::string Narrow(const std::wstring& text);
+
+    HWND m_hwnd = nullptr;
+    uint32_t m_width = 0;
+    uint32_t m_height = 0;
+    bool m_vsync = true;
+    bool m_hudVisible = true;
+    uint64_t m_frameCounter = 0;
+    bool m_terrainGenerated = false;
+
+    // GPU 侧对象
+    Device m_device;
+    CommandQueue m_queue;
+    SwapChain m_swapChain;
+    FrameResources m_frames;
+    DescriptorHeap m_srvHeap;   // shader-visible：字体 / splat / ramp / 阴影
+    DescriptorHeap m_dsvHeap;   // 主深度缓冲 DSV
+    ComPtr<ID3D12Resource> m_depth;
+    Uploader m_uploader;
+    GpuProfiler m_profiler;
+    Hud m_hud;
+
+    // 场景
+    Camera m_camera;
+    Terrain m_terrain;
+    RampBaker m_ramp;
+    ShadowPass m_shadowPass;
+    SkyPass m_skyPass;
+    TerrainPass m_terrainPass;
+    uint32_t m_srvTableBase = 0;   // splat / ramp / shadow 三张连续 SRV 的起始索引
+
+    // 太阳 / 天空（显示色，非物理单位）
+    float m_sunAzimuth = 0.72f;    // 弧度
+    float m_sunElevation = 0.74f;  // 弧度（≈42°）
+    DirectX::XMFLOAT3 m_sunDir{0.0f, 1.0f, 0.0f};
+    DirectX::XMFLOAT4 m_sunColor{1.0f, 0.97f, 0.88f, 1.0f};
+    DirectX::XMFLOAT4 m_skyTop{0.16f, 0.52f, 0.92f, 1.0f};
+    DirectX::XMFLOAT4 m_skyHorizon{0.72f, 0.90f, 0.98f, 1.0f};
+    DirectX::XMFLOAT4 m_ambientTint{0.40f, 0.47f, 0.72f, 0.6f};
+
+    // CPU 侧对象（设备丢失后仍可复用）
+    ShaderCompiler m_compiler;
+    bool m_compilerReady = false;
+
+    HudData m_hudData;
+};
+
+}  // namespace si

@@ -275,27 +275,48 @@ void IslandTycoonApp::Draw(const GameTimer& gt)
 
 	mCommandList->SetGraphicsRootConstantBufferView(GFX_ROOT_ARG_PASS_CBV, passCB->GetGPUVirtualAddress());
 
-    mCommandList->SetPipelineState(psoLib["opaque"]);
+    // ===== A：赛璐璐 / 写实 双管线 =====
+    // toon 顺序：描边 → toon 光照 → 地形色带 → 卡通海面 → 建造幽灵 → 渐变天空
+    const bool toon = mToonEnabled;
+
+    if (toon)
+    {
+        // 反向外壳描边：先画外扩背面壳（正面剔除），只画建筑与植被，地形不描边
+        mCommandList->SetPipelineState(psoLib["outline"]);
+        DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
+
+        mCommandList->SetPipelineState(psoLib["outline_instanced"]);
+        DrawInstancedSubmesh("palm", mDecorationInstanceBuffers[(int)DecorationKind::Palm].Get(),
+            mDecorationInstanceCounts[(int)DecorationKind::Palm]);
+        DrawInstancedSubmesh("rock", mDecorationInstanceBuffers[(int)DecorationKind::Rock].Get(),
+            mDecorationInstanceCounts[(int)DecorationKind::Rock]);
+    }
+
+    mCommandList->SetPipelineState(psoLib[toon ? "toon" : "opaque"]);
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
 
     // B5: 实例化椰树与岩石
-    mCommandList->SetPipelineState(psoLib["opaque_instanced"]);
+    mCommandList->SetPipelineState(psoLib[toon ? "toon_instanced" : "opaque_instanced"]);
     DrawInstancedSubmesh("palm", mDecorationInstanceBuffers[(int)DecorationKind::Palm].Get(),
         mDecorationInstanceCounts[(int)DecorationKind::Palm]);
     DrawInstancedSubmesh("rock", mDecorationInstanceBuffers[(int)DecorationKind::Rock].Get(),
         mDecorationInstanceCounts[(int)DecorationKind::Rock]);
 
-    mTerrain->Draw(mCommandList.Get(), mIsWireframe ? psoLib["terrain_wireframe"] : psoLib["terrain"]);
+    mTerrain->Draw(mCommandList.Get(), mIsWireframe ? psoLib["terrain_wireframe"] : psoLib[toon ? "terrain_toon" : "terrain"]);
 
     // B4: 卡通半透明海面
     mCommandList->SetPipelineState(psoLib["islandWater"]);
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Water]);
 
+    // A: 建造幽灵预览（成员 C 往 RenderLayer::Ghost 里加半透明预览 RenderItem）
+    mCommandList->SetPipelineState(psoLib["ghost"]);
+    DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Ghost]);
+
     mCommandList->SetPipelineState(psoLib["debug"]);
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Debug]);
 
-	mCommandList->SetPipelineState(psoLib["sky"]);
-	DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Sky]);
+    mCommandList->SetPipelineState(psoLib[toon ? "sky_toon" : "sky"]);
+    DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Sky]);
 
     mExplosionParticleSystem->Draw(mCommandList.Get(), mIndirectDrawIndexed.Get(), psoLib["drawParticlesAddBlend"]);
     mRainParticleSystem->Draw(mCommandList.Get(), mIndirectDrawIndexed.Get(), psoLib["drawParticlesTransparencyBlend"]);
@@ -339,6 +360,15 @@ void IslandTycoonApp::UpdateImgui(const GameTimer& gt)
     ImGui::Begin("Options");
 
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+
+    if(ImGui::CollapsingHeader("Rendering (Toon)"))
+    {
+        ImGui::Checkbox("Toon / Cel Style", &mToonEnabled);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(T)");
+        ImGui::SliderFloat("Outline Width", &mOutlineWidth, 0.0f, 0.40f);
+        ImGui::SliderFloat("Toon Band Sharpness", &mToonBandSharpness, 0.005f, 0.20f);
+    }
 
     if(ImGui::CollapsingHeader("Features"))
     {
@@ -484,6 +514,13 @@ void IslandTycoonApp::OnKeyboardInput(const GameTimer& gt)
 	if(GetAsyncKeyState('D') & 0x8000)
 		mCamera.Strafe(cameraSpeed*dt);
 
+    // A：T 键一键切换「写实 ↔ 赛璐璐」（D 接入 gState.toonEnabled 后可移除此临时按键）
+    static bool toonKeyDown = false;
+    const bool toonKey = (GetAsyncKeyState('T') & 0x8000) != 0;
+    if(toonKey && !toonKeyDown)
+        mToonEnabled = !mToonEnabled;
+    toonKeyDown = toonKey;
+
 	mCamera.UpdateViewMatrix();
 }
  
@@ -501,6 +538,9 @@ void IslandTycoonApp::UpdatePerObjectCB(const GameTimer& gt)
         XMStoreFloat4x4(&ri->ObjectConstants.gTexTransform, XMMatrixTranspose(XMLoadFloat4x4(&ri->TexTransform)));
         ri->ObjectConstants.gMaterialIndex = ri->Mat->MatIndex;
         ri->ObjectConstants.gCubeMapIndex = mSkyBindlessIndex;
+
+        // A：描边宽度与明暗过渡宽度通过 PerObjectCB 传给 Toon/Outline 着色器
+        ri->ObjectConstants.gMiscFloat4 = XMFLOAT4(mOutlineWidth, mToonBandSharpness, 0.0f, 0.0f);
 
         // From documentation: 
         //   Make sure to keep the GraphicsResource handle alive as long as you need to access
@@ -620,6 +660,12 @@ void IslandTycoonApp::UpdateMainPassCB(const GameTimer& gt)
     mMainPassCB.gReflectionsEnabled = mReflectionsEnabled;
     mMainPassCB.gShadowsEnabled = mShadowsEnabled;
     mMainPassCB.gSsaoEnabled = false;
+
+    // A：赛璐璐模式的阶梯雾（D 做昼夜循环时联动改 gFogColor 即可）
+    mMainPassCB.gFogEnabled = 1;
+    mMainPassCB.gFogColor = XMFLOAT4(0.66f, 0.78f, 0.90f, 1.0f);
+    mMainPassCB.gFogStart = 140.0f;
+    mMainPassCB.gFogRange = 520.0f;
 
     mMainPassCB.gNumDirLights = 3;
     mMainPassCB.gNumPointLights = 0;
@@ -1017,6 +1063,103 @@ void IslandTycoonApp::BuildPSOs()
     ComPtr<ID3D12PipelineState> waterPso;
     ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(&waterDesc, IID_PPV_ARGS(&waterPso)));
     psoLib.AddPso("islandWater", waterPso);
+
+    // =========================================================================
+    // A：赛璐璐渲染管线 PSO（toon / toon_instanced / outline / outline_instanced
+    //    / terrain_toon / ghost / sky_toon）。全部用 ShaderLib::AddShader +
+    //    PsoLib::AddPso 注册，未改 Common/ 与共享 Shaders/。
+    // =========================================================================
+    ShaderLib& shaderLib = ShaderLib::GetLib();
+
+    std::vector<LPCWSTR> toonPsArgs = { L"-E", L"ToonPS", L"-T", L"ps_6_6" };
+    std::vector<LPCWSTR> toonPsInstancedArgs = { L"-E", L"ToonPS", L"-T", L"ps_6_6", L"-D DRAW_INSTANCED=1" };
+    std::vector<LPCWSTR> outlineVsArgs = { L"-E", L"OutlineVS", L"-T", L"vs_6_6" };
+    std::vector<LPCWSTR> outlineVsInstancedArgs = { L"-E", L"OutlineVS", L"-T", L"vs_6_6", L"-D DRAW_INSTANCED=1" };
+    std::vector<LPCWSTR> outlinePsArgs = { L"-E", L"OutlinePS", L"-T", L"ps_6_6" };
+    std::vector<LPCWSTR> ghostPsArgs = { L"-E", L"GhostPS", L"-T", L"ps_6_6" };
+    std::vector<LPCWSTR> terrainToonPsArgs = { L"-E", L"ToonPS", L"-T", L"ps_6_6" };
+    std::vector<LPCWSTR> skyGradientVsArgs = { L"-E", L"VS", L"-T", L"vs_6_6" };
+    std::vector<LPCWSTR> skyGradientPsArgs = { L"-E", L"PS", L"-T", L"ps_6_6" };
+
+    const wchar_t* toonPath = L"Demos\\IslandTycoon\\Shaders\\Toon.hlsl";
+    shaderLib.AddShader("islandToonPS", d3dUtil::CompileShader(toonPath, toonPsArgs));
+    shaderLib.AddShader("islandToonPSInstanced", d3dUtil::CompileShader(toonPath, toonPsInstancedArgs));
+    shaderLib.AddShader("islandOutlineVS", d3dUtil::CompileShader(toonPath, outlineVsArgs));
+    shaderLib.AddShader("islandOutlineVSInstanced", d3dUtil::CompileShader(toonPath, outlineVsInstancedArgs));
+    shaderLib.AddShader("islandOutlinePS", d3dUtil::CompileShader(toonPath, outlinePsArgs));
+    shaderLib.AddShader("islandGhostPS", d3dUtil::CompileShader(toonPath, ghostPsArgs));
+    shaderLib.AddShader("islandTerrainToonPS", d3dUtil::CompileShader(
+        L"Demos\\IslandTycoon\\Shaders\\TerrainToon.hlsl", terrainToonPsArgs));
+    shaderLib.AddShader("islandSkyGradientVS", d3dUtil::CompileShader(
+        L"Demos\\IslandTycoon\\Shaders\\SkyGradient.hlsl", skyGradientVsArgs));
+    shaderLib.AddShader("islandSkyGradientPS", d3dUtil::CompileShader(
+        L"Demos\\IslandTycoon\\Shaders\\SkyGradient.hlsl", skyGradientPsArgs));
+
+    const std::vector<D3D12_INPUT_ELEMENT_DESC> terrainInputLayout =
+    {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+
+    auto addPso = [&](const char* name, D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+    {
+        ComPtr<ID3D12PipelineState> pso;
+        ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso)));
+        psoLib.AddPso(name, pso);
+    };
+
+    // toon：建筑/道具主着色（复用 standardVS，只换像素着色阶段）
+    auto toonDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["standardVS"], shaderLib["islandToonPS"]);
+    addPso("toon", toonDesc);
+
+    // toon_instanced：椰树/岩石实例化
+    auto toonInstDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["instancedStandardVS"], shaderLib["islandToonPSInstanced"]);
+    addPso("toon_instanced", toonInstDesc);
+
+    // outline：反向外壳描边（正面剔除 + 沿法线外扩）
+    auto outlineDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["islandOutlineVS"], shaderLib["islandOutlinePS"]);
+    outlineDesc.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT;
+    addPso("outline", outlineDesc);
+
+    auto outlineInstDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["islandOutlineVSInstanced"], shaderLib["islandOutlinePS"]);
+    outlineInstDesc.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT;
+    addPso("outline_instanced", outlineInstDesc);
+
+    // terrain_toon：地形硬边色带（复用 terrainVS/HS/DS + ToonPS）
+    auto terrainToonDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, terrainInputLayout,
+        mGfxRootSignature.Get(), shaderLib["terrainVS"], shaderLib["islandTerrainToonPS"]);
+    terrainToonDesc.HS = d3dUtil::ByteCodeFromBlob(shaderLib["terrainHS"]);
+    terrainToonDesc.DS = d3dUtil::ByteCodeFromBlob(shaderLib["terrainDS"]);
+    terrainToonDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
+    addPso("terrain_toon", terrainToonDesc);
+
+    // ghost：建造幽灵预览（半透明、不写深度、双面）
+    auto ghostDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["standardVS"], shaderLib["islandGhostPS"]);
+    ghostDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    ghostDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    ghostDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    D3D12_RENDER_TARGET_BLEND_DESC ghostBlend = {};
+    ghostBlend.BlendEnable = true;
+    ghostBlend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    ghostBlend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    ghostBlend.BlendOp = D3D12_BLEND_OP_ADD;
+    ghostBlend.SrcBlendAlpha = D3D12_BLEND_ONE;
+    ghostBlend.DestBlendAlpha = D3D12_BLEND_ZERO;
+    ghostBlend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    ghostBlend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    ghostDesc.BlendState.RenderTarget[0] = ghostBlend;
+    addPso("ghost", ghostDesc);
+
+    // sky_toon：渐变天空（不裁剪、深度 LESS_EQUAL 与默认 sky 一致）
+    auto skyToonDesc = d3dUtil::InitDefaultPso(mBackBufferFormat, mDepthStencilFormat, modelInputLayout,
+        mGfxRootSignature.Get(), shaderLib["islandSkyGradientVS"], shaderLib["islandSkyGradientPS"]);
+    skyToonDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    skyToonDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    addPso("sky_toon", skyToonDesc);
 }
 
 void IslandTycoonApp::BuildFrameResources()

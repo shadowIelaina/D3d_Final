@@ -1,0 +1,145 @@
+# StylizedIsland（风之屿）
+
+原生 **D3D12 + SM 6.6 / DXC** 从零手写的程序化海岛 Demo，画风明确对标《原神》的二次元风格化渲染
+（明快高饱和色板、Cel 色阶 + 收敛高光块、冷蓝紫阴影、暖色边缘光、蓬松卡通云、清澈分层海水、克制细描边）。
+
+- **零第三方依赖**：仅 Win32 + D3D12 + DXGI 1.6 + DXC；数学用系统自带的 DirectXMath；
+  不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用内嵌 5×7 点阵字体自绘。
+- **程序化生成**：地形、splat、色阶 LUT、植被、道具全部代码生成，不下载任何外部模型/贴图。
+
+![M1 地形](docs/screenshots/M1_terrain.png)
+
+---
+
+## 1. 当前状态
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 | 窗口 / Flip 交换链(×3, AllowTearing) / 清屏 / HUD / GPU 逐 Pass 计时 / 设备丢失重建 | ✅ |
+| M1 | 程序化地形（高度场+侵蚀+splat+网格）/ 解析天空 / CSM×3 阴影 / Cel 光照 / 环绕相机 / 太阳调参 | ✅ |
+| M2 | 分层海水（白沫/法线/菲涅尔/焦散）+ 卡通云（云穹 + 云团） | ⬜ |
+| M3 | 植被（树/灌木/草簇 Instanced + 风场） | ⬜ |
+| M4 | 道具（遗迹拱门/栈桥/木船/岩石组）+ 接触阴影 + 克制描边 | ⬜ |
+| M5 | 后处理（SSAO → 描边 → Bloom → TAA → ACES） | ⬜ |
+| M6 | HUD 调参（太阳/时段/色板/Cel 阶数/雾/风/种子） | ⬜ |
+| M7 | 性能收口（预算实测、设备丢失演练、文档） | ⬜ |
+
+技术方案见 [docs/PLAN.md](docs/PLAN.md)，逐轮实现记录与踩坑见 [docs/WORKLOG.md](docs/WORKLOG.md)，
+**接手/协作请看 [docs/COLLABORATION.md](docs/COLLABORATION.md)**。
+
+## 2. 环境要求
+
+| 项 | 版本 |
+|---|---|
+| Windows | 10 2004+ / 11（需要 DXGI 1.6 Flip、Feature Level 12_2） |
+| Visual Studio | 2022（MSVC v143，C++20） |
+| Windows SDK | 10.0.26100（自带 `dxcompiler.dll` / `dxil.dll` / `dxcapi.h`） |
+| GPU | 支持 D3D12 FL 12_2（实测 RTX 4060 Laptop，最高着色器模型 6.6） |
+| CMake | 可选（没有 cmake 时走 MSBuild 通道） |
+
+## 3. 编译与运行
+
+```powershell
+# 一键编译（Debug），自动把 dxcompiler.dll / dxil.dll 拷到 bin\，并同步 shaders\
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+
+# 编译并直接启动
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Run
+
+# Release
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
+```
+
+CMake（已安装 cmake 的环境）：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+产物 `bin\StylizedIsland.exe`，运行日志 `bin\island.log`（共享模式打开，运行中也能读）。
+着色器是**运行时编译**：从 exe 同级的 `shaders\` 读取 `.hlsl`，改完着色器重启即可，不必重新编译 C++。
+
+## 4. 操作
+
+| 键 | 功能 |
+|---|---|
+| `W A S D` | 环绕平移（`Shift` 加速） |
+| `Q / E` | 目标点升高 / 降低 |
+| 左键拖拽 / 右键按住 | 旋转视角（右键会捕获鼠标） |
+| 滚轮 | 推拉视距 |
+| `R` | 相机复位（斜俯视 45°） |
+| `← →` / `↑ ↓` | 太阳方位角 / 高度角 |
+| `1 / 2 / 3` | 晨 / 午 / 黄昏 预设 |
+| `F1` / `V` / `Esc` | 显隐 HUD / 切换垂直同步 / 退出 |
+
+## 5. 目录结构
+
+```
+StylizedIsland/
+├─ CMakeLists.txt / StylizedIsland.vcxproj   # 两套构建入口（改了源文件记得两边都加）
+├─ build.ps1 / run.ps1                       # 本机编译验证与启动
+├─ docs/
+│  ├─ PLAN.md                                # 技术方案与验收锚点
+│  ├─ WORKLOG.md                             # 逐里程碑工作记录 + 踩坑
+│  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
+│  └─ screenshots/                           # 里程碑截图
+├─ shaders/
+│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  ShadowDepth.hlsl
+│  └─ common/
+│     ├─ Common.hlsl                         # 数学工具 / 屏幕射线
+│     ├─ Noise.hlsl                          # 值噪声 / fBm / 抖动
+│     ├─ StylizedLighting.hlsl               # Cel 色阶 + 高光块 + Rim + CSM + 雾
+│     └─ SharedTypes.h                       # 每帧常量（C++ 镜像：src/render/FrameConstants.h）
+└─ src/
+   ├─ main.cpp                               # 主循环、热键、设备丢失恢复
+   ├─ core/                                  # Window Input Timer Log Device CommandQueue SwapChain
+   │                                         # DescriptorHeap FrameResources(UploadArena) Uploader
+   │                                         # RootSignatureBuilder PsoCache ShaderCompiler
+   ├─ render/                                # Renderer（Pass 编排）GpuProfiler FrameConstants
+   ├─ scene/                                 # Camera  Terrain
+   ├─ shading/                               # RampBaker（256×8 Cel/材质渐变 LUT）
+   ├─ passes/                                # ShadowPass(CSM×3)  SkyPass  TerrainPass
+   └─ ui/                                    # BitmapFont（内嵌字模） Hud
+```
+
+## 6. 当前实测预算（Release 1920×1080，RTX 4060）
+
+| 指标 | 当前 | 目标 |
+|---|---|---|
+| 三角 | 73,730 | < 600k |
+| DrawCall | 6 | < 150 |
+| GPU 整帧 | ≈ 1.7 ms（阴影 0.26 / 天空 0.09 / 地形 0.72 / HUD 0.62） | 1080p 60fps |
+| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT） | < 1.5 GB |
+| 地形 CPU 生成 | ≈ 300 ms（仅启动一次） | 启动可接受 |
+
+## 7. 已知限制
+
+- **D3D12 调试层**：本机缺少 `d3d12SDKLayers.dll`，`D3D12GetDebugInterface` 返回
+  `DXGI_ERROR_SDK_COMPONENT_MISSING`，程序自动降级并打 WARN；装 “Graphics Tools” 可选功能即启用。
+- **HUD 只支持 ASCII**：HUD 是自绘 5×7 点阵字体（为了零依赖），界面文案用英文缩写，中文只出现在日志与错误弹窗。
+- **地形为统一密度网格**（2m 一格）：M1 为保证无缝先关掉了 LOD，动态 3 级 LOD + 接缝吸附在 M2/M3 补。
+- **海面目前是过渡平面**：M1 用一块海洋平台兜住远景，M3 的真实海水 Pass 会覆盖它。
+- **色彩空间**：M1-M4 直接输出显示色到 8bit 后台缓冲；M5 引入 HDR 中间缓冲 + ACES 后再切线性工作流。
+
+## 8. 仓库边界
+
+本仓库**只包含 StylizedIsland**。旧的课程项目（IslandTycoon + `d3d12book_2ed-main` 框架）与本工程
+**没有任何代码复用**，已整体归档到工作区的 `_resources/legacy_island_tycoon/`，不参与本仓库构建。
+两者唯一的共同点只是同一台机器上的 Windows SDK / DXC 工具链。
+
+## 9. 上传到 GitHub
+
+```powershell
+# 本机 git 不在 PATH 上，可直接用 VS2022 自带的 git（v2.53）：
+$git = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git.exe"
+
+& $git init
+& $git add .
+& $git commit -m "feat: M0-M1 skeleton + procedural terrain, sky and CSM"
+& $git branch -M main
+& $git remote add origin https://github.com/<你的账号>/StylizedIsland.git
+& $git push -u origin main
+```
+
+`.gitignore` 已排除 `bin/ obj/ build/ .vs/ *.log`，仓库里只会有源码、着色器、脚本与文档截图。

@@ -1,0 +1,9 @@
+# 统一换行与二进制识别，避免 Windows/Linux 协作时整文件 diff
+* text=auto
+
+*.png binary
+*.jpg binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.pdb binary

@@ -110,3 +110,37 @@
 - 保留的硬依赖：`Common/`、`External/`、`Demos/IslandTycoon/`（含 packages）、`Shaders/` 的 21 个被编译/被 include 的 hlsl、`Textures/` 的 53 个 TextureLib 强制加载贴图 + `smoke.dds`（文档中列为可用素材，故特意保留）、`bin/`。
 - **给其他人的约定**：① `TextureLib::Init` 对清单内每个贴图都 `ThrowIfFailed`，缺文件必崩，不要随意删 `Textures/`；② 想用被移走的素材（如 `Models/*.m3d`、额外立方体图、`smoke.dds` 之外的贴图）就从桌面 `d3d素材` 按原相对路径拷回；③ 新增贴图/着色器仍走 `TextureLib::AddTexture` / `ShaderLib::AddShader`，不要改 `Common/`。
 - 验证：移动后重新编译通过，`bin\IslandTycoon_debug64.exe` 实机启动正常（FPS ~2000）。
+
+## 2026-12-24 · A 部分：赛璐璐渲染与管线（已完成并实机验证）
+
+- **新增着色器（全部在工程内，未改 `Common/` 与共享 `Shaders/`）**
+  - `Demos/IslandTycoon/Shaders/Toon.hlsl`：`ToonPS`（三档硬边明暗 + 硬高光 + 阶梯雾，支持 `DRAW_INSTANCED` 实例化变体）、`OutlineVS`（反向外壳沿法线外扩）+ `OutlinePS`、`GhostPS`（建造幽灵预览）。
+  - `Demos/IslandTycoon/Shaders/ToonUtils.hlsl`：共用函数 `ToonHardShadowFactor`（单 tap 硬阴影，替代 PCF 9 tap）、`ToonLightBand`（三档明暗权重）、`ToonStepFog`（三级阶梯雾）。
+  - `Demos/IslandTycoon/Shaders/TerrainToon.hlsl`：`#include "Shaders/Terrain.hlsl"` 复用 VS/HS/DS 与材质混合函数，只替换 PS 做地形硬边色带（地形不做外壳描边，避免露缝）。
+  - `Demos/IslandTycoon/Shaders/SkyGradient.hlsl`：渐变天空，地平线取 `gFogColor`、天顶冷蓝 + 太阳方向光晕，后续昼夜只改 `gFogColor`/`gLights[0].Direction` 即联动。
+  - 新增 4 个 hlsl 已同步 `IslandTycoon.vcxproj` / `.filters`（`CopyFileToFolders` 到 `bin\Shaders`）。
+- **PSO 注册（`IslandTycoonApp::BuildPSOs`，统一 `ShaderLib::AddShader` + `PsoLib::AddPso`）**
+  - `toon`（standardVS + ToonPS）、`toon_instanced`（instancedStandardVS + ToonPS 实例化变体）
+  - `outline` / `outline_instanced`（CullMode = FRONT 的反向外壳）
+  - `terrain_toon`（terrainVS/HS/DS + TerrainToon ToonPS，PATCH 拓扑）
+  - `ghost`（半透明、不写深度、双面）、`sky_toon`（渐变天空）
+- **`Draw()` 双管线**：toon 顺序 = 描边(建筑+植被) → Toon 光照 → 地形色带 → 卡通海面 → 建造幽灵 → 渐变天空；写实模式仍走原 `opaque / opaque_instanced / terrain / sky`。`RenderLayer` 新增 `Ghost`（`Outline` 未单列，描边直接用 Opaque 层列表重画）。
+- **一键切换**：`mToonEnabled`（默认开）；`T` 键切换 + ImGui「Rendering (Toon)」面板勾选与两个滑条（Outline Width 默认 0.22、Toon Band Sharpness 默认 0.03）。`mMainPassCB` 打开阶梯雾（`gFogEnabled=1`，start 140 / range 520，浅蓝雾色）。
+- **给 C 的接口（建造预览）**：往 `RenderLayer::Ghost` 加 RenderItem 即可用 `ghost` PSO；`PerObjectCB.gMiscUint4.x`：0=材质色 / 1=合法绿 / 2=非法红；`gMiscFloat4.w`>0 时作半透明度，0 则用材质 alpha。
+- **给 D 的接口**：把 ImGui 勾选绑到 `gState.toonEnabled` 时直接复用 `mToonEnabled`；描边/过渡宽度用 `mOutlineWidth`、`mToonBandSharpness`；昼夜循环改 `mMainPassCB.gFogColor` 与主光方向即可让天空/雾/明暗同步。
+- **约定/坑**：① 实例化路径（椰树/岩石）不绑定 PerObjectCB，`ToonPS`/`OutlineVS` 在 `DRAW_INSTANCED` 下用固定过渡宽度 0.03 与描边 0.10；② 任何新的"物体级"可调参数走 `PerObjectCB.gMiscFloat4/gMiscUint4`，不要加根签名；③ 地形仍用 world 矩阵在 `PerTerrainCB`，不要往地形上套 `gMiscFloat4`。
+- **验证**：Debug x64 编译通过（仅原有 C4828 编码警告）；实机启动后截图确认：建筑/椰树有深色描边、明暗为硬边色块、天空渐变、ImGui 出现 Rendering (Toon) 面板；`T` 键可在写实/赛璐璐间切换。
+
+## 2026-12-24 · 场景规划与俯视图（模型升级前置）
+
+- 新增工具 `Tools/gen_island_topview.ps1`（纯 PowerShell + GDI+，无 Python 依赖）：读取 `island_513.raw` 生成 1024×1024 俯视规划图，含高度/坡度着色（海面渐变、沙滩、草地、陡坡岩石）、32 世界单位网格、五大功能区圆圈与建筑点位菱形标注。
+- 产出：仓库根 `island_layout_topview.png`（1 格 = 32 世界单位，屏幕上方 = 北 = -z，岛屿范围 [-128,128]）。
+- 场景规划（拟按此重排样例摆放，等确认后落地）：
+  - `灯塔中央广场` (0,0) r22：灯塔 + 石砌广场；
+  - 村庄 4 小屋：(-9,-7) (10,8) (16,-4) (-15,-3)，石径串联；
+  - `林地·伐木区` (-42,38) r34：伐木场 + 原木堆/树桩装饰；
+  - `岩壁·采石区` (48,-40) r30：采石场 + 碎石堆/矿车；
+  - `农田区` (8,58) r32：农田 ×2 (-8,55)、(20,50)；
+  - `沙滩·码头区` (0,-104) r30：码头 (0,-100) + 栈桥/小船/防波堤礁石。
+- 模型升级清单（下一步重做 `BuildingMeshes.cpp`，`meshKey` 接口保持不变，C 无需改）：6 种建筑改为 6~14 个 submesh 部件的"低模高辨识"剪影（例：灯塔=石基座+锥形塔身+环廊+灯室+穹顶），新增松树/灌木/岩石变体/木桶/板条箱/旗帜/灯笼柱/篝火等道具；装饰撒点扩展为椰树/松树/灌木/岩石四类分区实例化。
+- 风格定位：沿用已完成的 Toon 管线（描边+硬阴影+色块+渐变天空），几何走"原神/BOTW 式剪影化低模"；仓库无外部美术资源，不做原画级贴图精度。

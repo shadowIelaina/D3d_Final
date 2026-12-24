@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{9C3B7A21-4F6D-4C8E-9A1B-7E5D2F0C1A33}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>StylizedIsland</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)bin\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(ProjectDir)</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>Disabled</Optimization>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if exist "$(ProjectDir)shaders" xcopy /Y /E /I /Q "$(ProjectDir)shaders" "$(OutDir)shaders" &gt;nul</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\core\Log.cpp" />
+    <ClCompile Include="src\core\Timer.cpp" />
+    <ClCompile Include="src\core\Input.cpp" />
+    <ClCompile Include="src\core\Window.cpp" />
+    <ClCompile Include="src\core\Device.cpp" />
+    <ClCompile Include="src\core\CommandQueue.cpp" />
+    <ClCompile Include="src\core\SwapChain.cpp" />
+    <ClCompile Include="src\core\DescriptorHeap.cpp" />
+    <ClCompile Include="src\core\FrameResources.cpp" />
+    <ClCompile Include="src\core\Uploader.cpp" />
+    <ClCompile Include="src\core\RootSignatureBuilder.cpp" />
+    <ClCompile Include="src\core\PsoCache.cpp" />
+    <ClCompile Include="src\core\ShaderCompiler.cpp" />
+    <ClCompile Include="src\render\GpuProfiler.cpp" />
+    <ClCompile Include="src\render\Renderer.cpp" />
+    <ClCompile Include="src\scene\Camera.cpp" />
+    <ClCompile Include="src\scene\Terrain.cpp" />
+    <ClCompile Include="src\shading\RampBaker.cpp" />
+    <ClCompile Include="src\passes\ShadowPass.cpp" />
+    <ClCompile Include="src\passes\SkyPass.cpp" />
+    <ClCompile Include="src\passes\TerrainPass.cpp" />
+    <ClCompile Include="src\ui\BitmapFont.cpp" />
+    <ClCompile Include="src\ui\Hud.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\core\D3D12Common.h" />
+    <ClInclude Include="src\core\Log.h" />
+    <ClInclude Include="src\core\Timer.h" />
+    <ClInclude Include="src\core\Input.h" />
+    <ClInclude Include="src\core\Window.h" />
+    <ClInclude Include="src\core\Device.h" />
+    <ClInclude Include="src\core\CommandQueue.h" />
+    <ClInclude Include="src\core\SwapChain.h" />
+    <ClInclude Include="src\core\DescriptorHeap.h" />
+    <ClInclude Include="src\core\FrameResources.h" />
+    <ClInclude Include="src\core\Uploader.h" />
+    <ClInclude Include="src\core\RootSignatureBuilder.h" />
+    <ClInclude Include="src\core\PsoCache.h" />
+    <ClInclude Include="src\core\ShaderCompiler.h" />
+    <ClInclude Include="src\render\GpuProfiler.h" />
+    <ClInclude Include="src\render\Renderer.h" />
+    <ClInclude Include="src\render\FrameConstants.h" />
+    <ClInclude Include="src\scene\Camera.h" />
+    <ClInclude Include="src\scene\Terrain.h" />
+    <ClInclude Include="src\shading\RampBaker.h" />
+    <ClInclude Include="src\passes\ShadowPass.h" />
+    <ClInclude Include="src\passes\SkyPass.h" />
+    <ClInclude Include="src\passes\TerrainPass.h" />
+    <ClInclude Include="src\ui\BitmapFont.h" />
+    <ClInclude Include="src\ui\Hud.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\Hud.hlsl" />
+    <None Include="shaders\Sky.hlsl" />
+    <None Include="shaders\Terrain.hlsl" />
+    <None Include="shaders\ShadowDepth.hlsl" />
+    <None Include="shaders\common\Common.hlsl" />
+    <None Include="shaders\common\Noise.hlsl" />
+    <None Include="shaders\common\StylizedLighting.hlsl" />
+    <None Include="shaders\common\SharedTypes.h" />
+    <None Include="build.ps1" />
+    <None Include="run.ps1" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
