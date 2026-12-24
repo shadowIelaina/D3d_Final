@@ -98,6 +98,9 @@ float4 PSMain(VSOutput input) : SV_Target {
     if (tWater <= 0.0f) discard;
     const float3 P = cam + dir * tWater;  // 水面交点（世界空间）
     const float viewDist = length(P - cam);
+    // 单像素在水面上的世界足迹（米）：远处/掠射角下很大，用来把高频花纹按屏幕空间淡出，避免拉伸撕裂
+    const float2 foot2 = fwidth(P.xz);
+    const float footWorld = max(foot2.x, foot2.y);
 
     // ── 主深度：地形在水面前 → 剔除；否则得到水深 ──
     float waterDepth = 60.0f;  // 没有地形遮挡（远景/海平面尽头）按深海处理
@@ -126,10 +129,12 @@ float4 PSMain(VSOutput input) : SV_Target {
     float3 baseColor = gRamp.SampleLevel(gPointClamp, rampUv, 0.0f).rgb;
 
     // ── 涌浪 Cel 色带：长波高场切两阶（硬边 + 窄过渡），海面出现缓慢滚动的大块明暗 ──
+    //    贴近地平线时波长远小于像素 → 硬边会碎成噪点，按足迹淡回均匀色
     const float swell = SwellField(p, time);
     const float swellN = saturate(swell * 0.5f + 0.5f);
-    const float swellBand = smoothstep(0.50f, 0.57f, swellN);
-    baseColor *= lerp(0.90f, 1.08f, swellBand);
+    const float bandAA = 1.0f - smoothstep(0.45f, 1.80f, footWorld * 0.20f);
+    const float swellBand = smoothstep(0.49f, 0.60f, swellN);
+    baseColor *= lerp(0.99f, lerp(0.92f, 1.07f, swellBand), bandAA);
 
     // ── 菲涅尔：用几何视角（不含波浪法线）得到平滑的水平反射色带；
     //    若用被波形扰动的法线，整个海面会被打出细碎亮斑 ──
@@ -152,9 +157,10 @@ float4 PSMain(VSOutput input) : SV_Target {
     water += gFrame.sunColor.rgb * spec * (0.55f + 0.45f * shimmer) * 0.95f;
 
     // ── 风之杖泡沫格网：域扭曲 Voronoi 胞元边 → 细白线 + 线下一圈深蓝暗环 ──
-    //    远处按距离淡出（避免格网在远方糊成噪点），浅水淡入（近岸让位给岸线泡沫）
+    //    线宽按像素足迹走（屏幕空间恒定约 2~3 px，不再随距离变粗）；
+    //    足迹过大（远处 / 掠射角）时整块淡出，格网不会被拉成粗白条、也不会撕裂成噪点
     const float deepMask = smoothstep(1.6f, 4.2f, waterDepth);
-    const float latticeFade = (1.0f - smoothstep(120.0f, 260.0f, viewDist)) * deepMask;
+    const float latticeFade = (1.0f - smoothstep(90.0f, 220.0f, viewDist)) * deepMask;
     float foamLattice = 0.0f;
     if (latticeFade > 0.001f) {
         const float cell = 34.0f;  // 胞元世界尺寸（米）：大环才像风之杖的泡沫圈，小格会变成蜂窝
@@ -163,33 +169,42 @@ float4 PSMain(VSOutput input) : SV_Target {
                                    Fbm2(p * 0.011f + float2(17.4f, -time * 0.010f), 2)) - 0.5f;
         const float2 q = (p + drift * cell) / cell + warp * 1.9f;
         const float2 ve = VoronoiEdge(q);
-        const float aa = fwidth(ve.y);
-        const float wLine = max(0.034f, aa * 1.25f);
-        const float wDark = max(0.085f, aa * 3.0f);
+        const float aa = fwidth(ve.y);                              // 胞元边距离场的像素足迹
+        const float aaFade = 1.0f - smoothstep(0.032f, 0.095f, aa); // 胞元小于约 20 px 就整块淡出
+        const float wLine = max(aa * 1.30f, 0.0045f);               // ≈ 2.6 px 细线（近处下限 0.15 m）
+        const float wDark = max(aa * 2.60f, 0.060f);                // 暗环稍宽于白线
         // 覆盖成片出现：大尺度噪声决定格网浓淡（不是均匀铺满）
-        const float cov = smoothstep(0.40f, 0.62f, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
-        const float darkRing = (1.0f - smoothstep(0.0f, wDark, ve.y)) * latticeFade * cov;
-        water = lerp(water, water * float3(0.70f, 0.80f, 0.93f), darkRing * 0.50f);
-        const float latticeLine = 1.0f - smoothstep(wLine * 0.35f, wLine * 1.7f, ve.y);
-        foamLattice = latticeLine * latticeFade * (0.20f + 0.80f * cov);
+        const float cov = smoothstep(0.38f, 0.72f, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
+        const float vis = latticeFade * aaFade;
+        const float darkRing = (1.0f - smoothstep(0.0f, wDark, ve.y)) * vis * (0.35f + 0.65f * cov);
+        water = lerp(water, water * float3(0.74f, 0.83f, 0.94f), darkRing * 0.55f);
+        const float latticeLine = 1.0f - smoothstep(0.0f, wLine, ve.y);
+        foamLattice = latticeLine * vis * (0.10f + 0.90f * cov) * 0.80f;
     }
 
     // ── 顺风白浪：沿风向拉长的条纹噪声 + 涌浪波峰，只在深水、稀疏出现 ──
+    //    横向频率很细，掠射角下会碎成一道道白色横线（撕裂感）→ 按像素足迹淡出
     const float2 wdir = float2(0.86f, 0.50f);
     const float2 wperp = float2(-0.50f, 0.86f);
     const float su = dot(p, wdir);
     const float sv = dot(p, wperp);
-    const float streakN = Fbm2(float2(su * 0.042f - time * 0.17f, sv * 0.34f), 2);
+    const float streakN = Fbm2(float2(su * 0.050f - time * 0.17f, sv * 0.24f), 2);
     const float patchN = Fbm2(p * 0.028f + float2(time * 0.015f, -time * 0.010f), 2);
     const float streak = smoothstep(0.66f, 0.74f, streakN) * smoothstep(0.50f, 0.66f, patchN);
     const float crest = smoothstep(0.74f, 0.86f, swellN);
-    const float streakFade = (1.0f - smoothstep(140.0f, 300.0f, viewDist)) * smoothstep(3.2f, 6.5f, waterDepth);
+    const float streakAA = 1.0f - smoothstep(0.10f, 0.36f, footWorld * 0.30f);
+    const float streakFade = (1.0f - smoothstep(140.0f, 300.0f, viewDist)) * smoothstep(3.2f, 6.5f, waterDepth) * streakAA;
     float whitecap = saturate(streak * (0.35f + 0.85f * crest)) * streakFade;
 
     // ── 岸线白沫：靠岸浅水带 × 大块滚动噪声 → 断续舌状斑块，再叠随水深向外脉动的同心环 ──
     const float shore = 1.0f - smoothstep(0.0f, 2.6f, waterDepth);
-    const float n1 = Fbm2(P.xz * 0.22f + float2(time * 0.06f, -time * 0.04f), 3);
-    const float n2 = Fbm2(P.xz * 0.80f - float2(time * 0.12f, time * 0.08f), 2);
+    const float n1raw = Fbm2(P.xz * 0.22f + float2(time * 0.06f, -time * 0.04f), 3);
+    const float n2raw = Fbm2(P.xz * 0.80f - float2(time * 0.12f, time * 0.08f), 2);
+    // 细碎泡沫噪声在远处会走样成白点/碎屑 → 按足迹淡回均值，远岸只剩柔和的白色泡沫带
+    const float n1AA = 1.0f - smoothstep(0.25f, 0.85f, footWorld * 0.90f);
+    const float n2AA = 1.0f - smoothstep(0.30f, 0.90f, footWorld * 0.80f);
+    const float n1 = lerp(0.5f, n1raw, n1AA);
+    const float n2 = lerp(0.5f, n2raw, n2AA);
     const float foamMask = n1 * 0.68f + n2 * 0.32f;
     const float foamField = shore * (0.18f + 1.18f * foamMask);
     float foam = smoothstep(0.56f, 0.64f, foamField);
@@ -214,12 +229,13 @@ float4 PSMain(VSOutput input) : SV_Target {
     }
 
     const float3 foamColor = float3(0.94f, 0.98f, 1.0f);
-    foam = saturate(max(foam, foamLattice));
+    const float3 latticeColor = float3(0.80f, 0.94f, 1.0f);   // 格网线用淡青白，不要纯白硬边
     water = lerp(water, foamColor, saturate(foam + whitecap * 0.85f) * 0.88f);
+    water = lerp(water, latticeColor, foamLattice * 0.72f);
 
     // 混合系数：浅水透出海床（含焦散），深水不透明；白沫/白浪强制不透明
     float alpha = lerp(0.30f, 0.94f, saturate(waterDepth / 5.5f));
-    alpha = saturate(max(alpha, saturate(foam + whitecap) * 0.95f));
+    alpha = saturate(max(alpha, saturate(foam + whitecap + foamLattice * 0.55f) * 0.95f));
 
     float3 color = WaterFog(water, P);
     color += DitherNoise(input.position.xy);

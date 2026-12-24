@@ -472,15 +472,35 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 （踩坑：着色器里把格网线变量命名为 `line`，DXC 报 `modifiers must appear before type`——`line` 是 HLSL 保留字，改名 `latticeLine`。）
 
 **验证**：DXC 离线 `6_5` / `6_0` 各 20/20 入口通过；Release 编译 exit 0；`bin/shaders/Water.hlsl`、`bin/assets/props.siprop` 已同步；`si_proptest` 复测 26 实例全部落地。
-**待实机确认**：岩石圆润度、放大后的道具比例与穿模、木桥亮度、海面格网密度/亮度/船泡沫环位置、WATER 槽耗时（预计 +0.1~0.3 ms）。
+
+### M4.5 复核（实机 17:53 三张截图：启动全景 / 低角度水面 / 鸟居近景岩石）
+
+- **岩石（✅ 已修好，无需再动）**：近景截图里岩石是完整的水密块面、圆润不裂，与草地/石墙/石灯衔接正常；上一轮的 `BuildRock` 统一方向扰动生效。
+- **水面低角度"撕裂感 + 难看边界"（本轮修复，`Water.hlsl`）**。三个成因：
+  1. 格网线宽 `wLine = max(0.034, aa*1.25)` 用的是**世界尺寸下限 1.16 m** → 近处白线被投影成 6~10 px 的粗白条；`aa` 变大时线宽又跟着放大，远处糊成整片白带。
+  2. 格网 / 顺风白浪 / 岸线细泡沫 / 涌浪硬边色带都是世界空间高频图案，掠射角下像素足迹远大于图案特征 → 走样成断续白条、白点、噪点（"撕裂"）。
+  3. 白线纯白 `(0.94,0.98,1.0)` × 0.88 混合，压在深蓝上像冰面裂纹。
+- **修法：按屏幕空间足迹（`footWorld = max(fwidth(P.x), fwidth(P.z))`、`aa = fwidth(ve.y)`）统一做抗锯齿 + 淡出**
+  | 元素 | 修复后 |
+  |---|---|
+  | 格网线宽 | `wLine = max(aa*1.30, 0.0045)`（≈ 2.6 px 恒定细线，近处下限 0.15 m）；`wDark = max(aa*2.60, 0.060)` |
+  | 格网淡出 | `aaFade = 1 - smoothstep(0.032, 0.095, aa)`（胞元小于约 20 px 整块淡出）；`latticeFade` 距离 90~220 m；覆盖 `cov = smoothstep(0.38, 0.72)` |
+  | 格网颜色 | 淡青白 `(0.80, 0.94, 1.0)`、`foamLattice * 0.72` 单独混合（不再并进纯白 foam） |
+  | 顺风白浪 | 形状改粗短（`su*0.050, sv*0.24`）；`streakAA = 1 - smoothstep(0.10, 0.36, footWorld*0.30)`，掠射角只留前景 |
+  | 岸线细泡沫 | `n1`（0.22 频率）与 `n2`（0.80 频率）按足迹淡回均值 0.5：`n1AA = 1 - smoothstep(0.25, 0.85, footWorld*0.90)`、`n2AA = 1 - smoothstep(0.30, 0.90, footWorld*0.80)` → 远岸只剩柔和白带 |
+  | 涌浪色带 | 过渡 0.49~0.60、幅度 0.92~1.07；`bandAA = 1 - smoothstep(0.45, 1.80, footWorld*0.20)` → 贴地平线淡成均匀蓝，不再碎成噪点 |
+- **预览方法**：新写透视预览 `%TEMP%\si_ww_persp.py`（按 `Camera` 参数 ray→y=0 求交、400×220/640×352 逐像素重放着色器公式，用相邻像素差分近似 `fwidth`），**并把像素足迹按 1010/H 折算回实机 1920×1010**（否则预览分辨率低 3~4.5 倍，会把淡出阈值判得过严）。结果存 `docs/assets/preview_water_ww_low.png`（yaw 17°/pitch 4°）与 `preview_water_ww_default.png`（yaw 36°/pitch 15.5°）：低角度下白线消失、只剩前景细格网 + 平滑色带 + 地平线干净蓝。
+- **验证**：DXC `Water.hlsl` 4/4 通过；Release exit 0；`bin/shaders/Water.hlsl` 已同步。实机数据（17:53 截图）：TRI 311,400 / DC 86 / GPU 1.23~1.59 ms（WATER 0.24~0.59 ms）/ FPS 239~240 → 已回填 README §6。
 
 **可调参数速查（M4.5）**
 | 想改什么 | 位置 |
 |---|---|
-| 泡沫格网大小 / 线宽 / 暗环 | `Water.hlsl` 的 `cell`、`wLine/wDark`、`darkRing * 0.50` 的色与强度 |
-| 格网覆盖范围 / 淡出距离 | `cov = smoothstep(0.40,0.62,…)`、`latticeFade` 的 120/260 |
-| 涌浪色带强弱 | `SwellField` 三组波长/速度、`smoothstep(0.50,0.57)`、`lerp(0.90,1.08,band)` |
-| 白浪多少 | `streak` 的 `smoothstep(0.66,0.74)` 与 `patchN` 的 `smoothstep(0.50,0.66)` |
+| 泡沫格网大小 / 线宽 / 暗环 | `Water.hlsl` 的 `cell`、`wLine = max(aa*1.30, 0.0045)`、`wDark = max(aa*2.60, 0.060)`、`darkRing * 0.55` 的色与强度 |
+| 格网可见范围（随视角/距离淡出） | `aaFade = 1 - smoothstep(0.032, 0.095, aa)`、`latticeFade` 的 90/220、`cov = smoothstep(0.38, 0.72, …)` |
+| 格网线亮度/颜色 | `latticeColor (0.80,0.94,1.0)` 与 `foamLattice * 0.72` |
+| 涌浪色带强弱 | `SwellField` 三组波长/速度、`smoothstep(0.49,0.60)`、`lerp(0.92,1.07,band)`、`bandAA` 的 0.45/1.80 |
+| 白浪多少 / 掠射角淡出 | `streak` 的 `smoothstep(0.66,0.74)`、`patchN` 的 `smoothstep(0.50,0.66)`、`streakAA` 的 0.10/0.36 |
+| 岸线泡沫细碎度 | `n1AA` / `n2AA` 的阈值（越小越早淡成柔和白带） |
 | 岸线泡沫环速度/范围 | `lapPhase` 的 4.4 与 1.7、`(1 - smoothstep(1.9,3.0,depth))` |
 | 船泡沫环半径/脉动 | `Renderer.cpp` 的 `2.55f * boat.scale`；`Water.hlsl` 的 `pulse` 两项 |
 | 岩石形态 | `Vegetation.cpp::BuildRock`（`MakeIcosphere(1)`、`radii`、噪声幅度 0.44/0.12、底 `-0.42`） |
