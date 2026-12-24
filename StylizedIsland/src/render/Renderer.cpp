@@ -436,15 +436,36 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_terrainPass.Render(list, cbAddr, rtv, dsv, m_terrain, m_srvHeap, m_srvTableBase, m_width, m_height);
     m_profiler.EndPass(list, frameIndex, 2);
 
-    // ── Pass 3：植被（树/灌木/草簇/岩石，实例化 + 风场，接在地形之后共用主深度） ──
-    m_profiler.BeginPass(list, frameIndex, 3, "VEG");
-    m_vegetationPass.Render(list, cbAddr, rtv, dsv, m_vegetation, m_srvHeap, m_srvTableBase, m_width, m_height);
+    // ── Pass 3：道具（地标/建筑/小帆船 + 接触阴影 + 细描边，共用主深度） ──
+    m_profiler.BeginPass(list, frameIndex, 3, "PROP");
+    m_propPass.Render(list, cbAddr, rtv, dsv, m_props, m_srvHeap, m_srvTableBase, m_width, m_height, m_outlineVisible);
     m_profiler.EndPass(list, frameIndex, 3);
 
-    // ── Pass 4：道具（地标/建筑/小帆船 + 接触阴影 + 细描边，共用主深度） ──
-    m_profiler.BeginPass(list, frameIndex, 4, "PROP");
-    m_propPass.Render(list, cbAddr, rtv, dsv, m_props, m_srvHeap, m_srvTableBase, m_width, m_height, m_outlineVisible);
+    // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（全屏描边读深度）。
+    // 此时深度缓冲里只有地形 + 道具，不含植被/草：否则 1~2 px 粗的草叶会被当成深度不连续处整株描成墨色
+    {
+        D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        list->ResourceBarrier(1, &depthToSrv);
+    }
+
+    // ── Pass 4：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景；随后由 TAA 抗锯齿）。
+    //            植被 / 水面 / 云在它之后绘制，会自然覆盖落在它们背后的墨线，所以草簇与树冠不会被描成黑边 ──
+    m_profiler.BeginPass(list, frameIndex, 4, "OUTLINE");
+    m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? 0.85f : 0.0f);
     m_profiler.EndPass(list, frameIndex, 4);
+
+    // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（植被写主深度）
+    {
+        D3D12_RESOURCE_BARRIER depthToWrite = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        list->ResourceBarrier(1, &depthToWrite);
+    }
+
+    // ── Pass 5：植被（树/灌木/草簇/岩石，实例化 + 风场，与地形/道具共用主深度） ──
+    m_profiler.BeginPass(list, frameIndex, 5, "VEG");
+    m_vegetationPass.Render(list, cbAddr, rtv, dsv, m_vegetation, m_srvHeap, m_srvTableBase, m_width, m_height);
+    m_profiler.EndPass(list, frameIndex, 5);
 
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（水面 Pass 要采样它做遮挡与水深）
     {
@@ -453,10 +474,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 5：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
-    m_profiler.BeginPass(list, frameIndex, 5, "WATER");
+    // ── Pass 6：分层海水（全屏解析海面，alpha 混合到场景与后台缓冲） ──
+    m_profiler.BeginPass(list, frameIndex, 6, "WATER");
     m_waterPass.Render(list, cbAddr, rtv, m_width, m_height, m_srvHeap, m_srvTableBase);
-    m_profiler.EndPass(list, frameIndex, 5);
+    m_profiler.EndPass(list, frameIndex, 6);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（云团要深度测试，下一帧地形也要清深度）
     {
@@ -465,26 +486,21 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 6：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
-    m_profiler.BeginPass(list, frameIndex, 6, "CLOUD");
+    // ── Pass 7：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
+    m_profiler.BeginPass(list, frameIndex, 7, "CLOUD");
     {
         const D3D12_VERTEX_BUFFER_VIEW cloudVb =
             m_cloudPass.BuildBillboards(camPos, static_cast<float>(ctx.totalSeconds), slot.upload);
         m_cloudPass.Render(list, cbAddr, rtv, dsv, cloudVb, m_width, m_height);
     }
-    m_profiler.EndPass(list, frameIndex, 6);
+    m_profiler.EndPass(list, frameIndex, 7);
 
-    // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（SSAO 采样深度重建世界点/法线）
+    // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（TAA / SSAO 采样深度重建世界点/法线）
     {
         D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
             m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         list->ResourceBarrier(1, &depthToSrv);
     }
-
-    // ── Pass 7：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景，随后由 TAA 抗锯齿） ──
-    m_profiler.BeginPass(list, frameIndex, 7, "OUTLINE");
-    m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? 0.85f : 0.0f);
-    m_profiler.EndPass(list, frameIndex, 7);
 
     // ── Pass 8：TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 AABB clamp） ──
     m_profiler.BeginPass(list, frameIndex, 8, "TAA");

@@ -3,7 +3,8 @@
 //   入口：VSFullscreen（共用顶点着色器）
 //         PSSsao       半分辨率 SSAO：由主深度重建世界点与法线，半球 12 采样 + 噪声旋转 → R8
 //         PSSsaoBlur   半分辨率深度双边 3×3 模糊（权重随视距差衰减）→ R8
-//         PSOutline    M5b 全屏深度/法线描边（Roberts Cross）→ 深蓝墨线 alpha 混合到 HDR 场景（随后由 TAA 抗锯齿）
+//         PSOutline    M5b 全屏深度/法线描边（Roberts Cross）→ 深蓝墨线 alpha 混合到 HDR 场景（随后由 TAA 抗锯齿）。
+//                      在 PROP 之后、VEG 之前执行（深度里只有地形 + 道具），草叶/树冠不会进深度 → 不会被描黑边
 //         PSTaa        M5b 时间抗锯齿：Halton 抖动投影 + 历史重投影（prevViewProj）+ 3×3 邻域 AABB clamp → 历史缓冲
 //         PSBloomPrefilter 亮部软膝阈值提取（scene HDR → bloom0 半分辨率）
 //         PSBloomDown  4-tap 盒式降采样（1/2 → 1/4 → 1/8 → 1/16）
@@ -173,7 +174,8 @@ float RelativeDepthDiff(float a, float b) {
 // ── M5b 全屏深度/法线描边（Roberts Cross）：t0 = 主深度（R32_FLOAT） ──
 // gPost.x = 描边强度（0 = 关）；输出 (墨色 rgb, 覆盖 alpha)，由 SrcAlpha/InvSrcAlpha 混合盖到场景 HDR 上。
 // 只描「露出水面且深度缓冲里有几何」的像素：天空 / 开阔海面跳过；水下海床不描边（既被半透明海水盖住，
-// 也会在地形网格边界的水里画出一圈假线）。法线边只在近中景生效（80~240 m 淡出），远处深度重建法线会被草/细碎植被噪声化。
+// 也会在地形网格边界的水里画出一圈假线）。法线边只在近中景生效（80~240 m 淡出）。
+// 管线位置：在植被之前执行 → 深度图里没有草/树，细草叶不会被当成深度不连续处整株描成墨色。
 float4 PSOutline(VSOut input) : SV_Target {
     const float strength = gPost.x;
     if (strength < 0.001f) discard;

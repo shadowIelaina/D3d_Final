@@ -90,31 +90,33 @@ float4 PSMain(PSInput input) : SV_Target {
     float roughness = saturate(splat.r * 0.55f + splat.g * 0.92f + splat.b * 0.80f + splat.a * 0.95f);
     float rimScale = saturate(splat.b * 1.15f + splat.g * 0.45f + splat.r * 0.55f);
 
-    // ── M5b 地形细节法线：两层程序化微起伏（≈0.5 m 细粒 + ≈1.6 m 中尺度）的梯度 → 扰动表面法线 ──
-    // 按 splat 权重分配强度（草/岩强、沙弱、水下弱），按像素足迹淡出（远处不闪、不糊），
-    // 再投到切平面上（只改变朝向、不压平原有坡度）
+    // ── M5b 地形细节法线：两层程序化微起伏（λ≈0.55 m 细粒 + λ≈2.3 m 中尺度）的梯度 → 扰动表面法线 ──
+    // 梯度幅值只取 0.07~0.09（等效坡度约 5°）：上一版把梯度直接当 1~2 的坡度用，Cel 色阶边界与
+    // 风格化高光被切成细长亮纹，近景读成"水面流纹 / 拉丝"而不是地表。按 splat 权重分配
+    // （草 1.0 / 岩 0.85 / 沙 0.35 / 水下 0.10），按像素足迹淡出（细粒 0.10~0.30 m、中尺度 0.45~1.2 m；
+    // 默认 400 m 机位足迹约 0.36 m 只剩中尺度、且很淡），再投到切平面（只改朝向、不压平坡度）
     {
         const float2 dpxz = input.worldPos.xz;
         const float foot = max(fwidth(dpxz.x), fwidth(dpxz.y));
-        const float wFine = 1.0f - smoothstep(0.05f, 0.16f, foot);
-        const float wMid = 1.0f - smoothstep(0.22f, 0.70f, foot);
+        const float wFine = 1.0f - smoothstep(0.10f, 0.30f, foot);
+        const float wMid = 1.0f - smoothstep(0.45f, 1.20f, foot);
         if (wFine > 0.001f || wMid > 0.001f) {
-            const float de = 0.18f;
+            const float e = 0.06f;   // 噪声域差分步长：ΔF/e ≈ ∇F（无量纲），乘幅值即坡度
             float2 grad = float2(0.0f, 0.0f);
             if (wFine > 0.001f) {
-                const float2 q = dpxz * 1.90f;
+                const float2 q = dpxz * 1.82f;   // λ≈0.55 m
                 const float m = Fbm2(q, 2);
-                grad += float2(Fbm2(q + float2(de * 1.90f, 0.0f), 2) - m,
-                               Fbm2(q + float2(0.0f, de * 1.90f), 2) - m) / de * (0.55f * wFine);
+                grad += float2(Fbm2(q + float2(e, 0.0f), 2) - m, Fbm2(q + float2(0.0f, e), 2) - m)
+                        * (0.085f * wFine / e);
             }
             if (wMid > 0.001f) {
-                const float2 q = dpxz * 0.62f;
+                const float2 q = dpxz * 0.44f;   // λ≈2.3 m
                 const float m = Fbm2(q, 2);
-                grad += float2(Fbm2(q + float2(de * 0.62f, 0.0f), 2) - m,
-                               Fbm2(q + float2(0.0f, de * 0.62f), 2) - m) / de * (0.45f * wMid);
+                grad += float2(Fbm2(q + float2(e, 0.0f), 2) - m, Fbm2(q + float2(0.0f, e), 2) - m)
+                        * (0.070f * wMid / e);
             }
-            const float wSplat = saturate(splat.b * 1.00f + splat.r * 0.75f + splat.g * 0.30f + splat.a * 0.12f);
-            grad *= wSplat * 0.50f;
+            const float wSplat = saturate(splat.b * 1.00f + splat.r * 0.85f + splat.g * 0.35f + splat.a * 0.10f);
+            grad *= wSplat;
             float3 bump = float3(-grad.x, 0.0f, -grad.y);
             bump -= N * dot(bump, N);
             N = normalize(N + bump);

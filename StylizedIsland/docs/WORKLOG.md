@@ -636,8 +636,8 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
    - 历史：`PostPass` 新增两张全分辨率 RGBA16F 乒乓目标（`m_taa[2]`，SRV 槽 7/8），`rgb` = 结果色、`a` = 归一化视深（`curW/2400`，天空/开阔海面记 0）。`PSTaa` 用**主深度**重建世界点 → 上一帧未抖动 `prevViewProj` 重投影 → 加 `prevJitterUV`；无几何的像素落在海平面 y=0 上按水面点重投影、否则按无穷远（只差抖动偏移）。
    - 校验与混合：3×3 邻域 AABB clamp（抑拖影/闪烁）+ 历史视深与当前差 >4% 丢弃 + 越界丢弃 + 重投影位移 >24 px 时历史权重 0.9→0.5；`lerp(cur, clamp(hist), histWeight)`。首帧/尺寸变化/`T` 开关后 `taaReset` 使历史权重 0（不读未初始化 RT）。
    - 管线接入：`RenderBloom` 与 `RenderComposite` 改读 TAA 结果（`ResolvedSrvIndex()`），`RestoreTargets` 一并把两张历史目标切回 `RENDER_TARGET`。
-3. **地形细节法线（`Terrain.hlsl`）**：两层程序化微起伏（频率 1.90 / 0.62 m⁻¹，λ≈0.5 m / 1.6 m）的梯度按各层像素足迹淡出（`foot` 0.05~0.16 与 0.22~0.70 m）→ 按 splat 权重（草 1.0 / 岩 0.75 / 沙 0.30 / 水下 0.12）×0.50 → 投到切平面（`bump -= N*dot(bump,N)`）后 `N = normalize(N + bump)`。默认 400 m 机位 foot≈0.35 m：细粒层已淡出、中尺度层保留约一半，放大时两层都出来。
-4. **常量 / 按键 / HUD**：`PerFrameConstants` 末尾追加 `prevViewProj`(528) / `taaParams`(592: 历史权重, 上帧可用, 当前抖动 NDC x/y) / `taaParams2`(608: 上帧抖动 NDC x/y, TAA 开关, 0)，`sizeof = 624`（双端 static_assert）。新键 `T` 开关 TAA；`O` 同时开关全屏描边与几何描边壳。Pass 顺序：`0 SHADOW → 1 SKY → 2 TERRAIN → 3 VEG → 4 PROP → 5 WATER → 6 CLOUD → 7 OUTLINE → 8 TAA → 9 SSAO → 10 BLOOM → 11 POST → 12 HUD`；HUD 标题 M5b，`POST : TAA ON SSAO ON BLOOM ON ACES HDR16F`，全屏三角形 11 + 描边 1（关掉 −1）。
+3. **地形细节法线（`Terrain.hlsl`，23:05 重写见下）**：两层程序化微起伏（λ≈0.55 m 细粒 + λ≈2.3 m 中尺度）的梯度按各层像素足迹淡出（`foot` 0.10~0.30 与 0.45~1.20 m）→ 按 splat 权重（草 1.0 / 岩 0.85 / 沙 0.35 / 水下 0.10）→ 投到切平面后 `N = normalize(N + bump)`。梯度幅值只有 0.085 / 0.070（首版误写成等效 1~2 的坡度，实机把地形切成细长亮纹，已改）。
+4. **常量 / 按键 / HUD**：`PerFrameConstants` 末尾追加 `prevViewProj`(528) / `taaParams`(592: 历史权重, 上帧可用, 当前抖动 NDC x/y) / `taaParams2`(608: 上帧抖动 NDC x/y, TAA 开关, 0)，`sizeof = 624`（双端 static_assert）。新键 `T` 开关 TAA；`O` 同时开关全屏描边与几何描边壳。Pass 顺序（23:05 重排，见下）：`0 SHADOW → 1 SKY → 2 TERRAIN → 3 PROP → 4 OUTLINE → 5 VEG → 6 WATER → 7 CLOUD → 8 TAA → 9 SSAO → 10 BLOOM → 11 POST → 12 HUD`；HUD 标题 M5b，`POST : TAA ON SSAO ON BLOOM ON ACES HDR16F`，全屏三角形 11 + 描边 1（关掉 −1）。
 
 **验证**：DXC `Post.hlsl` 9 入口（PS 8 个 × 6_5/6_0 + VSFullscreen vs_6_5/6_0）与 `Terrain.hlsl` 全过；Release exit 0；`bin/shaders/Post.hlsl`、`Terrain.hlsl`、`bin/StylizedIsland.exe` 22:49 同步。**待实机确认**（GUI 由用户侧启动）。
 
@@ -647,7 +647,20 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 |---|---|
 | 描边粗细/灵敏度 | `PSOutline`：深度 `smoothstep(0.035,0.10,…)`（越大越只描硬轮廓）、法线 `smoothstep(0.35,0.80,…)`、法线近景范围 `smoothstep(80,240,wC)`、剪影 `*0.78`、墨色 `(0.10,0.12,0.24)`、强度 `Renderer::Frame` 里 `0.85f` |
 | TAA 收敛/拖影 | `Renderer.cpp` `pfc.taaParams.x`（历史权重 0.90）、`PSTaa` 里 `movePx/24` 降权与 `lerp(1.0,0.55,…)`、深度一致性 `0.04`、`kTaaPhases = 16` |
-| 地形细节强弱 | `Terrain.hlsl` 的 `grad *= wSplat * 0.50f`、两层频率 `1.90 / 0.62`、淡出区间 `(0.05,0.16)` / `(0.22,0.70)` |
+| 地形细节强弱 | `Terrain.hlsl` 的幅值 `0.085f`（细）/ `0.070f`（中）、两层频率 `1.82 / 0.44`、淡出区间 `(0.10,0.30)` / `(0.45,1.20)`、`wSplat` 权重（草 1.0 / 岩 0.85 / 沙 0.35 / 水下 0.10） |
+
+### M5b 首轮实机复核 + 修正（23:05）
+
+**用户 22:58 四张实机截图（默认 400 m / 15.5°、鸟居近景 45 m / 39°、山坡草地近景、俯视 86°）**：TAA 已生效（默认机位细高光/草叶稳定、无可见拖影；OUTLINE 0.05~0.31 ms、TAA 0.11 ms），但有两处明显回归：
+
+1. **草簇整株变墨黑、树冠/山坡出现黑边**（图 2 山坡、图 4 俯视满岛黑点）：全屏描边放在所有 Pass 之后，主深度里已经包含草/树；草叶只有 1~2 px 宽，相对视深差极大 → 每一片草叶与地形之间都判成"深度不连续"，整株被 alpha 混合墨色盖掉；树冠轮廓同样被描成粗黑边。
+   **修法（不新增 RT / 不引入模板，只重排 Pass）**：把 OUTLINE 移到 **PROP 之后、VEG 之前**——此时深度缓冲里只有地形 + 道具，草/树根本不在深度里；植被、水面、云在其后绘制，自然覆盖落在它们背后的墨线。Pass 顺序改为
+   `0 SHADOW → 1 SKY → 2 TERRAIN → 3 PROP → 4 OUTLINE → 5 VEG → 6 WATER → 7 CLOUD → 8 TAA → 9 SSAO → 10 BLOOM → 11 POST → 12 HUD`；
+   主深度在 PROP→OUTLINE 切 PSR、OUTLINE→VEG 切回 DEPTH_WRITE、VEG→WATER 切 PSR、WATER→CLOUD 切回 DEPTH_WRITE、CLOUD→TAA 切 PSR（多 2 次屏障）。PROP 提前到 VEG 之前：接触阴影先画、草盖在上面，无副作用。
+2. **近景地形出现大条纹/流纹**（图 2 鸟居所在的岩石山脊：整片灰蓝底上全是细长白色流纹，像水面/磨砂玻璃；图 3 草坡、图 4 俯视同样有浅色拉丝）：地形细节法线的梯度写错了量纲——`(Fbm2(q+de*freq)-Fbm2(q))/de * 0.55/0.45` 再 `grad *= 0.50`，得到等效坡度 1~2（约 45°~60° 的法线扰动），高空间频率下 Cel 色阶边界与风格化高光被切成细长亮纹/亮斑。
+   **修法（`Terrain.hlsl`）**：差分改到噪声域（`e = 0.06`，`ΔF/e ≈ ∇F`），幅值收到 **0.085（细粒 λ≈0.55 m）/ 0.070（中尺度 λ≈2.3 m）**，等效坡度约 5°；`wSplat` 改为草 1.0 / 岩 0.85 / 沙 0.35 / 水下 0.10；足迹淡出区间放宽到 `(0.10,0.30)` / `(0.45,1.20)`（默认 400 m 机位 foot≈0.36 m：细粒层关、中尺度层保留且很淡；拉近后两层都出来）。
+
+**验证**：DXC `Terrain.hlsl` PSMain 与 `Post.hlsl` PSOutline 6_5/6_0 全过；Release exit 0；`bin/StylizedIsland.exe` 23:03、`bin/shaders/Terrain.hlsl` / `Post.hlsl` 23:02 同步。归档首轮问题截图 `docs/screenshots/M5b_review1_default.png` / `M5b_review1_torii.png` / `M5b_review1_grass.png` / `M5b_review1_topdown.png`。**待实机复测**：草应为绿色不再发黑、树冠无粗黑边；近景岩石/草地无流纹拉丝、只有很轻的微起伏；地形/岩石折痕描边保留。
 
 ### 下一步（M6）
 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数 Bloom/曝光/SSAO/TAA/描边）+ 预设对比图；再 M7 性能收口。
