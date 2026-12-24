@@ -90,7 +90,10 @@ float4 PSMain(PSInput input) : SV_Target {
     float rimScale = saturate(splat.b * 1.15f + splat.g * 0.45f + splat.r * 0.55f);
 
     float shadow = SampleShadow(input.worldPos, N);
-    float3 color = StylizedShade(albedo, N, V, shadow, roughness, rimScale, gRamp, gPointClamp);
+    // 沙滩朝相机的缓坡在逆光时半兰伯特偏低，会整片掉进暗阶被冷色环境光拉成灰泥；
+    // 用 celBias 把沙地的色阶抬回中间档（只在有沙权重的地方生效，岩石/草不受影响）
+    const float celBias = splat.g * 0.22f;
+    float3 color = StylizedShade(albedo, N, V, shadow, roughness, rimScale, gRamp, gPointClamp, celBias);
     color = ApplyFog(color, input.worldPos);
 
     return float4(color, 1.0f);

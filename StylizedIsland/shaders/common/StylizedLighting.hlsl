@@ -61,13 +61,15 @@ float SampleShadow(float3 worldPos, float3 N) {
 }
 
 // 主光照：albedo 为线性色彩（视觉可接受的显示色），返回合光后的显示色
+// celBias：给半兰伯特加的偏置（0 = 原行为）。沙滩这类"低坡、背对主光就整片掉进暗阶发灰"的材质
+// 用它把色阶抬回中间档，阴影里也保持沙色（冷蓝紫暗阶只属于岩石/植被）。
 float3 StylizedShade(float3 albedo, float3 N, float3 V, float shadow, float roughness, float rimScale,
-                     Texture2D<float4> ramp, SamplerState rampSampler) {
+                     Texture2D<float4> ramp, SamplerState rampSampler, float celBias = 0.0f) {
     float3 L = gFrame.sunDirection.xyz;
     float3 sun = gFrame.sunColor.rgb * gFrame.sunDirection.w;
 
     float ndl = dot(N, L);
-    float halfLambert = ndl * 0.5f + 0.5f;
+    float halfLambert = saturate(ndl * 0.5f + 0.5f + celBias);
     float cel = SampleRamp(ramp, rampSampler, halfLambert, 0.0f).r;
 
     float3 lit = albedo * cel * sun * shadow;
