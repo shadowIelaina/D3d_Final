@@ -73,6 +73,19 @@ float4 PSMain(PSInput input) : SV_Target {
     albedo *= input.color.rgb;
     albedo *= lerp(0.70f, 1.0f, saturate(input.color.a));
 
+    // ── M2 浅水焦散：只作用于水下海床（h<0），两层噪声错位得到网状亮纹 ──
+    // 越浅越亮（随水深衰减）；水面半透明覆盖后能透出来
+    const float underwater = saturate(-h / 1.5f) * splat.a;
+    if (underwater > 0.001f) {
+        const float time = gFrame.cameraPosition.w;
+        const float2 cp = input.worldPos.xz * 0.16f;
+        const float a = Fbm2(cp + float2(time * 0.07f, time * 0.03f), 2);
+        const float b = Fbm2(cp * 1.15f + float2(11.3f - time * 0.05f, 4.7f + time * 0.06f), 2);
+        const float ridge = 1.0f - saturate(abs(a - b) * 3.2f);
+        const float caustic = pow(ridge, 3.0f) * underwater * saturate(1.0f + h * 0.22f);
+        albedo += float3(0.55f, 0.78f, 0.62f) * caustic * 0.55f;
+    }
+
     float roughness = saturate(splat.r * 0.55f + splat.g * 0.92f + splat.b * 0.80f + splat.a * 0.95f);
     float rimScale = saturate(splat.b * 1.15f + splat.g * 0.45f + splat.r * 0.55f);
 

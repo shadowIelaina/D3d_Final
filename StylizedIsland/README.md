@@ -17,7 +17,7 @@
 |---|---|---|
 | M0 | 窗口 / Flip 交换链(×3, AllowTearing) / 清屏 / HUD / GPU 逐 Pass 计时 / 设备丢失重建 | ✅ |
 | M1 | 程序化地形（高度场+侵蚀+splat+网格）/ 解析天空 / CSM×3 阴影 / Cel 光照 / 环绕相机 / 太阳调参 | ✅ |
-| M2 | 分层海水（白沫/法线/菲涅尔/焦散）+ 卡通云（云穹 + 云团） | ⬜ |
+| M2 | 分层海水（深度分层色/白沫/双层法线/菲涅尔/高光/水下焦散）+ 卡通云（穹顶 FBM + 视差云团） | ✅ |
 | M3 | 植被（树/灌木/草簇 Instanced + 风场） | ⬜ |
 | M4 | 道具（遗迹拱门/栈桥/木船/岩石组）+ 接触阴影 + 克制描边 | ⬜ |
 | M5 | 后处理（SSAO → 描边 → Bloom → TAA → ACES） | ⬜ |
@@ -40,6 +40,10 @@
 ## 3. 编译与运行
 
 ```powershell
+# 一键（编译 Release + 启动）：直接双击仓库根目录的 一键启动StylizedIsland.bat
+# 只编译不启动：命令行执行 一键启动StylizedIsland.bat /buildonly
+
+# 或者在 StylizedIsland/ 目录内单独操作：
 # 一键编译（Debug），自动把 dxcompiler.dll / dxil.dll 拷到 bin\，并同步 shaders\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 
@@ -85,7 +89,7 @@ StylizedIsland/
 │  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
 │  └─ screenshots/                           # 里程碑截图
 ├─ shaders/
-│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  ShadowDepth.hlsl
+│  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Water.hlsl  CloudBillboard.hlsl  ShadowDepth.hlsl
 │  └─ common/
 │     ├─ Common.hlsl                         # 数学工具 / 屏幕射线
 │     ├─ Noise.hlsl                          # 值噪声 / fBm / 抖动
@@ -100,6 +104,7 @@ StylizedIsland/
    ├─ scene/                                 # Camera  Terrain
    ├─ shading/                               # RampBaker（256×8 Cel/材质渐变 LUT）
    ├─ passes/                                # ShadowPass(CSM×3)  SkyPass  TerrainPass
+   │                                         # WaterPass(全屏解析海面)  CloudPass(视差云团)
    └─ ui/                                    # BitmapFont（内嵌字模） Hud
 ```
 
@@ -107,10 +112,10 @@ StylizedIsland/
 
 | 指标 | 当前 | 目标 |
 |---|---|---|
-| 三角 | 73,730 | < 600k |
-| DrawCall | 6 | < 150 |
-| GPU 整帧 | ≈ 1.7 ms（阴影 0.26 / 天空 0.09 / 地形 0.72 / HUD 0.62） | 1080p 60fps |
-| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT） | < 1.5 GB |
+| 三角 | 73,730 + 30（云团 quad）× N + HUD | < 600k |
+| DrawCall | 8（阴影 3 / 天空 1 / 地形 1 / 水面 1 / 云团 1 / HUD 1） | < 150 |
+| GPU 整帧 | M1 实测 ≈ 1.7 ms；M2 新增水面/云穹/云团后的数值待实机补测 | 1080p 60fps |
+| 显存 | ≈ 55 MB（地形 VB/IB + splat + CSM + LUT + 主深度 SRV 复用原深度资源） | < 1.5 GB |
 | 地形 CPU 生成 | ≈ 300 ms（仅启动一次） | 启动可接受 |
 
 ## 7. 已知限制
@@ -119,8 +124,10 @@ StylizedIsland/
   `DXGI_ERROR_SDK_COMPONENT_MISSING`，程序自动降级并打 WARN；装 “Graphics Tools” 可选功能即启用。
 - **HUD 只支持 ASCII**：HUD 是自绘 5×7 点阵字体（为了零依赖），界面文案用英文缩写，中文只出现在日志与错误弹窗。
 - **地形为统一密度网格**（2m 一格）：M1 为保证无缝先关掉了 LOD，动态 3 级 LOD + 接缝吸附在 M2/M3 补。
-- **海面目前是过渡平面**：M1 用一块海洋平台兜住远景，M3 的真实海水 Pass 会覆盖它。
+- **海面是全屏解析面**：M2 换成了视线与 y=0 平面求交的解析水面（不写几何深度、没有真实折射与顶点位移，波浪只体现在法线/泡沫上）；海床与近岸由主深度采样驱动深度分层色与白沫，焦散画在 Terrain 着色器里。真正的折射/Gerstner 位移留给后续里程碑。
+- **云分两层**：Sky.hlsl 的云穹是天空平面上的 FBM 密度层，CloudPass 的 5 朵云团是程序化噪声 billboard（不写深度、只做深度测试，会被山体遮挡）。
 - **色彩空间**：M1-M4 直接输出显示色到 8bit 后台缓冲；M5 引入 HDR 中间缓冲 + ACES 后再切线性工作流。
+- **M2 截图/性能数据待补**：本工程由 AI 在无 GPU 交互权限的环境里完成编译校验（MSBuild + DXC 离线编译全部着色器），水面/云的实机画面与逐 Pass 耗时需要人工启动后截图补到 `docs/WORKLOG.md`。
 
 ## 8. 仓库边界
 

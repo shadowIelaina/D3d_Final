@@ -1,6 +1,7 @@
 #pragma once
 // 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
-// M1 内容：CSM 阴影 → 天空 → 地形 BasePass（Cel 光照）→ HUD，附逐 Pass GPU 耗时。
+// M2 内容：CSM 阴影 → 天空(含云穹) → 地形 BasePass（Cel 光照 + 水下焦散）
+//          → 海水（深度分层色/白沫/法线/菲涅尔/高光）→ 云团 billboard → HUD
 #include <string>
 
 #include "core/CommandQueue.h"
@@ -11,9 +12,11 @@
 #include "core/ShaderCompiler.h"
 #include "core/SwapChain.h"
 #include "core/Uploader.h"
+#include "passes/CloudPass.h"
 #include "passes/ShadowPass.h"
 #include "passes/SkyPass.h"
 #include "passes/TerrainPass.h"
+#include "passes/WaterPass.h"
 #include "render/FrameConstants.h"
 #include "render/GpuProfiler.h"
 #include "scene/Camera.h"
@@ -90,9 +93,9 @@ private:
     CommandQueue m_queue;
     SwapChain m_swapChain;
     FrameResources m_frames;
-    DescriptorHeap m_srvHeap;   // shader-visible：字体 / splat / ramp / 阴影
+    DescriptorHeap m_srvHeap;   // shader-visible：字体 / splat / ramp / 阴影 / 主深度
     DescriptorHeap m_dsvHeap;   // 主深度缓冲 DSV
-    ComPtr<ID3D12Resource> m_depth;
+    ComPtr<ID3D12Resource> m_depth;  // R32_TYPELESS：DSV=D32_FLOAT，SRV=R32_FLOAT（水面读深度）
     Uploader m_uploader;
     GpuProfiler m_profiler;
     Hud m_hud;
@@ -104,7 +107,10 @@ private:
     ShadowPass m_shadowPass;
     SkyPass m_skyPass;
     TerrainPass m_terrainPass;
-    uint32_t m_srvTableBase = 0;   // splat / ramp / shadow 三张连续 SRV 的起始索引
+    WaterPass m_waterPass;
+    CloudPass m_cloudPass;
+    uint32_t m_srvTableBase = 0;   // 连续 4 张 SRV 的起始索引：splat / ramp / shadow / depth
+    uint32_t m_depthSrvIndex = 0;  // 主深度 SRV（= m_srvTableBase + 3）
 
     // 太阳 / 天空（显示色，非物理单位）
     float m_sunAzimuth = 0.72f;    // 弧度

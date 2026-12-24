@@ -15,16 +15,20 @@ $outDir = Join-Path $root "bin"
 $msbuild = $null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (Test-Path $vswhere) {
-    $found = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" 2>$null
-    if ($found) { $msbuild = (@($found) | Select-Object -First 1) }
+    # -products * also finds Build Tools installed outside the default C: drive
+    $found = & $vswhere -all -products * -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" 2>$null
+    if ($found) { $msbuild = (@($found) | Where-Object { $_ -notmatch '\\amd64\\' } | Select-Object -First 1) }
 }
 if (-not $msbuild) {
-    $candidates = @(
-        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MSBuild.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
-    )
+    # VS may live on D:/E: (this project was developed on a machine with D:\...\BuildTools)
+    $editions = @("Community", "Professional", "Enterprise", "BuildTools")
+    $drives = @("C:", "D:", "E:")
+    $candidates = @()
+    foreach ($d in $drives) {
+        foreach ($e in $editions) {
+            $candidates += "$d\Program Files\Microsoft Visual Studio\2022\$e\MSBuild\Current\Bin\MSBuild.exe"
+        }
+    }
     foreach ($c in $candidates) { if (Test-Path $c) { $msbuild = $c; break } }
 }
 if (-not $msbuild) { throw "MSBuild.exe not found. Install Visual Studio 2022 with the C++ workload." }

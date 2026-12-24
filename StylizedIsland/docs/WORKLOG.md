@@ -95,3 +95,64 @@
 海水 Pass（分层深度色 + 岸边白沫 + 双层法线 + 菲涅尔 + 浅水焦散）→ 卡通云（穹顶 FBM 云 + 视差云团 Billboard）→
 植被（树/灌木/草簇 Instanced + 风场顶点动画）→ 地形细节法线。
 
+---
+
+## M2 · 分层海水 + 卡通云（2026-12-24）
+
+### 目标
+把 M1 的"海洋平台"换成真正的海面：深度分层色、岸线白沫、双层滚动法线、菲涅尔、太阳高光、浅水焦散；
+天空加入 FBM 云穹，再加 5 朵有视差的卡通云团 billboard。不引入 HDR / 后处理（留给 M5）。
+
+### 交付文件
+- `shaders/Water.hlsl`、`src/passes/WaterPass.h/.cpp`：全屏解析水面
+- `shaders/CloudBillboard.hlsl`、`src/passes/CloudPass.h/.cpp`：视差云团 billboard（无贴图，片元噪声生成 puff）
+- `shaders/Sky.hlsl`：新增云穹层（460m 云平面 + 5 octave FBM，受光/背光双色）
+- `shaders/Terrain.hlsl`：新增水下焦散（仅 `h<0` 的 `splat.a` 区域，随水深衰减）
+- `src/render/Renderer.h/.cpp`：深度资源改 `R32_TYPELESS`（DSV=`D32_FLOAT`，SRV=`R32_FLOAT`）；
+  SRV 连续表扩到 4 张（t3=主深度）；接入 Water/Cloud 两个 Pass 与深度屏障；HUD 标题与 DC 计数更新
+- `src/render/Renderer.cpp::CreateDepthTarget`：补主深度 SRV（Resize 后重写同一描述符槽位）
+- `StylizedIsland.vcxproj`：登记 2 个新 cpp、2 个新头、2 个新着色器
+- `src/main.cpp`：标题/启动日志改 M2
+- `build.ps1`：修复本机找不到 MSBuild（补 `-products *` 与 D:/E: 盘候选路径）
+
+### 实现要点
+1. **主深度 SRV**：同一资源 `R32_TYPELESS` → DSV `D32_FLOAT` / SRV `R32_FLOAT`；
+   地形绘制结束后 `DEPTH_WRITE → PIXEL_SHADER_RESOURCE`，水面结束后再切回 `DEPTH_WRITE`（云团要 depth test，下一帧要清深度）。
+2. **水面（WaterPass）**：
+   - 全屏三角形；像素里把视线与 y=0 平面求交得到水面点 `P`；用 `gSceneDepth.Load(SV_Position.xy)` 重建场景世界点：
+     地形在交点之前（`distScene < tWater`）→ `discard`；否则水深 = `-Pscene.y`。
+   - 不绑 DSV，避免同一深度资源同时 DSV/SRV；遮挡完全由着色器自行判断。
+   - 法线：波高场 `WaterWaveHeight(p,t)`（低频涌浪 3 oct + 高频细浪 2 oct，反向滚动）做有限差分，强度 5.0。
+   - 色：Ramp LUT 行 1 按 `depth/13m` 取色；菲涅尔 `pow(1-NdotV,4)` 混天空渐变；Blinn 高光门限 + 噪声波光。
+   - 白沫：`foamBand = 1 - smoothstep(0, 2.2m, depth)` × 两层滚动噪声，`smoothstep(0.54,0.70)` 切出清晰边界，外圈加一条细浪花线。
+   - 混合：`alpha = lerp(0.30, 0.94, depth/5.5m)`，白沫强制接近不透明；同款距离雾 + Dither 去色带。
+3. **云穹（Sky.hlsl）**：视线投到 460m 云平面，`Fbm2(cp*0.0018 + wind*time, 5)` 作密度 `smoothstep(0.50,0.66)`；
+   朝太阳方向偏移再采一次 FBM 作为受光/背光梯度，双色（淡蓝底 0.80,0.87,0.98 / 亮白 0.985,0.992,1.0）；近地平线淡出防拉丝。
+4. **云团（CloudPass）**：`kClouds[5]` 固定位置/尺寸，`cx` 顺风漂移并 ±700m 循环；
+   CPU 每帧生成 5×6=30 个 `CloudVertex`（32B：pos+seed+uv+opacity+fog），写入本帧 `UploadArena`（1KB 内）。
+   竖直 billboard：`right = normalize(cross(up, toCam))`，`up = normalize(cross(toCam, right))`。
+   片元：椭圆 + 两层 FBM 扰动轮廓，`smoothstep(0.36,0.54)` 双色分层 + 太阳侧暖边 + 距离雾；深度测试 `LESS_EQUAL`、不写深度。
+5. **焦散（Terrain.hlsl）**：`abs(a-b)` 的网状亮纹 `pow(ridge,3)`，乘 `underwater = saturate(-h/1.5)*splat.a` 与 `saturate(1+h*0.22)`，
+   加暖青绿色到水下海床 albedo，水面半透明覆盖后透出。
+6. **Pass 槽位**（GpuProfiler）：`0 SHADOW / 1 SKY / 2 TERRAIN / 3 WATER / 4 CLOUD / 5 HUD`；DrawCall = 8。
+
+### 验证
+- `build.ps1 -Configuration Release`：MSBuild（`D:\Program Files\Microsoft Visual Studio\2022\BuildTools`）编译 0 错误，产出 `bin\StylizedIsland.exe`。
+- 离线 DXC（SDK 10.0.26100）逐个编译所有入口全部通过：
+  `Sky/Terrain/Water/CloudBillboard/ShadowDepth/Hud` 的 VS/PS。
+- **实机限制**：本机当前会话无法拉起 GUI 进程（`Start-Process` 立即返回退出码 5，`bin\island.log` 未生成），
+  因此 M2 的实机截图与逐 Pass GPU 耗时尚未采集，需人工启动后补到本节与 README §6。
+
+### 踩坑与备注
+| 现象/风险 | 处理 |
+|---|---|
+| 本机 `build.ps1` 报 MSBuild not found | 本机 VS 装在 D 盘 BuildTools，原脚本只列 C 盘候选；已加 `-products *` 与 C/D/E 盘候选（并过滤 `amd64` 重复项） |
+| 同一深度资源既当 DSV 又当 SRV | 水面 Pass 不绑 DSV，改由着色器读深度重建位置并自行剔除；深度屏障在 Pass 前后成对切换 |
+| 云团画在水面之后会被误盖 | 绘制顺序改为 地形 → 水面 → 云团；云团之前把深度从 SRV 切回 `DEPTH_WRITE` |
+| 云团每帧顶点数据 | 30 顶点 × 32B 写进每帧 `UploadArena`，无需重建资源；设备丢失/Resize 无额外路径 |
+| 水面/云的观感参数 | 白沫阈值 `Water.hlsl foam`、法线强度 `5.0`、白沫带宽 `2.2m`、云覆盖 `Sky.hlsl smoothstep(0.50,0.66)`、云位 `CloudPass.cpp kClouds`，实机看效果后可微调 |
+
+### 下一步（M3）
+植被：树干 6~8 边 + 3~5 颗 icosphere 树冠合并、草簇 3 扇叶交叉、灌木/岩石 Instanced + 风场顶点动画（接入 `windParams`），
+按 chunk 距离剔除；地形细节法线可在 M3 一并补。
+

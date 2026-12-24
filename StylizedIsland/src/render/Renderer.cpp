@@ -84,20 +84,25 @@ void Renderer::CreateSwapChainSide() {
 }
 
 void Renderer::CreateSceneResources() {
-    // 三张连续 SRV：splat(t0) / ramp(t1) / 阴影数组(t2)，供地形 Pass 的单一描述符表使用
-    m_srvTableBase = m_srvHeap.Allocate(3);
+    // 四张连续 SRV：splat(t0) / ramp(t1) / 阴影数组(t2) / 主深度(t3)
+    m_srvTableBase = m_srvHeap.Allocate(4);
+    m_depthSrvIndex = m_srvTableBase + 3;
     m_terrain.CreateGpu(m_device.Get(), m_srvHeap, m_uploader, m_srvTableBase + 0);
     m_ramp.Create(m_device.Get(), m_uploader, m_srvHeap, m_srvTableBase + 1);
     m_shadowPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_srvTableBase + 2);
 
     m_skyPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
     m_terrainPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_waterPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_cloudPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
 
     CreateDepthTarget();
 }
 
 void Renderer::DestroySceneResources(bool waitForGpu) {
     if (waitForGpu && m_queue.Get()) m_queue.Flush();
+    m_cloudPass.Destroy();
+    m_waterPass.Destroy();
     m_terrainPass.Destroy();
     m_skyPass.Destroy();
     m_shadowPass.Destroy();
@@ -120,8 +125,9 @@ void Renderer::DestroySwapChainSide(bool waitForGpu) {
 void Renderer::CreateDepthTarget() {
     m_dsvHeap.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, false, L"MainDsvHeap");
 
+    // R32_TYPELESS：DSV 用 D32_FLOAT，SRV 用 R32_FLOAT（水面 Pass 采样场景深度）
     D3D12_RESOURCE_DESC desc =
-        Texture2DDesc(m_width, m_height, DXGI_FORMAT_D32_FLOAT, 1, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        Texture2DDesc(m_width, m_height, DXGI_FORMAT_R32_TYPELESS, 1, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     D3D12_CLEAR_VALUE clear{};
     clear.Format = DXGI_FORMAT_D32_FLOAT;
     clear.DepthStencil.Depth = 1.0f;
@@ -140,6 +146,17 @@ void Renderer::CreateDepthTarget() {
     dsv.Flags = D3D12_DSV_FLAG_NONE;
     dsv.Texture2D.MipSlice = 0;
     m_device.Get()->CreateDepthStencilView(m_depth.Get(), &dsv, m_dsvHeap.Cpu(0));
+
+    // 同一资源的 SRV（写入 m_srvTableBase + 3）
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = DXGI_FORMAT_R32_FLOAT;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MostDetailedMip = 0;
+    srv.Texture2D.MipLevels = 1;
+    srv.Texture2D.PlaneSlice = 0;
+    srv.Texture2D.ResourceMinLODClamp = 0.0f;
+    m_device.Get()->CreateShaderResourceView(m_depth.Get(), &srv, m_srvHeap.Cpu(m_depthSrvIndex));
 }
 
 void Renderer::DestroyDepthTarget() {
@@ -276,13 +293,13 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     // 5) 组装每帧常量
     PerFrameConstants pfc{};
+    const XMFLOAT3 camPos = m_camera.Position();
     {
         const XMMATRIX viewProj = m_camera.ViewProj();
         const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
         XMStoreFloat4x4(&pfc.viewProj, viewProj);
         XMStoreFloat4x4(&pfc.invViewProj, invViewProj);
 
-        const XMFLOAT3 camPos = m_camera.Position();
         pfc.cameraPosition = XMFLOAT4(camPos.x, camPos.y, camPos.z, static_cast<float>(ctx.totalSeconds));
         pfc.sunDirection = XMFLOAT4(m_sunDir.x, m_sunDir.y, m_sunDir.z, 1.0f);
         pfc.sunColor = m_sunColor;
@@ -323,13 +340,41 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_skyPass.Render(list, cbAddr, rtv, m_width, m_height);
     m_profiler.EndPass(list, frameIndex, 1);
 
-    // ── Pass 2：地形 ──
+    // ── Pass 2：地形（含水下焦散） ──
     m_profiler.BeginPass(list, frameIndex, 2, "TERRAIN");
     m_terrainPass.Render(list, cbAddr, rtv, dsv, m_terrain, m_srvHeap, m_srvTableBase, m_width, m_height);
     m_profiler.EndPass(list, frameIndex, 2);
 
-    // ── Pass 3：HUD ──
-    m_profiler.BeginPass(list, frameIndex, 3, "HUD");
+    // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（水面 Pass 要采样它做遮挡与水深）
+    {
+        D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        list->ResourceBarrier(1, &depthToSrv);
+    }
+
+    // ── Pass 3：分层海水（全屏解析海面，alpha 混合到后台缓冲） ──
+    m_profiler.BeginPass(list, frameIndex, 3, "WATER");
+    m_waterPass.Render(list, cbAddr, rtv, m_width, m_height, m_srvHeap, m_srvTableBase);
+    m_profiler.EndPass(list, frameIndex, 3);
+
+    // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（云团要深度测试，下一帧地形也要清深度）
+    {
+        D3D12_RESOURCE_BARRIER depthToWrite = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        list->ResourceBarrier(1, &depthToWrite);
+    }
+
+    // ── Pass 4：云团 billboard（每帧 30 顶点上传，深度测试、不写深度） ──
+    m_profiler.BeginPass(list, frameIndex, 4, "CLOUD");
+    {
+        const D3D12_VERTEX_BUFFER_VIEW cloudVb =
+            m_cloudPass.BuildBillboards(camPos, static_cast<float>(ctx.totalSeconds), slot.upload);
+        m_cloudPass.Render(list, cbAddr, rtv, dsv, cloudVb, m_width, m_height);
+    }
+    m_profiler.EndPass(list, frameIndex, 4);
+
+    // ── Pass 5：HUD ──
+    m_profiler.BeginPass(list, frameIndex, 5, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -337,7 +382,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
     }
-    m_profiler.EndPass(list, frameIndex, 3);
+    m_profiler.EndPass(list, frameIndex, 5);
 
     // ── 提交 ──
     D3D12_RESOURCE_BARRIER toPresent =
@@ -358,7 +403,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M1 TERRAIN + CSM";
+    m_hudData.title = "STYLIZED ISLAND  /  M2 OCEAN + CLOUDS";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -390,7 +435,8 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     const uint32_t terrainTris = m_terrain.TriangleCount();
     const uint32_t hudTris = m_hud.VertexCount() / 3;
-    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERRAIN %u)   DC : %u", terrainTris + hudTris, terrainTris, 6u);
+    // DrawCall：阴影 3 + 天空 1 + 地形 1 + 水面 1 + 云团 1 + HUD 1 = 8
+    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERRAIN %u)   DC : %u", terrainTris + hudTris, terrainTris, 8u);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
     std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),

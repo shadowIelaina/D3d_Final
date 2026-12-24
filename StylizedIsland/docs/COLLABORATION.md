@@ -13,6 +13,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release   # 
 powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 启动
 ```
 
+也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；加 `/buildonly` 只编译）。
+注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
+
 启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。
 日志在 `bin\island.log`（共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
 
@@ -80,8 +83,11 @@ core  ←─ render ←─ passes
 5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
    连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
 6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
-   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 HUD，新 Pass 插在中间要顺延后面的编号）。
-   注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换。
+   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 WATER / 4 CLOUD / 5 HUD，新 Pass 插在中间要顺延后面的编号）。
+   注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换；
+   主深度在 TERRAIN 之后是 `DEPTH_WRITE`，WATER 读深度前切到 `PIXEL_SHADER_RESOURCE`，WATER 之后切回 `DEPTH_WRITE`
+   （CLOUD 要 depth test，下一帧 TERRAIN 要清深度）。**同一深度资源不能同时绑 DSV 和做 SRV**：WATER 的 PSO 不绑 DSV，
+   遮挡在着色器里用深度重建世界点自行判断。
 7. **设备丢失**：把新 Pass 加进 `CreateSceneResources()` 与 `DestroySceneResources()`；CPU 侧只需要的（如地形数据）留在对象里不要重建。
 8. **Resize**：如果创建了与分辨率相关的 RT/DSV，放进 `CreateDepthTarget()` 同级的重建路径。
 9. **HUD**：需要暴露的参数在 `Renderer::ComposeHudData` 里加一行（ASCII，短）。
@@ -105,10 +111,12 @@ core  ←─ render ←─ passes
   | 槽 | 内容 |
   |---|---|
   | `b0` | `PerFrameConstants`（根 CBV） |
-  | `t0/t1/t2` | 地形表：splat / Ramp LUT / CSM 阴影数组 |
+  | `t0..t3` | 连续 4 张 SRV：splat / Ramp LUT / CSM 阴影数组 / 主深度（R32_FLOAT，水面专用） |
   | `s0` | 线性 Wrap（albedo/splat） |
   | `s1` | 比较采样器（`COMPARISON_MIN_MAG_LINEAR_MIP_POINT` + `LESS_EQUAL`，阴影专用） |
   | `s3` | 点采样 Clamp（Ramp 色阶，保证阶跃干净） |
+  说明：TerrainPass 的根签名描述符表只声明 3 张（t0..t2），WaterPass 声明 4 张（t0..t3），两者共用 `m_srvTableBase` 起始的同一段连续描述符。
+  主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
 - Ramp LUT 行号约定：`0` Cel 3 阶、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
 - 光照统一走 `common/StylizedLighting.hlsl` 的 `StylizedShade()` / `SampleShadow()` / `ApplyFog()`，
   **不要在单个 Pass 里另写一套**，否则风格会散。
@@ -169,8 +177,10 @@ core  ←─ render ←─ passes
 
 ## 9. 路线图（下一步做什么）
 
-1. **M2**：水面 Pass（分层深度色、岸边白沫、双层法线、菲涅尔、浅水焦散）+ 卡通云（云穹 FBM + 视差云团）。
-2. **M3**：植被（树干 6~8 边 + 3~5 颗 icosphere 树冠合并；草簇 3 片交叉扇叶；全部 Instanced + 风场顶点动画）。
+1. ~~**M2**：水面 Pass（分层深度色、岸边白沫、双层法线、菲涅尔、浅水焦散）+ 卡通云（云穹 FBM + 视差云团）。~~ ✅ 已完成（见 WORKLOG M2）
+2. **M3（下一步）**：植被（树干 6~8 边 + 3~5 颗 icosphere 树冠合并；草簇 3 片交叉扇叶；全部 Instanced + 风场顶点动画）。
+   接口提示：`Terrain::HeightAt(x,z)` 可用于贴地摆放；实例数据写进每帧 `UploadArena` 或启动时上传常驻 VB；
+   风场用 `PerFrameConstants::windParams`（z 已填总秒数）。
 3. **M4**：道具（遗迹拱门 / 木栈桥 / 小木船 / 岩石组）+ 接触阴影 + 只对道具生效的 1~1.5px 细描边。
 4. **M5**：HDR 中间缓冲 → SSAO → 描边 → Bloom → TAA → ACES；同时把色板切到线性空间。
 5. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子）+ 预设对比图。
