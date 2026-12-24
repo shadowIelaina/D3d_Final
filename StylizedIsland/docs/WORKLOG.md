@@ -293,3 +293,13 @@
 
 ### 下一步（M4）
 道具（遗迹拱门 / 木栈桥 / 小木船）+ 接触阴影 + 只对道具生效的克制细描边；地形细节法线可顺带补。
+
+### 热修复（2026-12-24 14:24）：一键启动停在 `[1/2] Building StylizedIsland (Release)...`
+- **现象**：双击 `一键启动StylizedIsland.bat` 后窗口只剩 `[1/2] Building StylizedIsland (Release)...` 一行和光标，连 `[build] MSBuild : ...` 都没打印；窗口标题为「选择 C:\WINDOWS\system32\cmd.exe」。
+- **根因**：**不是编译卡死**。cmd 默认开启快速编辑（QuickEdit），鼠标在窗口内点击/拖选会进入标记（选择）模式，控制台输出与子进程（powershell → MSBuild）全部被挂起，直到按 `Esc`；标题前缀「选择 / Select」就是标志。实测单独执行 `build.ps1 -Configuration Release` 增量构建仅 4~6 秒（exit 0），说明构建链本身正常。
+- **修复**：
+  - `build.ps1` 开头用 kernel32 `GetStdHandle/GetConsoleMode/SetConsoleMode` 清掉当前控制台的 `ENABLE_QUICK_EDIT_MODE`（同时置 `ENABLE_EXTENDED_FLAGS`；无控制台/失败时静默跳过），之后整个 launcher 窗口里再点也不会暂停。
+  - `一键启动StylizedIsland.bat`：加 `title StylizedIsland Launcher`，并在构建前提示「标题出现 Select 时按 Esc」，仍保持纯 ASCII。
+  - README §3 补充该现象与处理办法。
+- **验证**：更新后的 `build.ps1` 经外层进程调用仍 6.3 s 完成（exit 0）。
+

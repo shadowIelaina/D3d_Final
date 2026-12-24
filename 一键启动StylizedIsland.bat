@@ -10,6 +10,10 @@ rem  NOTE: keep this file ASCII-only. cmd.exe mis-parses UTF-8 text.
 rem ============================================================
 set "ROOT=%~dp0"
 set "PROJ=%ROOT%StylizedIsland"
+title StylizedIsland Launcher
+
+rem Tip: if the window title starts with "Select" (localized "Xuan Ze"), the
+rem console is in mark mode: a mouse click paused everything. Press Esc.
 
 if not exist "%PROJ%\build.ps1" (
     echo [ERROR] Cannot find "%PROJ%\build.ps1".
@@ -19,6 +23,7 @@ if not exist "%PROJ%\build.ps1" (
 )
 
 echo [1/2] Building StylizedIsland (Release)...
+echo       (if the title says "Select", press Esc: the console was paused by a click)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\build.ps1" -Configuration Release
 if errorlevel 1 (
     echo.

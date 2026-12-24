@@ -65,6 +65,8 @@ cmake --build build --config Release
 产物 `bin\StylizedIsland.exe`，运行日志 `island.log` 写在进程启动目录（用一键启动脚本时在 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时在 `bin\island.log`；共享模式打开，运行中也能读）。
 着色器是**运行时编译**：从 exe 同级的 `shaders\` 读取 `.hlsl`，改完着色器重启即可，不必重新编译 C++。
 
+> 若一键启动脚本停在 `[1/2] Building StylizedIsland (Release)...` 不动，且窗口标题开头出现「选择 / Select」字样：这是 cmd 的快速编辑（QuickEdit）模式被鼠标点击选中文本后**暂停了控制台输出**，不是编译卡死。按一下 `Esc`（或右键）即可继续。`build.ps1` 现在会在启动时关闭本窗口的 QuickEdit，`一键启动StylizedIsland.bat` 也会把标题改为 `StylizedIsland Launcher`，避免误触。
+
 ## 4. 操作
 
 | 键 | 功能 |

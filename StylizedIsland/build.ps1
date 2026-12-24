@@ -7,6 +7,26 @@ param(
 # Windows PowerShell 5 mis-decodes BOM-less UTF-8 scripts.
 $ErrorActionPreference = "Stop"
 
+# ---- make the console ignore QuickEdit clicks -----------------------------
+# With QuickEdit enabled, any click inside a cmd window puts the console into
+# mark ("Select") mode and SUSPENDS whatever is running until Esc is pressed.
+# That looks exactly like a hung build, so clear ENABLE_QUICK_EDIT_MODE on the
+# shared console before running MSBuild. Failure here is harmless.
+try {
+    Add-Type -Namespace SiBuild -Name NativeConsole -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern System.IntPtr GetStdHandle(int nStdHandle);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(System.IntPtr hConsoleHandle, out uint lpMode);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMode);
+"@
+    $hOut = [SiBuild.NativeConsole]::GetStdHandle(-11)
+    [uint32]$mode = 0
+    if ([SiBuild.NativeConsole]::GetConsoleMode($hOut, [ref]$mode)) {
+        # keep ENABLE_EXTENDED_FLAGS set, drop ENABLE_QUICK_EDIT_MODE
+        [uint32]$newMode = ([uint32]$mode -bor [uint32]0x0080) -band [uint32]0xFFFFFFBF
+        if ($newMode -ne $mode) { [void][SiBuild.NativeConsole]::SetConsoleMode($hOut, $newMode) }
+    }
+} catch { }
+
 $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $proj = Join-Path $root "StylizedIsland.vcxproj"
 $outDir = Join-Path $root "bin"
