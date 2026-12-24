@@ -15,8 +15,12 @@ public:
     void Update(const Input& input, float deltaSeconds, float aspect);
 
     DirectX::XMMATRIX View() const;
-    DirectX::XMMATRIX Proj() const;
-    DirectX::XMMATRIX ViewProj() const;
+    DirectX::XMMATRIX Proj() const;          // 含 TAA 亚像素抖动
+    DirectX::XMMATRIX ViewProj() const;      // 含 TAA 亚像素抖动（场景渲染用）
+    DirectX::XMMATRIX ViewProjNoJitter() const;  // 未抖动（TAA 历史重投影用）
+
+    // TAA：投影矩阵 NDC 亚像素抖动（±0.5 px → ±1/宽、±1/高，单位 NDC）
+    void SetJitter(float ndcX, float ndcY) { m_jitterX = ndcX; m_jitterY = ndcY; }
 
     DirectX::XMFLOAT3 Position() const;
     DirectX::XMFLOAT3 Forward() const;
@@ -42,6 +46,8 @@ private:
     float m_near = 0.5f;
     float m_far = 2400.0f;
     float m_aspect = 16.0f / 9.0f;
+    float m_jitterX = 0.0f;    // TAA 抖动（NDC）
+    float m_jitterY = 0.0f;
 
     // 鼠标拖拽（左键用绝对坐标差分，右键用捕获增量）
     bool m_dragging = false;

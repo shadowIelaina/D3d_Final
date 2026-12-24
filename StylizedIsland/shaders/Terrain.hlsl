@@ -2,6 +2,7 @@
 // Terrain.hlsl — 地形 BasePass
 //   splat(R=岩 R/G=沙/B=草/A=水下礁沙) 已归一化，直接按权重混合基色
 //   叠加：高度渐变（草低深高黄绿）、低频斑点、顶点色 AO/色相抖动
+//   M5b：两层程序化细节法线（微起伏，按 splat 权重/像素足迹淡出）
 //   光照：Cel 色阶 + 风格化高光 + 暖 Rim + CSM 阴影 + 距离雾
 // ─────────────────────────────────────────────────────────────
 #include "common/SharedTypes.h"
@@ -88,6 +89,37 @@ float4 PSMain(PSInput input) : SV_Target {
 
     float roughness = saturate(splat.r * 0.55f + splat.g * 0.92f + splat.b * 0.80f + splat.a * 0.95f);
     float rimScale = saturate(splat.b * 1.15f + splat.g * 0.45f + splat.r * 0.55f);
+
+    // ── M5b 地形细节法线：两层程序化微起伏（≈0.5 m 细粒 + ≈1.6 m 中尺度）的梯度 → 扰动表面法线 ──
+    // 按 splat 权重分配强度（草/岩强、沙弱、水下弱），按像素足迹淡出（远处不闪、不糊），
+    // 再投到切平面上（只改变朝向、不压平原有坡度）
+    {
+        const float2 dpxz = input.worldPos.xz;
+        const float foot = max(fwidth(dpxz.x), fwidth(dpxz.y));
+        const float wFine = 1.0f - smoothstep(0.05f, 0.16f, foot);
+        const float wMid = 1.0f - smoothstep(0.22f, 0.70f, foot);
+        if (wFine > 0.001f || wMid > 0.001f) {
+            const float de = 0.18f;
+            float2 grad = float2(0.0f, 0.0f);
+            if (wFine > 0.001f) {
+                const float2 q = dpxz * 1.90f;
+                const float m = Fbm2(q, 2);
+                grad += float2(Fbm2(q + float2(de * 1.90f, 0.0f), 2) - m,
+                               Fbm2(q + float2(0.0f, de * 1.90f), 2) - m) / de * (0.55f * wFine);
+            }
+            if (wMid > 0.001f) {
+                const float2 q = dpxz * 0.62f;
+                const float m = Fbm2(q, 2);
+                grad += float2(Fbm2(q + float2(de * 0.62f, 0.0f), 2) - m,
+                               Fbm2(q + float2(0.0f, de * 0.62f), 2) - m) / de * (0.45f * wMid);
+            }
+            const float wSplat = saturate(splat.b * 1.00f + splat.r * 0.75f + splat.g * 0.30f + splat.a * 0.12f);
+            grad *= wSplat * 0.50f;
+            float3 bump = float3(-grad.x, 0.0f, -grad.y);
+            bump -= N * dot(bump, N);
+            N = normalize(N + bump);
+        }
+    }
 
     float shadow = SampleShadow(input.worldPos, N);
     // 沙滩朝相机的缓坡在逆光时半兰伯特偏低，会整片掉进暗阶被冷色环境光拉成灰泥；

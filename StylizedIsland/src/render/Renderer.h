@@ -1,9 +1,10 @@
 #pragma once
 // 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
-// M5 内容：CSM 阴影(地形+植被+道具) → 天空(云穹) → 地形(水下焦散)
+// M5 / M5b 内容：CSM 阴影(地形+植被+道具) → 天空(云穹) → 地形(水下焦散) 
 //          → 植被(树/灌木/草/岩，实例化+风场) → 道具(地标/建筑/小帆船 + 接触阴影 + 细描边)
-//          → 海水 → 云团（以上全部画到 HDR 场景缓冲 RGBA16F）
-//          → SSAO(半分辨率) → Bloom(4 级金字塔) → 合成 + ACES 色调映射 → HUD
+//          → 海水 → 云团（以上全部画到 HDR 场景缓冲 RGBA16F，投影带 TAA 亚像素抖动）
+//          → 全屏深度/法线描边 → TAA(Halton 抖动+重投影+邻域 clamp) → SSAO(半分辨率)
+//          → Bloom(4 级金字塔，读 TAA 结果) → 合成 + ACES 色调映射 → HUD
 #include <string>
 
 #include "core/CommandQueue.h"
@@ -70,6 +71,11 @@ public:
     bool BloomEnabled() const { return m_bloomEnabled; }
     void ToggleSsao() { m_ssaoEnabled = !m_ssaoEnabled; }
     bool SsaoEnabled() const { return m_ssaoEnabled; }
+    void ToggleTaa() {
+        m_taaEnabled = !m_taaEnabled;
+        m_taaHistoryValid = false;   // 重新开启时丢掉旧历史，避免残影
+    }
+    bool TaaEnabled() const { return m_taaEnabled; }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -101,6 +107,8 @@ private:
     bool m_outlineVisible = true;
     bool m_bloomEnabled = true;
     bool m_ssaoEnabled = true;
+    bool m_taaEnabled = true;
+    bool m_taaHistoryValid = false;   // 上一帧是否留下可用的 TAA 历史
     uint64_t m_frameCounter = 0;
     bool m_terrainGenerated = false;
     bool m_vegetationGenerated = false;
@@ -134,6 +142,11 @@ private:
     PostPass m_postPass;
     uint32_t m_srvTableBase = 0;   // 连续 4 张 SRV 的起始索引：splat / ramp / shadow / depth
     uint32_t m_depthSrvIndex = 0;  // 主深度 SRV（= m_srvTableBase + 3）
+
+    // TAA：上一帧未抖动 viewProj 与抖动偏移（NDC），供本帧历史重投影
+    DirectX::XMFLOAT4X4 m_prevViewProj{};
+    float m_prevJitterX = 0.0f;
+    float m_prevJitterY = 0.0f;
 
     // 太阳 / 天空（显示色，非物理单位）
     float m_sunAzimuth = 0.72f;    // 弧度

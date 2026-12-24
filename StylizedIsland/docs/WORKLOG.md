@@ -621,5 +621,33 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **归档**：`docs/screenshots/M5a_final_default.png` / `M5a_final_shore.png` / `M5a_final_topdown.png`；交接文档 `docs/STATUS.md`。**M5a 至此收尾，下一里程碑 M5b**。
 
-### 下一步（M5b）
-TAA（Halton 抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）→ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）→ 地形细节法线；随后 M6 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数）。
+### M5b：TAA + 全屏深度/法线描边 + 地形细节法线（22:45 实现）
+
+**三项一次落地**，均只动现有文件（无新增文件 / 无需改 vcxproj）：
+
+1. **全屏深度/法线描边（`Post.hlsl::PSOutline` + `PostPass::RenderOutline`，新 Pass 7 `OUTLINE`）**
+   - 读主深度（t0），由深度重建世界点 + 视深 `w` + 中心差分法线；**Roberts Cross** 对角两对 `(0,0)-(1,1)` 与 `(1,0)-(0,1)`：
+     相对视深差 `|wa-wb|/max(min,1)` → `smoothstep(0.035, 0.10)`；法线折痕 `1 - min(dot(n0,n1), dot(n2,n3))` → `smoothstep(0.35, 0.80)`。
+   - **只描"露出水面且深度有几何"的像素**：中心无几何（天空/开阔海面）或 `worldPos.y < 0.02`（水下海床）直接 `discard` —— 否则地形网格边界会在深水里画出一圈假线、海床折痕会透过半透明海水冒出来。与天空/海面相邻的轮廓（岛体/山脊剪影）强度 ×0.78。
+   - 法线边只在 80~240 m 内生效（远处深度重建法线会被草/细碎植被噪声化）；深度边全距离有效（相对阈值天然过滤草叶/碎石）。
+   - 输出 `(墨色 (0.10,0.12,0.24), edge*strength)`，PSO 用 `SRC_ALPHA / INV_SRC_ALPHA` 直接**alpha 混合盖到 HDR 场景上**，随后由 TAA 做时间抗锯齿（不需要额外 ping-pong）；强度 0.85，`O` 键与几何描边壳一起开关（关掉时这次 draw 直接跳过，HUD DC 同步 -1）。
+2. **TAA（`Post.hlsl::PSTaa` + `PostPass::RenderTaa` + `Camera::SetJitter`，新 Pass 8 `TAA`）**
+   - 抖动：`Halton(2,3)` 16 相位，`±0.5 px` 换成 NDC（`(h-0.5)*2/宽高`），直接加在投影矩阵 Z 行（`clip.xy += jitter*clip.w`，w 不变）；关闭时抖动 0 并重置历史。HUD/后处理不受影响。
+   - 历史：`PostPass` 新增两张全分辨率 RGBA16F 乒乓目标（`m_taa[2]`，SRV 槽 7/8），`rgb` = 结果色、`a` = 归一化视深（`curW/2400`，天空/开阔海面记 0）。`PSTaa` 用**主深度**重建世界点 → 上一帧未抖动 `prevViewProj` 重投影 → 加 `prevJitterUV`；无几何的像素落在海平面 y=0 上按水面点重投影、否则按无穷远（只差抖动偏移）。
+   - 校验与混合：3×3 邻域 AABB clamp（抑拖影/闪烁）+ 历史视深与当前差 >4% 丢弃 + 越界丢弃 + 重投影位移 >24 px 时历史权重 0.9→0.5；`lerp(cur, clamp(hist), histWeight)`。首帧/尺寸变化/`T` 开关后 `taaReset` 使历史权重 0（不读未初始化 RT）。
+   - 管线接入：`RenderBloom` 与 `RenderComposite` 改读 TAA 结果（`ResolvedSrvIndex()`），`RestoreTargets` 一并把两张历史目标切回 `RENDER_TARGET`。
+3. **地形细节法线（`Terrain.hlsl`）**：两层程序化微起伏（频率 1.90 / 0.62 m⁻¹，λ≈0.5 m / 1.6 m）的梯度按各层像素足迹淡出（`foot` 0.05~0.16 与 0.22~0.70 m）→ 按 splat 权重（草 1.0 / 岩 0.75 / 沙 0.30 / 水下 0.12）×0.50 → 投到切平面（`bump -= N*dot(bump,N)`）后 `N = normalize(N + bump)`。默认 400 m 机位 foot≈0.35 m：细粒层已淡出、中尺度层保留约一半，放大时两层都出来。
+4. **常量 / 按键 / HUD**：`PerFrameConstants` 末尾追加 `prevViewProj`(528) / `taaParams`(592: 历史权重, 上帧可用, 当前抖动 NDC x/y) / `taaParams2`(608: 上帧抖动 NDC x/y, TAA 开关, 0)，`sizeof = 624`（双端 static_assert）。新键 `T` 开关 TAA；`O` 同时开关全屏描边与几何描边壳。Pass 顺序：`0 SHADOW → 1 SKY → 2 TERRAIN → 3 VEG → 4 PROP → 5 WATER → 6 CLOUD → 7 OUTLINE → 8 TAA → 9 SSAO → 10 BLOOM → 11 POST → 12 HUD`；HUD 标题 M5b，`POST : TAA ON SSAO ON BLOOM ON ACES HDR16F`，全屏三角形 11 + 描边 1（关掉 −1）。
+
+**验证**：DXC `Post.hlsl` 9 入口（PS 8 个 × 6_5/6_0 + VSFullscreen vs_6_5/6_0）与 `Terrain.hlsl` 全过；Release exit 0；`bin/shaders/Post.hlsl`、`Terrain.hlsl`、`bin/StylizedIsland.exe` 22:49 同步。**待实机确认**（GUI 由用户侧启动）。
+
+**M5b 可调参数速查**
+
+| 想改什么 | 在哪改 |
+|---|---|
+| 描边粗细/灵敏度 | `PSOutline`：深度 `smoothstep(0.035,0.10,…)`（越大越只描硬轮廓）、法线 `smoothstep(0.35,0.80,…)`、法线近景范围 `smoothstep(80,240,wC)`、剪影 `*0.78`、墨色 `(0.10,0.12,0.24)`、强度 `Renderer::Frame` 里 `0.85f` |
+| TAA 收敛/拖影 | `Renderer.cpp` `pfc.taaParams.x`（历史权重 0.90）、`PSTaa` 里 `movePx/24` 降权与 `lerp(1.0,0.55,…)`、深度一致性 `0.04`、`kTaaPhases = 16` |
+| 地形细节强弱 | `Terrain.hlsl` 的 `grad *= wSplat * 0.50f`、两层频率 `1.90 / 0.62`、淡出区间 `(0.05,0.16)` / `(0.22,0.70)` |
+
+### 下一步（M6）
+HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数 Bloom/曝光/SSAO/TAA/描边）+ 预设对比图；再 M7 性能收口。

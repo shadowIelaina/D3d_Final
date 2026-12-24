@@ -38,6 +38,17 @@ std::wstring ResolveAssetRoot() {
 }
 
 float Saturate(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+// Halton 低差异序列（TAA 抖动相位）：base = 2 / 3，index 从 1 开始
+float Halton(uint32_t index, uint32_t base) {
+    float f = 1.0f;
+    float r = 0.0f;
+    while (index > 0u) {
+        f /= static_cast<float>(base);
+        r += f * static_cast<float>(index % base);
+        index /= base;
+    }
+    return r;
+}
 float Smooth01(float t) {
     t = Saturate(t);
     return t * t * (3.0f - 2.0f * t);
@@ -106,6 +117,9 @@ void Renderer::CreateSwapChainSide() {
     CreateSceneResources();
 
     m_frameCounter = 0;
+    m_taaHistoryValid = false;
+    m_prevJitterX = 0.0f;
+    m_prevJitterY = 0.0f;
 }
 
 void Renderer::CreateSceneResources() {
@@ -228,8 +242,9 @@ void Renderer::Resize(uint32_t width, uint32_t height) {
     m_swapChain.Resize(width, height);
     DestroyDepthTarget();
     CreateDepthTarget();
-    m_postPass.Resize(width, height);   // HDR 场景缓冲 / SSAO / Bloom 全部按新尺寸重建
+    m_postPass.Resize(width, height);   // HDR 场景缓冲 / TAA 历史 / SSAO / Bloom 全部按新尺寸重建
     m_frameCounter = 0;
+    m_taaHistoryValid = false;
     LogInfo("Renderer::Resize -> %ux%u", width, height);
 }
 
@@ -333,14 +348,36 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
     UpdateSun(*ctx.input, ctx.deltaSeconds);
 
+    // 4.5) M5b TAA：Halton(2,3) 亚像素抖动（NDC，±0.5 px）加到投影矩阵上；关闭时抖动为 0 且重置历史
+    constexpr uint32_t kTaaPhases = 16;
+    const bool taaReset = !m_taaEnabled || !m_taaHistoryValid;
+    const uint32_t taaPhase = m_taaEnabled ? static_cast<uint32_t>(m_frameCounter % kTaaPhases) : 0u;
+    float jitterX = 0.0f;
+    float jitterY = 0.0f;
+    if (m_taaEnabled) {
+        jitterX = (Halton(taaPhase + 1u, 2u) - 0.5f) * 2.0f / static_cast<float>(m_width);
+        jitterY = (Halton(taaPhase + 1u, 3u) - 0.5f) * 2.0f / static_cast<float>(m_height);
+    }
+    m_camera.SetJitter(jitterX, jitterY);
+
     // 5) 组装每帧常量
     PerFrameConstants pfc{};
     const XMFLOAT3 camPos = m_camera.Position();
+    const XMMATRIX viewProjNoJitter = m_camera.ViewProjNoJitter();
     {
         const XMMATRIX viewProj = m_camera.ViewProj();
         const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
         XMStoreFloat4x4(&pfc.viewProj, viewProj);
         XMStoreFloat4x4(&pfc.invViewProj, invViewProj);
+
+        // TAA 历史重投影用上一帧未抖动 viewProj + 上一帧抖动偏移；写入后记录本帧状态供下一帧用
+        pfc.prevViewProj = m_prevViewProj;
+        pfc.taaParams = XMFLOAT4(0.90f, taaReset ? 0.0f : 1.0f, jitterX, jitterY);
+        pfc.taaParams2 = XMFLOAT4(m_prevJitterX, m_prevJitterY, m_taaEnabled ? 1.0f : 0.0f, 0.0f);
+        XMStoreFloat4x4(&m_prevViewProj, viewProjNoJitter);
+        m_prevJitterX = jitterX;
+        m_prevJitterY = jitterY;
+        m_taaHistoryValid = m_taaEnabled;
 
         pfc.cameraPosition = XMFLOAT4(camPos.x, camPos.y, camPos.z, static_cast<float>(ctx.totalSeconds));
         pfc.sunDirection = XMFLOAT4(m_sunDir.x, m_sunDir.y, m_sunDir.z, 1.0f);
@@ -444,21 +481,31 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 7：SSAO（半分辨率 AO + 深度双边模糊） ──
-    m_profiler.BeginPass(list, frameIndex, 7, "SSAO");
-    m_postPass.RenderSsao(list, cbAddr, m_srvHeap, m_depthSrvIndex);
+    // ── Pass 7：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景，随后由 TAA 抗锯齿） ──
+    m_profiler.BeginPass(list, frameIndex, 7, "OUTLINE");
+    m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? 0.85f : 0.0f);
     m_profiler.EndPass(list, frameIndex, 7);
 
-    // ── Pass 8：Bloom 金字塔（亮部预过滤 → 1/4、1/8、1/16 降采样 → 逐级上采样累加） ──
-    m_profiler.BeginPass(list, frameIndex, 8, "BLOOM");
-    m_postPass.RenderBloom(list, cbAddr, m_srvHeap);
+    // ── Pass 8：TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 AABB clamp） ──
+    m_profiler.BeginPass(list, frameIndex, 8, "TAA");
+    m_postPass.RenderTaa(list, cbAddr, m_srvHeap, m_depthSrvIndex, taaReset);
     m_profiler.EndPass(list, frameIndex, 8);
 
-    // ── Pass 9：合成（scene × SSAO + Bloom → ACES）→ 后台缓冲 ──
-    m_profiler.BeginPass(list, frameIndex, 9, "POST");
+    // ── Pass 9：SSAO（半分辨率 AO + 深度双边模糊） ──
+    m_profiler.BeginPass(list, frameIndex, 9, "SSAO");
+    m_postPass.RenderSsao(list, cbAddr, m_srvHeap, m_depthSrvIndex);
+    m_profiler.EndPass(list, frameIndex, 9);
+
+    // ── Pass 10：Bloom 金字塔（亮部预过滤 → 1/4、1/8、1/16 降采样 → 逐级上采样累加） ──
+    m_profiler.BeginPass(list, frameIndex, 10, "BLOOM");
+    m_postPass.RenderBloom(list, cbAddr, m_srvHeap);
+    m_profiler.EndPass(list, frameIndex, 10);
+
+    // ── Pass 11：合成（TAA 结果 × SSAO + Bloom → ACES）→ 后台缓冲 ──
+    m_profiler.BeginPass(list, frameIndex, 11, "POST");
     m_postPass.RenderComposite(list, cbAddr, m_srvHeap, backRtv, m_width, m_height);
     m_postPass.RestoreTargets(list);   // 自持 RT 切回 RENDER_TARGET，供下一帧写入
-    m_profiler.EndPass(list, frameIndex, 9);
+    m_profiler.EndPass(list, frameIndex, 11);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（下一帧地形要清深度）
     {
@@ -467,8 +514,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 10：HUD（直接画在已色调映射的后台缓冲上，不经 HDR/Bloom） ──
-    m_profiler.BeginPass(list, frameIndex, 10, "HUD");
+    // ── Pass 12：HUD（直接画在已色调映射的后台缓冲上，不经 HDR/TAA/Bloom） ──
+    m_profiler.BeginPass(list, frameIndex, 12, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -476,7 +523,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
     }
-    m_profiler.EndPass(list, frameIndex, 10);
+    m_profiler.EndPass(list, frameIndex, 12);
 
     // ── 提交 ──
     D3D12_RESOURCE_BARRIER toPresent =
@@ -497,7 +544,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M5 POST FX (SSAO + BLOOM + ACES)";
+    m_hudData.title = "STYLIZED ISLAND  /  M5b POST FX (TAA + OUTLINE + SSAO + BLOOM + ACES)";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -532,10 +579,12 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t propTris = m_props.TriangleCount();
     const uint32_t propExtraTris = m_props.OutlineTriangleCount() + m_props.ContactTriangleCount();
     const uint32_t cloudTris = 7u * 2u;
-    const uint32_t postTris = 10u;   // SSAO×2 + Bloom×7（预过滤 1 + 降采样 3 + 上采样 3）+ 合成 1，全屏三角形各 1
+    // 后处理全屏三角形各 1：描边 1（开启时）+ TAA 1 + SSAO 2 + Bloom 7（预过滤 1 + 降采样 3 + 上采样 3）+ 合成 1
+    const uint32_t postDc = 11u + (m_outlineVisible ? 1u : 0u);
+    const uint32_t postTris = postDc;
     const uint32_t hudTris = m_hud.VertexCount() / 3;
     // DrawCall：阴影(地形 3 + 植被投影 3×Ns + 道具 3×M) + 天空 1 + 地形 1 + 植被 N + 道具(接触 1 + 主体 M + 描边 K)
-    //           + 水面 1 + 云团 1 + 后处理 10（SSAO 2 + Bloom 7 + 合成 1）+ HUD 1；草不投影（见 VegetationPass::RenderShadow），Ns 不含草
+    //           + 水面 1 + 云团 1 + 后处理 postDc（描边 + TAA + SSAO 2 + Bloom 7 + 合成）+ HUD 1；草不投影，Ns 不含草
     uint32_t vegKinds = 0;
     uint32_t vegShadowKinds = 0;
     for (uint32_t k = 0; k < Vegetation::kKindCount; ++k) {
@@ -548,14 +597,14 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t propMeshes = m_props.ActiveMeshCount();
     const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
-                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + 10u + 1u;
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc + 1u;
     std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
                   terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
                   vegTris, propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "POST : SSAO %s  BLOOM %s  ACES  HDR16F", m_ssaoEnabled ? "ON" : "OFF",
-                  m_bloomEnabled ? "ON" : "OFF");
+    std::snprintf(buf, sizeof(buf), "POST : TAA %s  SSAO %s  BLOOM %s  ACES  HDR16F", m_taaEnabled ? "ON" : "OFF",
+                  m_ssaoEnabled ? "ON" : "OFF", m_bloomEnabled ? "ON" : "OFF");
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
@@ -577,7 +626,7 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     m_hudData.lines.push_back({"RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP", 0xFF8FA8C0u});
     m_hudData.lines.push_back({"ARROWS SUN / 1-2-3 MORN-NOON-DUSK / R RESET", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / ESC", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / T TAA / ESC", 0xFF8FA8C0u});
 }
 
 }  // namespace si

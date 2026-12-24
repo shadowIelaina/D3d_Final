@@ -70,6 +70,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (input.WasPressed('O')) renderer.ToggleOutline();
             if (input.WasPressed('B')) renderer.ToggleBloom();
             if (input.WasPressed('N')) renderer.ToggleSsao();
+            if (input.WasPressed('T')) renderer.ToggleTaa();
 
             // ── 尺寸变化（最小化时暂停渲染，恢复后重建交换链） ──
             uint32_t newWidth = 0;

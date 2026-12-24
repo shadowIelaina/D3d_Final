@@ -3,6 +3,8 @@
 //   入口：VSFullscreen（共用顶点着色器）
 //         PSSsao       半分辨率 SSAO：由主深度重建世界点与法线，半球 12 采样 + 噪声旋转 → R8
 //         PSSsaoBlur   半分辨率深度双边 3×3 模糊（权重随视距差衰减）→ R8
+//         PSOutline    M5b 全屏深度/法线描边（Roberts Cross）→ 深蓝墨线 alpha 混合到 HDR 场景（随后由 TAA 抗锯齿）
+//         PSTaa        M5b 时间抗锯齿：Halton 抖动投影 + 历史重投影（prevViewProj）+ 3×3 邻域 AABB clamp → 历史缓冲
 //         PSBloomPrefilter 亮部软膝阈值提取（scene HDR → bloom0 半分辨率）
 //         PSBloomDown  4-tap 盒式降采样（1/2 → 1/4 → 1/8 → 1/16）
 //         PSBloomUp    3×3 tent 上采样，加法混合累加到上一级
@@ -131,6 +133,148 @@ float PSSsaoBlur(VSOut input) : SV_Target {
         }
     }
     return sum / max(wsum, 1e-4f);
+}
+
+
+// ── 深度重建小工具（按整数像素，越界钳制）：返回世界坐标；无几何（天空/开阔海面）时 viewW = -1 ──
+float3 DepthWorldTap(int2 pix, out float viewW) {
+    const int2 res = int2(gFrame.screenParams.xy);
+    const int2 q = clamp(pix, int2(0, 0), res - 1);
+    const float raw = gTex0.Load(int3(q, 0)).r;
+    if (raw >= 0.999999f) {
+        viewW = -1.0f;
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float2 uv = (float2(q) + 0.5f) * gFrame.screenParams.zw;
+    const float3 wp = WorldPosFromDepth(uv, raw);
+    viewW = mul(float4(wp, 1.0f), gFrame.viewProj).w;   // 视空间深度（clip.w，抖动不改变 w）
+    return wp;
+}
+
+// 深度重建法线（中心差分，交叉相邻像素），朝向相机；邻域含天空时返回 (0,0,0) 表示无效
+float3 DepthNormalAt(int2 pix, float3 wpCenter) {
+    float wl, wr, wu, wd;
+    const float3 pl = DepthWorldTap(pix + int2(-1, 0), wl);
+    const float3 pr = DepthWorldTap(pix + int2(1, 0), wr);
+    const float3 pu = DepthWorldTap(pix + int2(0, -1), wu);
+    const float3 pd = DepthWorldTap(pix + int2(0, 1), wd);
+    if (wl < 0.0f || wr < 0.0f || wu < 0.0f || wd < 0.0f) return float3(0.0f, 0.0f, 0.0f);
+    float3 n = normalize(cross(pd - pu, pr - pl));
+    if (dot(n, gFrame.cameraPosition.xyz - wpCenter) < 0.0f) n = -n;
+    return n;
+}
+
+float RelativeDepthDiff(float a, float b) {
+    if (a < 0.0f && b < 0.0f) return 0.0f;
+    if (a < 0.0f || b < 0.0f) return 1.0f;
+    return abs(a - b) / max(min(a, b), 1.0f);
+}
+
+// ── M5b 全屏深度/法线描边（Roberts Cross）：t0 = 主深度（R32_FLOAT） ──
+// gPost.x = 描边强度（0 = 关）；输出 (墨色 rgb, 覆盖 alpha)，由 SrcAlpha/InvSrcAlpha 混合盖到场景 HDR 上。
+// 只描「露出水面且深度缓冲里有几何」的像素：天空 / 开阔海面跳过；水下海床不描边（既被半透明海水盖住，
+// 也会在地形网格边界的水里画出一圈假线）。法线边只在近中景生效（80~240 m 淡出），远处深度重建法线会被草/细碎植被噪声化。
+float4 PSOutline(VSOut input) : SV_Target {
+    const float strength = gPost.x;
+    if (strength < 0.001f) discard;
+    const int2 res = int2(gFrame.screenParams.xy);
+    const int2 pix = clamp(int2(input.uv * res), int2(0, 0), res - 1);
+    float wC;
+    const float3 wpC = DepthWorldTap(pix, wC);
+    if (wC <= 0.0f) discard;          // 天空 / 开阔海面（无几何）
+    if (wpC.y < 0.02f) discard;       // 水下海床
+
+    float w1, w2, w3;
+    const float3 p1 = DepthWorldTap(pix + int2(1, 1), w1);
+    const float3 p2 = DepthWorldTap(pix + int2(1, 0), w2);
+    const float3 p3 = DepthWorldTap(pix + int2(0, 1), w3);
+    const float d01 = RelativeDepthDiff(wC, w1);
+    const float d23 = RelativeDepthDiff(w2, w3);
+    float depthEdge = smoothstep(0.035f, 0.10f, max(d01, d23));
+    // 与天空/开阔海面相邻的轮廓（岛体/山脊剪影）稍收一点，避免海岸线过重
+    if (w1 < 0.0f || w2 < 0.0f || w3 < 0.0f) depthEdge *= 0.78f;
+
+    float normalEdge = 0.0f;
+    const float nearFade = 1.0f - smoothstep(80.0f, 240.0f, wC);
+    if (nearFade > 0.001f && depthEdge < 0.999f) {
+        const float3 n0 = DepthNormalAt(pix, wpC);
+        const float3 n1 = DepthNormalAt(pix + int2(1, 1), p1);
+        const float3 n2 = DepthNormalAt(pix + int2(1, 0), p2);
+        const float3 n3 = DepthNormalAt(pix + int2(0, 1), p3);
+        if (dot(n0, n0) > 0.5f && dot(n1, n1) > 0.5f && dot(n2, n2) > 0.5f && dot(n3, n3) > 0.5f) {
+            const float nd = 1.0f - min(dot(n0, n1), dot(n2, n3));   // 折痕处两组对角线法线都不同
+            normalEdge = smoothstep(0.35f, 0.80f, nd) * nearFade;
+        }
+    }
+    const float edge = saturate(max(depthEdge, normalEdge) * strength);
+    return float4(0.10f, 0.12f, 0.24f, edge);   // 与几何描边壳同色系的深蓝墨色
+}
+
+// ── M5b TAA 时间抗锯齿：t0 = 当前 HDR 场景（已抖动投影），t1 = 上一帧历史（rgb=解码色, a=归一化视深），t2 = 主深度 ──
+// gPost = (1/宽, 1/高, 历史可用 0/1, 0)；gFrame.taaParams = (历史权重, 上一帧可用, 当前抖动 NDC x/y)，
+// gFrame.taaParams2 = (上一帧抖动 NDC x/y, TAA 开关, 0)；gFrame.prevViewProj = 上一帧未抖动 viewProj。
+// 约定：uv 相对 NDC 的偏移 = (ndc.x*0.5, -ndc.y*0.5)；当前帧像素对应未抖动位置 uv - curJuv，
+// 上一帧落在 uvPrev = unjitteredPrevUv + prevJuv。
+float4 PSTaa(VSOut input) : SV_Target {
+    const float2 uv = input.uv;
+    const float2 res = gFrame.screenParams.xy;
+    const int2 pix = clamp(int2(uv * res), int2(0, 0), int2(res) - 1);
+    const float3 cur = max(gTex0.Load(int3(pix, 0)).rgb, 0.0f);
+
+    // 3×3 邻域 AABB：把历史色夹到当前帧局部颜色范围内，抑制拖影 / 边缘闪烁
+    float3 cmin = cur;
+    float3 cmax = cur;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const int2 q = clamp(pix + int2(x, y), int2(0, 0), int2(res) - 1);
+            const float3 c = max(gTex0.Load(int3(q, 0)).rgb, 0.0f);
+            cmin = min(cmin, c);
+            cmax = max(cmax, c);
+        }
+    }
+
+    const float raw = gTex2.Load(int3(pix, 0)).r;
+    const float3 cam = gFrame.cameraPosition.xyz;
+    const float2 curJuv = float2(gFrame.taaParams.z * 0.5f, -gFrame.taaParams.w * 0.5f);
+    const float2 prevJuv = float2(gFrame.taaParams2.x * 0.5f, -gFrame.taaParams2.y * 0.5f);
+
+    float2 prevUv = uv - curJuv + prevJuv;   // 无穷远（天空）只差抖动偏移
+    float curW = 0.0f;                       // 0 = 天空 / 开阔海面（历史 alpha 同样记 0）
+    bool ok = true;
+    if (raw < 0.999999f) {
+        const float3 wp = WorldPosFromDepth(uv, raw);
+        curW = mul(float4(wp, 1.0f), gFrame.viewProj).w;
+        const float4 pc = mul(float4(wp, 1.0f), gFrame.prevViewProj);
+        ok = pc.w > 0.0f;
+        prevUv = pc.xy / max(pc.w, 1e-4f) * float2(0.5f, -0.5f) + 0.5f + prevJuv;
+    } else {
+        // 深度缓冲里没有几何：若视线落在海平面 y=0 上，按水面点重投影（水面不写深度但世界位置确定）；否则按无穷远
+        const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+        const float3 dir = normalize(ScreenToWorldRay(ndc, gFrame.invViewProj));
+        if (dir.y < -0.001f && cam.y > 0.2f) {
+            const float tHit = -cam.y / dir.y;
+            const float4 pc = mul(float4(cam + dir * tHit, 1.0f), gFrame.prevViewProj);
+            ok = pc.w > 0.0f;
+            prevUv = pc.xy / max(pc.w, 1e-4f) * float2(0.5f, -0.5f) + 0.5f + prevJuv;
+        }
+    }
+    ok = ok && prevUv.x > 0.0f && prevUv.x < 1.0f && prevUv.y > 0.0f && prevUv.y < 1.0f;
+
+    const float4 hist = gTex1.SampleLevel(gLinearClamp, saturate(prevUv), 0);
+    const float curWn = saturate(curW / 2400.0f);        // far = 2400 m
+    const float histWn = saturate(hist.a);
+    // 历史深度一致性：视深差超过当前 4% 视为遮挡变化 / 不连续，丢弃历史
+    const bool depthOk = abs(histWn - curWn) <= 0.04f * max(curWn, 0.02f) + 0.0005f;
+
+    const bool prevUsable = gFrame.taaParams.y > 0.5f && gPost.z > 0.5f;
+    float histWeight = gFrame.taaParams.x * (prevUsable && ok && depthOk ? 1.0f : 0.0f);
+    // 镜头快速移动（重投影位移大）时降低历史权重，避免拖影
+    const float movePx = length((prevUv - uv) * res);
+    histWeight = saturate(histWeight * lerp(1.0f, 0.55f, saturate(movePx / 24.0f)));
+
+    const float3 histUse = (histWeight > 0.001f) ? clamp(hist.rgb, cmin, cmax) : cur;
+    const float3 outColor = lerp(cur, histUse, histWeight);
+    return float4(max(outColor, 0.0f), curWn);   // alpha 存当前帧视深，供下一帧做深度一致性判断
 }
 
 // ── Bloom 亮部预过滤：t0 = 场景 HDR ──

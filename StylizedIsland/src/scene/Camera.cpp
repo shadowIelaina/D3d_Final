@@ -95,11 +95,19 @@ XMMATRIX Camera::View() const {
 }
 
 XMMATRIX Camera::Proj() const {
-    return XMMatrixPerspectiveFovLH(m_fovY, m_aspect, m_near, m_far);
+    // 行向量约定：clip.x += jitterX * clip.w 等价于在 Z 行加上抖动（NDC 平移，w 不变）
+    XMMATRIX p = XMMatrixPerspectiveFovLH(m_fovY, m_aspect, m_near, m_far);
+    p.r[2].m128_f32[0] += m_jitterX;
+    p.r[2].m128_f32[1] += m_jitterY;
+    return p;
 }
 
 XMMATRIX Camera::ViewProj() const {
     return View() * Proj();
+}
+
+XMMATRIX Camera::ViewProjNoJitter() const {
+    return View() * XMMatrixPerspectiveFovLH(m_fovY, m_aspect, m_near, m_far);
 }
 
 XMFLOAT3 Camera::Position() const {
