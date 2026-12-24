@@ -185,7 +185,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float bandEdge = lerp(0.045f, 0.085f, saturate(footWorld * 0.12f));
     const float swellBand = smoothstep(0.50f - bandEdge, 0.52f + bandEdge, swellN);
     // 陡视角（俯视 60°+）压低色带/白浪对比：垂直往下看时整屏硬边色块会读成"碎块迷彩"，掠射角保持全强度
-    const float steepFade = lerp(0.42f, 1.0f, saturate(1.0f - (-dir.y)));
+    const float steepFade = lerp(0.34f, 1.0f, saturate(1.0f - (-dir.y)));
     water *= lerp(1.0f - 0.06f * steepFade, 1.0f + 0.08f * steepFade, swellBand);   // 波谷略压暗 / 波峰提亮
     water = lerp(water, float3(0.10f, 0.40f, 0.84f), swellBand * 0.06f * steepFade); // 波峰偏青亮
     const float crestRim = smoothstep(0.78f, 0.86f, swellN) * (1.0f - smoothstep(0.08f, 0.20f, footWorld * 0.05f));
@@ -247,7 +247,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float crestTop = smoothstep(0.80f, 0.90f, swellN);
     const float crestFoam = crestTop * breakup * 0.55f;
     const float whitecap = max(streak * patch * (0.28f + 0.82f * crest), crestFoam) * smoothstep(3.2f, 6.5f, waterDepth)
-                         * lerp(0.60f, 1.0f, saturate(1.0f - (-dir.y)));
+                         * lerp(0.22f, 1.0f, saturate(1.0f - (-dir.y)));
 
     // ── 岸线白沫：靠岸浅水带 × 大块滚动噪声 → 断续舌状斑块，再叠随水深向外脉动的同心环 ──
     const float shore = 1.0f - smoothstep(0.0f, 2.6f, waterDepth);
