@@ -5,7 +5,7 @@
 //   · 多尺度涌浪色带：近/中/远三组"顺风拉长 + 横向弯曲"的方向波按像素足迹逐级交棒，
 //     Cel 硬边明暗带 + 波峰偏青 + 波峰亮青边，从岸边一直到地平线都有"海面在动"的层次
 //   · 泡沫格网：域扭曲 Voronoi 胞元边 → 细白线 + 线下一圈深蓝暗环（伟大航路标志性花纹）
-//   · 多尺度顺风白浪：近/中/远/极远四层条纹 + 涌浪波峰白冠带，稀疏白沫，仅深水
+//   · 多尺度顺风白浪：近/中两层条纹 + 沿涌浪波峰的细白冠线（等值线，线宽按 fwidth 走），稀疏白沫，仅深水
 //   · 岸线白沫：舌状斑块 + 随水深向外脉动的同心泡沫环
 //   · 小船泡沫环：由 gFrame.waterFx 给出的世界坐标画一圈随波脉动的白环
 //   · 双层滚动法线 + 风之杖式反射（保留海水本色，不整片映成浅色天空）+ 收敛型太阳高光
@@ -79,8 +79,8 @@ float WindStreak(float2 p, float t, float fu, float fv, float th, float footWorl
     const float su = dot(p, wdir);
     const float sv = dot(p, wperp);
     const float n = Fbm2(float2(su * fu - t * fu * 3.2f, sv * fv + t * 0.010f), 2);
-    const float w = 0.045f + 1.10f * footWorld * fv;
-    const float fade = 1.0f - smoothstep(0.10f, 0.30f, footWorld * fv);
+    const float w = 0.022f + 0.30f * footWorld * fv;
+    const float fade = 1.0f - smoothstep(0.055f, 0.14f, footWorld * fv);
     return smoothstep(th - w, th + w, n) * fade;
 }
 
@@ -117,7 +117,7 @@ float3 WaterFog(float3 color, float3 worldPos) {
     float e = max(dist - gFrame.fogParams.x, 0.0f) / max(gFrame.fogParams.y - gFrame.fogParams.x, 1.0f);
     float fog = 1.0f - exp(-e * e * 1.15f * gFrame.fogParams.z);
     float lowAlt = saturate(1.0f - (worldPos.y + 2.0f) * 0.07f);
-    const float3 seaHaze = lerp(gFrame.skyHorizon.rgb, float3(0.22f, 0.50f, 0.90f), 0.62f);
+    const float3 seaHaze = lerp(gFrame.skyHorizon.rgb, float3(0.22f, 0.50f, 0.90f), 0.70f);
     return lerp(color, seaHaze, saturate(fog * (0.62f + 0.52f * lowAlt)));
 }
 
@@ -177,17 +177,17 @@ float4 PSMain(VSOutput input) : SV_Target {
     // ── 深海大块色调起伏：很低的频率，打破"一块平涂蓝" ──
     const float deepRaw = Fbm2(p * 0.0042f + float2(time * 0.004f, -time * 0.002f), 2);
     const float deepVar = lerp(0.5f, deepRaw, 1.0f - smoothstep(0.05f, 0.15f, footWorld * 0.0042f));
-    water *= lerp(0.95f, 1.05f, deepVar);
+    water *= lerp(0.97f, 1.03f, deepVar);
 
     // ── 多尺度涌浪 Cel 色带：硬边明暗带缓慢滚动；边缘宽度随像素足迹略放宽，远处不闪 ──
     const float swell = SwellField(p, time, footWorld);
     const float swellN = saturate(swell * 0.5f + 0.5f);
     const float bandEdge = lerp(0.045f, 0.085f, saturate(footWorld * 0.12f));
     const float swellBand = smoothstep(0.50f - bandEdge, 0.52f + bandEdge, swellN);
-    water *= lerp(0.92f, 1.11f, swellBand);                                  // 波谷略压暗 / 波峰提亮
-    water = lerp(water, float3(0.10f, 0.40f, 0.84f), swellBand * 0.10f);     // 波峰偏青亮
+    water *= lerp(0.94f, 1.08f, swellBand);                                  // 波谷略压暗 / 波峰提亮
+    water = lerp(water, float3(0.10f, 0.40f, 0.84f), swellBand * 0.06f);     // 波峰偏青亮
     const float crestRim = smoothstep(0.78f, 0.86f, swellN) * (1.0f - smoothstep(0.08f, 0.20f, footWorld * 0.05f));
-    water = lerp(water, float3(0.30f, 0.62f, 0.95f), crestRim * 0.14f);      // 波峰顶部一条亮青边
+    water = lerp(water, float3(0.30f, 0.62f, 0.95f), crestRim * 0.08f);      // 波峰顶部一条亮青边
 
     // ── 太阳高光：只在朝向太阳的方位出现（太阳在身后时海面保持干净块面） ──
     const float3 L = gFrame.sunDirection.xyz;
@@ -204,7 +204,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     //    线宽按像素足迹走（屏幕空间恒定约 2~3 px，不再随距离变粗）；
     //    胞元小于约 20 px 时由 aaFade 整块淡出，格网不会被拉成粗白条、也不会撕裂成噪点
     const float deepMask = smoothstep(1.6f, 4.2f, waterDepth);
-    const float latticeFade = (1.0f - smoothstep(420.0f, 900.0f, viewDist)) * deepMask;
+    const float latticeFade = (1.0f - smoothstep(120.0f, 340.0f, viewDist)) * deepMask;
     float foamLattice = 0.0f;
     if (latticeFade > 0.001f) {
         const float cell = 34.0f;  // 胞元世界尺寸（米）：大环才像风之杖的泡沫圈，小格会变成蜂窝
@@ -215,29 +215,34 @@ float4 PSMain(VSOutput input) : SV_Target {
         const float2 ve = VoronoiEdge(q);
         const float aa = fwidth(ve.y);                              // 胞元边距离场的像素足迹
         const float aaFade = 1.0f - smoothstep(0.032f, 0.095f, aa); // 胞元小于约 20 px 就整块淡出
-        const float wLine = max(aa * 1.30f, 0.0045f);               // ≈ 2.6 px 细线（近处下限 0.15 m）
-        const float wDark = max(aa * 2.60f, 0.060f);                // 暗环稍宽于白线
-        // 覆盖成片出现：大尺度噪声决定格网浓淡（不是均匀铺满）
-        const float cov = smoothstep(0.38f, 0.72f, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
+        const float wLine = max(aa * 1.15f, 0.0040f);               // ≈ 2.3 px 细线（近处下限 0.14 m）
+        const float wDark = max(aa * 2.20f, 0.050f);                // 暗环稍宽于白线
+        // 浓淡变化：大尺度噪声决定格网浓淡（阈值放宽，线条基本连续、不再断成碎段）
+        const float cov = smoothstep(0.25f, 0.60f, Fbm2(p * 0.017f + float2(-time * 0.007f, 7.7f), 2));
         const float vis = latticeFade * aaFade;
         const float darkRing = (1.0f - smoothstep(0.0f, wDark, ve.y)) * vis * (0.35f + 0.65f * cov);
-        water = lerp(water, water * float3(0.74f, 0.83f, 0.94f), darkRing * 0.55f);
+        water = lerp(water, water * float3(0.74f, 0.83f, 0.94f), darkRing * 0.42f);
         const float latticeLine = 1.0f - smoothstep(0.0f, wLine, ve.y);
-        foamLattice = latticeLine * vis * (0.10f + 0.90f * cov) * 0.80f;
+        foamLattice = latticeLine * vis * (0.10f + 0.90f * cov) * 0.78f;
     }
 
-    // ── 顺风白浪：近/中/远/极远四层条纹按像素足迹逐级交棒，远处海面也有成片白沫 ──
+    // ── 顺风白浪：近/中两层条纹按像素足迹淡出（远处会糊成团的噪声斑块已弃用），
+    //    远海改由"波峰白冠线"承担：沿涌浪波峰（swellN 等值线）画一条细白线，线宽按 fwidth(swellN) 走
+    //    ≈ 2~3 px 屏幕恒定，再由沿风向的大块噪声打散成断续白冠 —— 稀疏、锐利、不发糊 ──
     const float patchN = Fbm2(p * 0.0075f + float2(time * 0.010f, -time * 0.006f), 2);
-    const float patch = smoothstep(0.46f, 0.64f, patchN);
-    float streak = WindStreak(p, time, 0.0500f, 0.2400f, 0.630f, footWorld);
-    streak = max(streak, WindStreak(p, time, 0.0210f, 0.0900f, 0.630f, footWorld) * 0.95f);
-    streak = max(streak, WindStreak(p, time, 0.0085f, 0.0340f, 0.620f, footWorld) * 0.90f);
-    streak = max(streak, WindStreak(p, time, 0.0034f, 0.0135f, 0.620f, footWorld) * 0.85f);
+    const float patch = smoothstep(0.48f, 0.66f, patchN);
+    float streak = WindStreak(p, time, 0.0500f, 0.2400f, 0.670f, footWorld);
+    streak = max(streak, WindStreak(p, time, 0.0220f, 0.0950f, 0.670f, footWorld) * 0.90f);
     const float crest = smoothstep(0.66f, 0.84f, swellN);
-    const float crestRibbon = smoothstep(0.735f, 0.775f, swellN) * (1.0f - smoothstep(0.800f, 0.845f, swellN));
-    const float crestFoam = crestRibbon * smoothstep(0.46f, 0.64f, patchN);
-    const float whitecap = max(streak * patch * (0.28f + 0.82f * crest), crestFoam * 0.60f)
-                         * smoothstep(3.2f, 6.5f, waterDepth);
+    const float2 swDir = float2(0.86f, 0.50f);
+    const float2 swPerp = float2(-0.50f, 0.86f);
+    const float suW = dot(p, swDir);
+    const float svW = dot(p, swPerp);
+    const float crestAA = fwidth(swellN);
+    const float crestLine = 1.0f - smoothstep(0.0f, max(crestAA * 1.4f, 0.004f), abs(swellN - 0.78f));
+    const float breakup = smoothstep(0.42f, 0.56f, Fbm2(float2(suW * 0.012f - time * 0.05f, svW * 0.018f), 2));
+    const float crestFoam = crestLine * breakup * 0.85f;
+    const float whitecap = max(streak * patch * (0.28f + 0.82f * crest), crestFoam) * smoothstep(3.2f, 6.5f, waterDepth);
 
     // ── 岸线白沫：靠岸浅水带 × 大块滚动噪声 → 断续舌状斑块，再叠随水深向外脉动的同心环 ──
     const float shore = 1.0f - smoothstep(0.0f, 2.6f, waterDepth);

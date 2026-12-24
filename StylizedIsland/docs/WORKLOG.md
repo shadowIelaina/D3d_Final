@@ -578,12 +578,33 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **可调参数速查（M5a 远景海面）**
 | 想改什么 | 位置 |
 |---|---|
-| 远海明暗带强弱 / 颜色 | `Water.hlsl` 的 `lerp(0.92,1.11,swellBand)`、`lerp(→(0.10,0.40,0.84), 0.10)`、`crestRim*0.14` |
+| 远海明暗带强弱 / 颜色 | `Water.hlsl` 的 `lerp(0.94,1.08,swellBand)`、`lerp(→(0.10,0.40,0.84), 0.06)`、`crestRim*0.08`（19:05 实机复核后回调，见下） |
 | 交棒距离（近/中/远波长） | `SwellField` 的 `wNear/wMid/wFar` 三行 `footWorld * 0.105/0.034/0.0135`（数字越大交棒越早） |
-| 远海白沫多少 | 四层 `WindStreak` 的 `th`（0.63/0.63/0.62/0.62，越小越多）与 `crestFoam * 0.60` |
-| 远海蓝度 / 海天分界 | `WaterFog` 的 `1.15`（雾强）、`seaHaze` 的 `lerp(…, 0.62)` |
+| 远海白沫多少 | 近/中两层 `WindStreak` 的 `th`（0.67/0.67）与波峰白冠线 `crestFoam = crestLine * breakup * 0.85`（`crestLine` 等值线在 `swellN = 0.78`，`breakup` 阈值 0.42/0.56） |
+| 远海蓝度 / 海天分界 | `WaterFog` 的 `1.15`（雾强）、`seaHaze` 的 `lerp(…, 0.70)` |
 | 掠射角发白程度 | `seaRefl = lerp(base*1.18, skyRefl, 0.34)` 与 `reflectivity * 0.58` |
-| 格网最远可见 | `latticeFade` 的 `smoothstep(420, 900, viewDist)` |
+| 格网最远可见 / 浓淡 | `latticeFade` 的 `smoothstep(120, 340, viewDist)`、`cov` 的 0.25/0.60、`darkRing * 0.42`、`foamLattice * 0.78` |
+
+### M5a 远景海面复核：实机截图后的回调（19:05）
+
+**用户 19:00 两张实机截图（18:56 默认 400 m / 15.5°、18:57 俯角 29° 拉近）**：远海不再平涂、地平线干净，但出现 3 个新问题：
+1. **泡沫格网变成"碎冰/龟裂玻璃"**：`latticeFade` 放宽到 420~900 m 后整屏都是白色多边形网，且 `cov`（0.38~0.72）把线条打成一段段虚线、`darkRing` 偏重 —— 比 M4.5 的"近景点缀"抢戏太多；
+2. **中远海出现大片浅色糊斑（smear）**：把 `WindStreak` 的阈值边宽改成 `w = 0.045 + 1.10*foot*fv` 后，远处足迹一大，`smoothstep(th-w, th+w, n)` 对均值附近的大片噪声给出 0.1~0.2 的白色，叠上 `patch` 遮罩就是成片的浅蓝糊斑；波峰白冠带 `crestRibbon`（`swellN` 0.735~0.845 的宽带 × 白色 0.60）在远波（λ≈470 m）上是十几米宽的浅色带，进一步发糊；
+3. **涌浪明暗带对比偏强**：`0.92~1.11` + 偏青 0.10 + 亮青边 0.14 叠出"深海军蓝波谷 vs 亮蓝波峰"，俯视时像云影/水坑而不是波浪。
+
+**离线消融（`%TEMP%\si_farwater_sim.py`）**：分别关掉白浪 / 只留白冠带 / 只留条纹，确认糊斑 100% 来自远处 `WindStreak` 层的宽阈值（值噪声梯度小 → 阈值区域成大块软斑）；`nostreak` 变体（只留涌浪带 + 波峰白冠线）画面最干净。
+
+**回调（`shaders/Water.hlsl`）**
+| 项 | 18:50 版 | 19:05 版 |
+|---|---|---|
+| 格网 | 淡出 420~900 m、`cov` 0.38~0.72、`darkRing*0.55`、`wLine 1.30/0.0045`、`wDark 2.60/0.060` | 淡出 **120~340 m**（回到近景点缀，M4.5 手感）；`cov` 0.25~0.60（线条连续不断成虚线）；`wLine 1.15/0.0040`、`wDark 2.20/0.050`、`darkRing*0.42`、`foamLattice*0.78` |
+| 白浪 | 四层 `WindStreak`（0.24/0.09/0.034/0.0135），`w = 0.045+1.10*foot*fv`，`fade` 0.10~0.30 | **只留近/中两层**（0.24/0.095，`th 0.67`），`w = 0.022+0.30*foot*fv`（保持锐利），`fade` 0.055~0.14（足迹一大就整层退场，不糊） |
+| 波峰白沫 | 宽带 `crestRibbon` × patch × 0.60 | 改为**波峰白冠线**：`crestLine = 1 - smoothstep(0, max(fwidth(swellN)*1.4, 0.004), |swellN-0.78|)` —— 沿涌浪波峰的细白线、线宽屏幕恒定 ≈2~3 px；`breakup = smoothstep(0.42,0.56, Fbm2(su*0.012 - 0.05t, sv*0.018))` 打散成断续白冠；`crestFoam = crestLine * breakup * 0.85` |
+| 涌浪色带 | `lerp(0.92,1.11)`、偏青 0.10、亮青边 0.14、`deepVar` ±5% | `lerp(0.94,1.08)`、偏青 0.06、亮青边 0.08、`deepVar` ±3% |
+| 海雾 | `seaHaze` 混合 0.62 | 0.70（远海再蓝一点，地平线更干净） |
+
+**预览**：`docs/assets/preview_m5a_farwater.png` 已替换为 19:05 版（远海 = 干净波浪带 + 稀疏锐利白冠点线，无糊斑；近场格网为预览脚本的 `aa = foot/cell` 近似，实机为连续细线）。
+**验证**：DXC `Water.hlsl` 2 入口 × 2 通过；Release exit 0；`bin/shaders/Water.hlsl` 已同步（19:06）。待实机复测。
 
 ### 下一步（M5b）
 TAA（Halton 抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）→ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）→ 地形细节法线；随后 M6 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数）。
