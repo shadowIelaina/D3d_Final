@@ -22,10 +22,11 @@ public:
     bool DebugLayerEnabled() const { return m_debugEnabled; }
     bool TearingSupported() const { return m_tearingSupported; }
 
-    // 引擎支持的最高着色器模型（决定 DXC 目标 profile：6_6 或降级 6_0）
+    // 引擎支持的最高着色器模型；VsProfile()/PsProfile() 给出实际 DXC 目标 profile（如 vs_6_5 / ps_6_5）。
+    // 注意：profile 不能高于设备最高 SM，否则 CreateGraphicsPipelineState 会返回 E_INVALIDARG。
     D3D_SHADER_MODEL MaxShaderModel() const { return m_maxShaderModel; }
-    const wchar_t* VsProfile() const { return m_maxShaderModel >= D3D_SHADER_MODEL_6_6 ? L"vs_6_6" : L"vs_6_0"; }
-    const wchar_t* PsProfile() const { return m_maxShaderModel >= D3D_SHADER_MODEL_6_6 ? L"ps_6_6" : L"ps_6_0"; }
+    const wchar_t* VsProfile() const { return m_vsProfile.c_str(); }
+    const wchar_t* PsProfile() const { return m_psProfile.c_str(); }
 
     // 设备是否已丢失（每个 Present / Execute 后检查）
     void CheckDeviceRemoved() const;
@@ -42,6 +43,8 @@ private:
     bool m_debugEnabled = false;
     bool m_tearingSupported = false;
     D3D_SHADER_MODEL m_maxShaderModel = D3D_SHADER_MODEL_6_0;
+    std::wstring m_vsProfile = L"vs_6_0";
+    std::wstring m_psProfile = L"ps_6_0";
 };
 
 }  // namespace si

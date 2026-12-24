@@ -17,8 +17,8 @@ void WaterPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORM
     m_rootSignature = builder.Build(device, L"WaterRootSignature",
                                     D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
 
-    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"Water.hlsl", L"VSMain", L"vs_6_6");
-    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"Water.hlsl", L"PSMain", L"ps_6_6");
+    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"Water.hlsl", L"VSMain", compiler.VsProfile());
+    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"Water.hlsl", L"PSMain", compiler.PsProfile());
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = m_rootSignature.Get();

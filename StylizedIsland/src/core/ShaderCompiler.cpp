@@ -39,6 +39,11 @@ void ShaderCompiler::Destroy() {
     m_utils.Reset();
 }
 
+void ShaderCompiler::SetDeviceProfiles(const wchar_t* vsProfile, const wchar_t* psProfile) {
+    if (vsProfile) m_vsProfile = vsProfile;
+    if (psProfile) m_psProfile = psProfile;
+}
+
 ComPtr<IDxcBlob> ShaderCompiler::Compile(const std::wstring& relativePath, const wchar_t* entry,
                                          const wchar_t* target, const std::vector<std::wstring>& defines) {
     const std::filesystem::path fullPath = std::filesystem::path(m_root) / relativePath;
@@ -58,10 +63,19 @@ ComPtr<IDxcBlob> ShaderCompiler::Compile(const std::wstring& relativePath, const
     defineStorage.reserve(defines.size());
     for (const std::wstring& d : defines) defineStorage.push_back(d);
 
+    // 对齐设备能力：无论调用方写 vs_6_6 还是 vs_6_5，vs_/ps_ 一律落到设备实际支持的 profile，
+    // 避免高于设备最高 SM 的 DXIL 让 CreateGraphicsPipelineState 返回 E_INVALIDARG。
+    std::wstring resolvedTarget = target ? target : L"";
+    if (resolvedTarget.rfind(L"vs_", 0) == 0) {
+        resolvedTarget = m_vsProfile;
+    } else if (resolvedTarget.rfind(L"ps_", 0) == 0) {
+        resolvedTarget = m_psProfile;
+    }
+
     std::vector<LPCWSTR> args;
     args.reserve(10 + defineStorage.size());
     args.push_back(L"-T");
-    args.push_back(target);
+    args.push_back(resolvedTarget.c_str());
     args.push_back(L"-E");
     args.push_back(entry);
     args.push_back(L"-I");

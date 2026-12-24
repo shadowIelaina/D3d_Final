@@ -36,8 +36,8 @@ void CloudPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORM
     m_rootSignature = builder.Build(device, L"CloudRootSignature",
                                     D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
 
-    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"CloudBillboard.hlsl", L"VSMain", L"vs_6_6");
-    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"CloudBillboard.hlsl", L"PSMain", L"ps_6_6");
+    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"CloudBillboard.hlsl", L"VSMain", compiler.VsProfile());
+    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"CloudBillboard.hlsl", L"PSMain", compiler.PsProfile());
 
     // 与 CloudVertex 布局一一对应（32 字节）
     D3D12_INPUT_ELEMENT_DESC layout[] = {

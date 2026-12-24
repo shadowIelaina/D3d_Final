@@ -47,7 +47,7 @@ popd
 if not "%CODE%"=="0" (
     echo.
     echo [WARN] StylizedIsland exited with code %CODE%. Log tail:
-    type "%PROJ%\bin\island.log" 2>nul
+    type "%PROJ%\island.log" 2>nul
     pause
 )
 exit /b %CODE%

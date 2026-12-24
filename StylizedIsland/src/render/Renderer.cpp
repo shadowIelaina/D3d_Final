@@ -61,6 +61,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
 void Renderer::CreateDeviceSide() {
     m_device.Create();
+    // 着色器目标 profile 必须跟随设备能力（如 SM 6.5 的设备不能跑 6.6 DXIL）
+    m_compiler.SetDeviceProfiles(m_device.VsProfile(), m_device.PsProfile());
     m_queue.Create(m_device.Get());
     m_uploader.Create(m_device, m_queue);
 }
@@ -204,6 +206,7 @@ void Renderer::HandleDeviceLost() {
         m_device.Destroy();
 
         m_device.Create();
+        m_compiler.SetDeviceProfiles(m_device.VsProfile(), m_device.PsProfile());
         m_queue.Create(m_device.Get());
         m_uploader.Create(m_device, m_queue);
         CreateSwapChainSide();

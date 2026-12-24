@@ -17,7 +17,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 
 注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
 
 启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。
-日志在 `bin\island.log`（共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
+日志在进程启动目录的 `island.log`（一键启动脚本下是 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时是 `bin\island.log`；共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
 
 ---
 
@@ -30,6 +30,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 
 | 着色器 | **运行时用 DXC 编译**（`src/core/ShaderCompiler.cpp`），改 `.hlsl` 不用重编 C++，但必须同步到 `bin\shaders\`（build.ps1 / 后期生成事件会自动拷） |
 | DXC 依赖 | 链接 `dxcompiler.lib`；`build.ps1` 会把 SDK 的 `dxcompiler.dll` / `dxil.dll` 拷到 `bin\` |
 | 本机 SDK 命名 | SDK 10.0.26100 的枚举是 `D3D_FEATURE_LEVEL_12_2`、`D3D_SHADER_MODEL_6_6`（**没有** `D3D12_` 前缀），别改回书上的写法 |
+| 新 Pass 着色器 `CreateGraphicsPipelineState` 返回 `0x80070057 E_INVALIDARG` | 多半是把 profile 硬编码成了 `vs_6_6`/`ps_6_6`，而设备最高 SM 只有 6.5（如 RTX 3060 Laptop）→ DXIL 版本高于设备支持。统一用 `compiler.VsProfile()` / `compiler.PsProfile()`（来自 `Device::VsProfile()/PsProfile()`，会随设备能力取 `6_0`~`6_6`）；`ShaderCompiler::Compile` 也会自动把 `vs_*`/`ps_*` 对齐到设备 profile |
 | 调试层 | 本机无 `d3d12SDKLayers.dll`，代码里是容错降级（日志 WARN），不要当成 bug |
 | 数学库 | 只用系统自带 `DirectXMath`（视为系统库），不引第三方 |
 | 禁止 | DirectXTK / ImGui / d3dx12.h / D3D12MA / 任何 NuGet 包 / 下载外部模型贴图 |
@@ -133,7 +134,7 @@ core  ←─ render ←─ passes
    （`build.ps1` 是同一套流程的封装；本机没装 cmake，所以 MSBuild 是强制验证通道。）
 2. **实机截图**：`Shell` 一旦结束就会杀掉子进程，所以"启动 + 截图"必须写在**同一次**命令里，
    仓库外的临时脚本 `si_capture.ps1 -Exe <exe> -Out <png> -WaitSeconds 8` 就是干这个的，它会顺带打印日志尾。
-3. **看日志**：`bin\island.log` 里确认没有 `ERROR`；`WARN` 只允许"调试层不可用"这一条。
+3. **看日志**：`StylizedIsland\island.log`（或 `bin\island.log`）里确认没有 `ERROR`；`WARN` 只允许"调试层不可用"这一条。
 4. **看 HUD**：GPU 总计与各 Pass 耗时、TRI/DC、FPS 是否在预算内（目标 <600k 三角、<150 DC、1080p 60fps）。
 5. **截图存放**：`docs/screenshots/Mx_<主题>.png`，并在 `docs/WORKLOG.md` 追加一节（做了什么 / 怎么验证 / 踩了什么坑）。
 
@@ -190,7 +191,7 @@ core  ←─ render ←─ passes
 
 ## 10. 资源与归档
 
-- 仓库外的参考代码与旧课程项目（IslandTycoon + `d3d12book_2ed-main`）已归档在工作区
-  `_resources/legacy_island_tycoon/`，**与本工程无代码复用**，不参与构建，也不要 `#include` 里面的头文件。
+- 仓库外的参考代码与旧课程项目（IslandTycoon + `d3d12book_2ed-main`）已归档在 `D3d12小组作业\资源\`
+  下的 `legacy_island_tycoon/`（与仓库同级，不在仓库内），**与本工程无代码复用**，不参与构建，也不要 `#include` 里面的头文件。
 - 本工程的一切运行时数据（高度场、splat、Ramp、网格）都在启动时由代码生成；
   `bin/` 与 `obj/` 已被 `.gitignore` 排除，仓库里只提交源码、着色器、脚本与截图。

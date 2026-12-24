@@ -1,6 +1,6 @@
 # StylizedIsland（风之屿）
 
-原生 **D3D12 + SM 6.6 / DXC** 从零手写的程序化海岛 Demo，画风明确对标《原神》的二次元风格化渲染
+原生 **D3D12 + SM 6.x / DXC** 从零手写的程序化海岛 Demo，画风明确对标《原神》的二次元风格化渲染
 （明快高饱和色板、Cel 色阶 + 收敛高光块、冷蓝紫阴影、暖色边缘光、蓬松卡通云、清澈分层海水、克制细描边）。
 
 - **零第三方依赖**：仅 Win32 + D3D12 + DXGI 1.6 + DXC；数学用系统自带的 DirectXMath；
@@ -34,7 +34,7 @@
 | Windows | 10 2004+ / 11（需要 DXGI 1.6 Flip、Feature Level 12_2） |
 | Visual Studio | 2022（MSVC v143，C++20） |
 | Windows SDK | 10.0.26100（自带 `dxcompiler.dll` / `dxil.dll` / `dxcapi.h`） |
-| GPU | 支持 D3D12 FL 12_2（实测 RTX 4060 Laptop，最高着色器模型 6.6） |
+| GPU | 支持 D3D12 FL 12_2（实测 RTX 4060 Laptop 最高 SM 6.6、RTX 3060 Laptop 最高 SM 6.5；DXC 目标 profile 按设备实际 SM 自动取 `6_0`~`6_6`，不会硬编码 `6_6`） |
 | CMake | 可选（没有 cmake 时走 MSBuild 通道） |
 
 ## 3. 编译与运行
@@ -61,7 +61,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-产物 `bin\StylizedIsland.exe`，运行日志 `bin\island.log`（共享模式打开，运行中也能读）。
+产物 `bin\StylizedIsland.exe`，运行日志 `island.log` 写在进程启动目录（用一键启动脚本时在 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时在 `bin\island.log`；共享模式打开，运行中也能读）。
 着色器是**运行时编译**：从 exe 同级的 `shaders\` 读取 `.hlsl`，改完着色器重启即可，不必重新编译 C++。
 
 ## 4. 操作
@@ -132,7 +132,7 @@ StylizedIsland/
 ## 8. 仓库边界
 
 本仓库**只包含 StylizedIsland**。旧的课程项目（IslandTycoon + `d3d12book_2ed-main` 框架）与本工程
-**没有任何代码复用**，已整体归档到工作区的 `_resources/legacy_island_tycoon/`，不参与本仓库构建。
+**没有任何代码复用**，已整体归档到 `D3d12小组作业\资源\` 下的 `legacy_island_tycoon/`（仓库外，不参与本仓库构建）。
 两者唯一的共同点只是同一台机器上的 Windows SDK / DXC 工具链。
 
 ## 9. 上传到 GitHub

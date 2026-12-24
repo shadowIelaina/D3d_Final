@@ -156,3 +156,19 @@
 植被：树干 6~8 边 + 3~5 颗 icosphere 树冠合并、草簇 3 扇叶交叉、灌木/岩石 Instanced + 风场顶点动画（接入 `windParams`），
 按 chunk 距离剔除；地形细节法线可在 M3 一并补。
 
+### 热修复（同日）：SM 6.6 硬编码导致 RTX 3060 上 PSO 创建失败
+**现象**：双击 `一键启动StylizedIsland.bat` 后弹窗
+`CreateGraphicsPipelineState(Shadow) 失败: hr=0x80070057 (E_INVALIDARG) [行 94]`。
+**排查**：`StylizedIsland/island.log` 记录适配器 RTX 3060 Laptop、`最高SM=6.5`；而除 HUD 外所有 Pass 都把 profile 硬编码成
+`vs_6_6`/`ps_6_6`（`Device::VsProfile()/PsProfile()` 本来只给 HUD 用了）。DXIL 目标 SM 高于设备最高支持时，
+`CreateGraphicsPipelineState` 返回 `E_INVALIDARG`，首个建 PSO 的 ShadowPass 先报错。
+**修复**：
+- `Device` 缓存实际 profile 字符串（`vs_6_<minor>` / `ps_6_<minor>`，minor = min(设备最高 SM, 6)），并写入启动日志。
+- `ShaderCompiler` 增加 `SetDeviceProfiles()` / `VsProfile()` / `PsProfile()`；`Renderer::CreateDeviceSide` 与
+  `HandleDeviceLost` 在设备创建后同步 profile；`Compile` 对 `vs_*` / `ps_*` 目标自动对齐设备 profile（防以后新增 Pass 再踩坑）。
+- ShadowPass / SkyPass / TerrainPass / WaterPass / CloudPass 全部改用 `compiler.VsProfile()/PsProfile()`。
+- `一键启动StylizedIsland.bat` 失败时回显的日志路径修正为 `StylizedIsland\island.log`（日志写在进程启动目录）。
+- 旧工程归档已移出仓库到 `D3d12小组作业\资源\`（`legacy_island_tycoon/`、`legacy_d3d12book_full/`、`AI协作包_可清理/`），
+  根 `.gitignore` 去掉 `_resources/` 规则。
+**验证**：Release 重新编译通过；DXC 用 `vs_6_5/ps_6_5`（以及 `6_0`）复核全部着色器入口；实机画面待用户确认。
+

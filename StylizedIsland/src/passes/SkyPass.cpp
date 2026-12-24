@@ -11,8 +11,8 @@ void SkyPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMAT
     builder.AddRootCbv(0, D3D12_SHADER_VISIBILITY_ALL);
     m_rootSignature = builder.Build(device, L"SkyRootSignature", D3D12_ROOT_SIGNATURE_FLAG_NONE);
 
-    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"Sky.hlsl", L"VSMain", L"vs_6_6");
-    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"Sky.hlsl", L"PSMain", L"ps_6_6");
+    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"Sky.hlsl", L"VSMain", compiler.VsProfile());
+    ComPtr<IDxcBlob> psBlob = compiler.Compile(L"Sky.hlsl", L"PSMain", compiler.PsProfile());
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = m_rootSignature.Get();

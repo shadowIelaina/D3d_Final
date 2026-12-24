@@ -1,5 +1,7 @@
 ﻿#include "core/Device.h"
 
+#include <algorithm>
+
 #include "core/Log.h"
 
 namespace si {
@@ -25,10 +27,16 @@ void Device::Create() {
     }
     m_maxShaderModel = sm.HighestShaderModel;
 
-    LogInfo("适配器: %ls, 调试层=%s, 撕裂=%s, 最高SM=%d.%d",
+    // DXC 目标 profile 不能高于设备支持的最高 SM（如 RTX 30 系最高 6.5，用 6.6 编出的 DXIL 建 PSO 会 E_INVALIDARG）
+    const unsigned minor = std::min<unsigned>((static_cast<unsigned>(m_maxShaderModel) >> 4) & 0xF, 6u);
+    m_vsProfile = L"vs_6_" + std::to_wstring(minor);
+    m_psProfile = L"ps_6_" + std::to_wstring(minor);
+
+    LogInfo("适配器: %ls, 调试层=%s, 撕裂=%s, 最高SM=%d.%d (profile %ls / %ls)",
             m_adapterName.c_str(), m_debugEnabled ? "开" : "关（SDK 组件缺失，已降级）",
             m_tearingSupported ? "支持" : "不支持",
-            (m_maxShaderModel >> 4) & 0xF, m_maxShaderModel & 0xF);
+            (m_maxShaderModel >> 4) & 0xF, m_maxShaderModel & 0xF,
+            m_vsProfile.c_str(), m_psProfile.c_str());
 }
 
 void Device::Destroy() {

@@ -62,7 +62,7 @@ void ShadowPass::Create(ID3D12Device* device, ShaderCompiler& compiler, Descript
     m_rootSignature = builder.Build(device, L"ShadowRootSignature",
                                     D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
 
-    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"ShadowDepth.hlsl", L"VSMain", L"vs_6_6");
+    ComPtr<IDxcBlob> vsBlob = compiler.Compile(L"ShadowDepth.hlsl", L"VSMain", compiler.VsProfile());
 
     D3D12_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
