@@ -41,20 +41,22 @@ float4 PSMain(PSInput input) : SV_Target {
     const float time = gFrame.cameraPosition.w;
     const float2 flow = float2(input.seed * 13.7f, input.seed * 7.1f) + float2(time * 0.010f, 0.0f);
 
-    // 轮廓：横向椭圆 + 两层噪声扰动
+    // 轮廓：横向椭圆 + 两层噪声扰动（基础半径比 quad 小一圈，边缘留出余量）
     const float2 nq = q * float2(1.0f, 1.28f);
     const float r = length(nq);
     const float n = Fbm2(q * 1.55f + flow, 4);
     const float n2 = Fbm2(q * 3.20f + flow * 1.7f + float2(3.1f, 9.2f), 2);
-    const float shape = 1.0f - r - 0.26f + n * 0.72f + n2 * 0.16f;
-    // 边缘收得更硬，得到赛璐璐式清晰云朵轮廓
-    const float alpha = smoothstep(0.00f, 0.11f, shape);
+    const float shape = 0.90f - r + (n - 0.5f) * 0.62f + (n2 - 0.5f) * 0.16f;
+    float alpha = smoothstep(0.00f, 0.10f, shape);
+    // 边界保护：靠近 quad 四边强制淡出到 0，避免云块被矩形裁出直边
+    const float border = 1.0f - smoothstep(0.80f, 0.97f, max(abs(q.x), abs(q.y)));
+    alpha *= border;
     if (alpha < 0.004f) discard;
 
     // 两色分层：底淡蓝紫、顶亮白；噪声错开交界，交界也用窄 smoothstep 保持硬边
     const float hl = q.y * 0.52f + 0.5f + (n2 - 0.5f) * 0.42f + (n - 0.5f) * 0.18f;
     const float lit = smoothstep(0.45f, 0.51f, hl);
-    const float3 cBot = float3(0.70f, 0.79f, 0.95f);
+    const float3 cBot = float3(0.68f, 0.78f, 0.95f);
     const float3 cTop = float3(1.0f, 0.995f, 0.985f);
     float3 col = lerp(cBot, cTop, lit);
 
