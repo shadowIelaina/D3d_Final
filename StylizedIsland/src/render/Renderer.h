@@ -1,8 +1,9 @@
 #pragma once
 // 渲染器：持有全部 GPU 资源，编排每帧 Pass，并负责设备丢失后的整体重建。
-// M4 内容：CSM 阴影(地形+植被+道具) → 天空(云穹) → 地形(水下焦散)
+// M5 内容：CSM 阴影(地形+植被+道具) → 天空(云穹) → 地形(水下焦散)
 //          → 植被(树/灌木/草/岩，实例化+风场) → 道具(地标/建筑/小帆船 + 接触阴影 + 细描边)
-//          → 海水 → 云团 → HUD
+//          → 海水 → 云团（以上全部画到 HDR 场景缓冲 RGBA16F）
+//          → SSAO(半分辨率) → Bloom(4 级金字塔) → 合成 + ACES 色调映射 → HUD
 #include <string>
 
 #include "core/CommandQueue.h"
@@ -14,6 +15,7 @@
 #include "core/SwapChain.h"
 #include "core/Uploader.h"
 #include "passes/CloudPass.h"
+#include "passes/PostPass.h"
 #include "passes/PropPass.h"
 #include "passes/ShadowPass.h"
 #include "passes/SkyPass.h"
@@ -64,6 +66,10 @@ public:
     bool Vsync() const { return m_vsync; }
     void ToggleOutline() { m_outlineVisible = !m_outlineVisible; }
     bool OutlineVisible() const { return m_outlineVisible; }
+    void ToggleBloom() { m_bloomEnabled = !m_bloomEnabled; }
+    bool BloomEnabled() const { return m_bloomEnabled; }
+    void ToggleSsao() { m_ssaoEnabled = !m_ssaoEnabled; }
+    bool SsaoEnabled() const { return m_ssaoEnabled; }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -93,6 +99,8 @@ private:
     bool m_vsync = true;
     bool m_hudVisible = true;
     bool m_outlineVisible = true;
+    bool m_bloomEnabled = true;
+    bool m_ssaoEnabled = true;
     uint64_t m_frameCounter = 0;
     bool m_terrainGenerated = false;
     bool m_vegetationGenerated = false;
@@ -123,6 +131,7 @@ private:
     PropPass m_propPass;
     WaterPass m_waterPass;
     CloudPass m_cloudPass;
+    PostPass m_postPass;
     uint32_t m_srvTableBase = 0;   // 连续 4 张 SRV 的起始索引：splat / ramp / shadow / depth
     uint32_t m_depthSrvIndex = 0;  // 主深度 SRV（= m_srvTableBase + 3）
 

@@ -118,18 +118,22 @@ void Renderer::CreateSceneResources() {
     m_vegetation.CreateGpu(m_device.Get(), m_uploader);
     m_props.CreateGpu(m_device.Get(), m_uploader);
 
-    m_skyPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
-    m_terrainPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
-    m_vegetationPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
-    m_propPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
-    m_waterPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
-    m_cloudPass.Create(m_device.Get(), m_compiler, m_swapChain.Format());
+    m_skyPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_terrainPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_vegetationPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_propPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_waterPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_cloudPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+
+    // M5 后处理：HDR 场景目标 + SSAO + Bloom 金字塔 + ACES 合成（合成输出到后台缓冲格式）
+    m_postPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_width, m_height, m_swapChain.Format());
 
     CreateDepthTarget();
 }
 
 void Renderer::DestroySceneResources(bool waitForGpu) {
     if (waitForGpu && m_queue.Get()) m_queue.Flush();
+    m_postPass.Destroy();
     m_cloudPass.Destroy();
     m_waterPass.Destroy();
     m_propPass.Destroy();
@@ -224,6 +228,7 @@ void Renderer::Resize(uint32_t width, uint32_t height) {
     m_swapChain.Resize(width, height);
     DestroyDepthTarget();
     CreateDepthTarget();
+    m_postPass.Resize(width, height);   // HDR 场景缓冲 / SSAO / Bloom 全部按新尺寸重建
     m_frameCounter = 0;
     LogInfo("Renderer::Resize -> %ux%u", width, height);
 }
@@ -358,6 +363,9 @@ void Renderer::Frame(const FrameContext& ctx) {
             pfc.waterFx = XMFLOAT4(boat.position.x, boat.position.z, 2.55f * boat.scale, 1.0f);
         }
 
+        // M5 后处理参数：Bloom 强度 / 曝光 / SSAO 强度 / SSAO 半径倍率（关闭时把强度置 0，链路照常跑以便 A/B 对比）
+        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.32f : 0.0f, 0.92f, m_ssaoEnabled ? 0.80f : 0.0f, 1.0f);
+
         m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
                             pfc);
     }
@@ -366,7 +374,8 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     const uint32_t backBufferIndex = m_swapChain.CurrentBackBufferIndex();
     ID3D12Resource* backBuffer = m_swapChain.BackBuffer(backBufferIndex);
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_swapChain.Rtv(backBufferIndex);
+    const D3D12_CPU_DESCRIPTOR_HANDLE backRtv = m_swapChain.Rtv(backBufferIndex);
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_postPass.SceneRtv();   // 场景全部画到 HDR 中间目标
     const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_dsvHeap.Cpu(0);
 
     {
@@ -428,8 +437,38 @@ void Renderer::Frame(const FrameContext& ctx) {
     }
     m_profiler.EndPass(list, frameIndex, 6);
 
-    // ── Pass 7：HUD ──
-    m_profiler.BeginPass(list, frameIndex, 7, "HUD");
+    // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（SSAO 采样深度重建世界点/法线）
+    {
+        D3D12_RESOURCE_BARRIER depthToSrv = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        list->ResourceBarrier(1, &depthToSrv);
+    }
+
+    // ── Pass 7：SSAO（半分辨率 AO + 深度双边模糊） ──
+    m_profiler.BeginPass(list, frameIndex, 7, "SSAO");
+    m_postPass.RenderSsao(list, cbAddr, m_srvHeap, m_depthSrvIndex);
+    m_profiler.EndPass(list, frameIndex, 7);
+
+    // ── Pass 8：Bloom 金字塔（亮部预过滤 → 1/4、1/8、1/16 降采样 → 逐级上采样累加） ──
+    m_profiler.BeginPass(list, frameIndex, 8, "BLOOM");
+    m_postPass.RenderBloom(list, cbAddr, m_srvHeap);
+    m_profiler.EndPass(list, frameIndex, 8);
+
+    // ── Pass 9：合成（scene × SSAO + Bloom → ACES）→ 后台缓冲 ──
+    m_profiler.BeginPass(list, frameIndex, 9, "POST");
+    m_postPass.RenderComposite(list, cbAddr, m_srvHeap, backRtv, m_width, m_height);
+    m_postPass.RestoreTargets(list);   // 自持 RT 切回 RENDER_TARGET，供下一帧写入
+    m_profiler.EndPass(list, frameIndex, 9);
+
+    // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（下一帧地形要清深度）
+    {
+        D3D12_RESOURCE_BARRIER depthToWrite = MakeTransition(
+            m_depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        list->ResourceBarrier(1, &depthToWrite);
+    }
+
+    // ── Pass 10：HUD（直接画在已色调映射的后台缓冲上，不经 HDR/Bloom） ──
+    m_profiler.BeginPass(list, frameIndex, 10, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -437,7 +476,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
     }
-    m_profiler.EndPass(list, frameIndex, 7);
+    m_profiler.EndPass(list, frameIndex, 10);
 
     // ── 提交 ──
     D3D12_RESOURCE_BARRIER toPresent =
@@ -458,7 +497,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M4 PROPS & LANDMARKS";
+    m_hudData.title = "STYLIZED ISLAND  /  M5 POST FX (SSAO + BLOOM + ACES)";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -493,9 +532,10 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t propTris = m_props.TriangleCount();
     const uint32_t propExtraTris = m_props.OutlineTriangleCount() + m_props.ContactTriangleCount();
     const uint32_t cloudTris = 7u * 2u;
+    const uint32_t postTris = 10u;   // SSAO×2 + Bloom×7（预过滤 1 + 降采样 3 + 上采样 3）+ 合成 1，全屏三角形各 1
     const uint32_t hudTris = m_hud.VertexCount() / 3;
     // DrawCall：阴影(地形 3 + 植被投影 3×Ns + 道具 3×M) + 天空 1 + 地形 1 + 植被 N + 道具(接触 1 + 主体 M + 描边 K)
-    //           + 水面 1 + 云团 1 + HUD 1；草不投影（见 VegetationPass::RenderShadow），Ns 不含草
+    //           + 水面 1 + 云团 1 + 后处理 10（SSAO 2 + Bloom 7 + 合成 1）+ HUD 1；草不投影（见 VegetationPass::RenderShadow），Ns 不含草
     uint32_t vegKinds = 0;
     uint32_t vegShadowKinds = 0;
     for (uint32_t k = 0; k < Vegetation::kKindCount; ++k) {
@@ -508,11 +548,15 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t propMeshes = m_props.ActiveMeshCount();
     const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
-                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + 1u;
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + 10u + 1u;
     std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
-                  terrainTris + vegTris + propTris + propExtraTris + cloudTris + hudTris, terrainTris, vegTris,
-                  propTris, dcCount);
+                  terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
+                  vegTris, propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+
+    std::snprintf(buf, sizeof(buf), "POST : SSAO %s  BLOOM %s  ACES  HDR16F", m_ssaoEnabled ? "ON" : "OFF",
+                  m_bloomEnabled ? "ON" : "OFF");
+    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
                   m_vegetation.InstanceCount(VegKind::Tree), m_vegetation.InstanceCount(VegKind::Bush),
@@ -533,7 +577,7 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     m_hudData.lines.push_back({"RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP", 0xFF8FA8C0u});
     m_hudData.lines.push_back({"ARROWS SUN / 1-2-3 MORN-NOON-DUSK / R RESET", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / ESC QUIT", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / ESC", 0xFF8FA8C0u});
 }
 
 }  // namespace si

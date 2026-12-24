@@ -508,5 +508,45 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 | 道具整体比例 | `Props.cpp::Place` 的 `kS` 与各 `placeAt` 的 scale |
 | 木桥亮度 | `bake_props.py` 的 `PROP_GAIN["small_bridge"]` |
 
-### 下一步（M5）
-HDR 中间缓冲 → SSAO → 描边（全场景）→ Bloom（顺带风之杖 HD 式柔光）→ TAA → ACES；色板切线性；地形细节法线。
+### M5a 后处理基础：HDR 场景缓冲 + SSAO + Bloom + ACES（18:20）
+
+**目标**：在保住 M1~M4.5 已调好色板的前提下，给画面加风之杖 HD 式柔光（Bloom）与高光滚降（ACES），并补上接触级环境遮蔽（SSAO）。拆成两步：M5a 做 HDR + SSAO + Bloom + ACES，M5b 留 TAA + 全屏描边 + 地形细节法线。
+
+**链路（`PostPass` + `shaders/Post.hlsl`，Pass 7~9）**
+| Pass | 入口 | 输入 → 输出 | 做法 |
+|---|---|---|---|
+| 7 SSAO | `PSSsao` + `PSSsaoBlur` | 主深度 → 半分辨率 R8 两张 | 由深度重建世界点、`cross(ddy, ddx)` 求法线（放在天空早退之前保证统一控制流）；世界半径 `clamp(distCam*0.006,1,4)*postParams.w`；12 采样黄金角半球 + 交错梯度噪声旋转（静态、不随帧闪）；视距 550~950 m 淡出；3×3 深度双边模糊（权重 `1/(1+|Δ视距|*0.6)`） |
+| 8 BLOOM | `PSBloomPrefilter` → `PSBloomDown` ×3 → `PSBloomUp` ×3 | 场景 HDR → bloom0（1/2）→ 1/4 → 1/8 → 1/16 → 逐级加法累加回 bloom0 | 软膝阈值 0.80 / 膝宽 0.16；4-tap 盒式降采样；3×3 tent 上采样 + `ONE/ONE` 加法混合（保留本级内容） |
+| 9 POST | `PSTonemap` | scene + bloom0 + ssaoBlur → 后台缓冲 | `scene × AO + bloom × 0.32` → `pow(2.2)` 线性化（不 clamp，>1 交给 ACES 滚降）→ 曝光 0.92 → ACES（Narkowicz 拟合）→ `pow(1/2.2)` → 对比 1.06 / 饱和 1.06 → 抖动 |
+
+**离线选参（在实机 18:04 截图上按同一公式重放，960×505）**：对比了 A 仅 Bloom、B 显示空间直接 ACES、C 线性化+ACES(曝光 1.0)、D 曝光 1.25、E/F 加对比/饱和补偿。
+- 显示空间直接 ACES 会把纯白压到 0.80（云/白沫发灰），弃用；
+- 曝光 1.25 会把沙滩洗白、草偏黄，弃用；
+- 选 **F：线性化 + 曝光 0.92 + ACES + 对比 1.06 + 饱和 1.06 + Bloom 0.32**：比基线更通透、草仍绿、沙更亮、云与海高光有柔光，色板不跑偏。预览对比图见 `docs/assets/preview_m5_look.png`（4 格：基线 / 仅 Bloom / 线性 ACES 1.0 / 选定方案）。
+
+**架构改动**
+- 场景 Pass（SKY/TERRAIN/VEG/PROP/WATER/CLOUD）的 `Create(..., rtvFormat)` 全部改传 `kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT`，RTV 用 `PostPass::SceneRtv()`；后台缓冲只给 `PSTonemap` 与 HUD。
+- `PostPass` 自管 7 张 RT（scene / ssaoRaw / ssaoBlur / bloom0..3）、自建 RTV 堆、从 `m_srvHeap` 连续分配 7 张 SRV；内部用 `Transition(Target&, state)` 记录每张 RT 的当前状态（场景色 RT→SRV 由 `RenderBloom` 负责，`RestoreTargets` 在帧末切回 RT），`Renderer` 只管主深度的 `DEPTH_WRITE ↔ PIXEL_SHADER_RESOURCE`。
+- 根签名：`b0` 根 CBV（每帧常量）+ `b1` 4 个根常量（每 Pass 参数 `gPost`）+ `t0/t1/t2` **三张单描述符表**（同一 `Post.hlsl` 里所有入口共用，靠调用方把任意 SRV 槽指给这三个根参数）+ 静态采样器 `s0` 线性 Clamp、`s1` 点 Clamp；6 个 PSO（`PSBloomUp` 为加法混合）全部由 `PostPass::Create` 的 `makePso` 建。
+- `PerFrameConstants` 末尾新增 `postParams`（偏移 512，`sizeof` 512→528，双端 `static_assert` 同步）：`(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`。
+- 按键：`B` 开关 Bloom、`N` 开关 SSAO（关闭时强度置 0，后处理链路照常跑，HUD `POST` 行显示 ON/OFF）；HUD 标题改 M5、DC 公式 +10（SSAO 2 + Bloom 7 + 合成 1）、TRI +10。
+- `PostPass::Resize` 重建 7 张 RT 并重写同槽 SRV；`DestroySceneResources` 调 `PostPass::Destroy`。
+
+**踩坑**
+- `PostPass.cpp` 里把 `const wchar_t* name` 直接传给 `SI_CHECK(hr, what)`（`what` 是 `const char*`）→ C2664；改成同时传宽字符资源名与窄字符错误标签。
+- `PSSsao` 最初在 `ddx/ddy` 之前对天空早退 → 轮廓处 2×2 像素组内控制流分叉、导数可能取到无效值；把法线求值提到早退之前。
+
+**验证**：DXC 离线 `Post.hlsl` 7 入口 × (`6_5` / `6_0`) 全部通过；Release 编译 exit 0；`bin/shaders/Post.hlsl` 已同步。
+**待实机确认**：Bloom 是否过亮/过弱（`postParams.x`）、ACES 后整体亮度与草地/海水饱和度（`postParams.y` + 对比/饱和系数）、SSAO 是否有噪点/黑边或过重（`postParams.z` / 半径 / 双边上限）、`SSAO`/`BLOOM`/`POST` 三槽耗时。
+
+**可调参数速查（M5a）**
+| 想改什么 | 位置 |
+|---|---|
+| Bloom 强弱 / 阈值 / 膝宽 | `Renderer.cpp` 的 `pfc.postParams.x`（0.32）；`PostPass.cpp::RenderBloom` 的 `pre[2] = 0.80`、`pre[3] = 0.16` |
+| 曝光 / 对比 / 饱和 | `Renderer.cpp` 的 `pfc.postParams.y`（0.92）；`Post.hlsl::PSTonemap` 的 `1.06f` 两处 |
+| SSAO 强度 / 半径 | `Renderer.cpp` 的 `pfc.postParams.z`（0.80）/ `.w`（1.0）；`Post.hlsl::PSSsao` 的 `clamp(distCam*0.006,1,4)`、`nd > 0.08`、`* 0.90` |
+| SSAO 噪点 / 模糊 | `Post.hlsl::PSSsaoBlur` 的 `0.6f`（深度权重）、`PSSsao` 的 `kSamples = 12` |
+| Bloom 级数 / 金字塔 | `PostPass.h` 的 `kBloomLevels = 4` |
+
+### 下一步（M5b）
+TAA（Halton 抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）→ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）→ 地形细节法线；随后 M6 HUD 调参（太阳/时段/色板/Cel/雾/风 + 后处理参数）。

@@ -84,12 +84,14 @@ core  ←─ render ←─ passes
 5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
    连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
 6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
-   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 VEG / 4 PROP / 5 WATER / 6 CLOUD / 7 HUD，新 Pass 插在中间要顺延后面的编号）。
+   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 VEG / 4 PROP / 5 WATER / 6 CLOUD / 7 SSAO / 8 BLOOM / 9 POST / 10 HUD，新 Pass 插在中间要顺延后面的编号）。
    注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换；
+   **M5 起场景 Pass（SKY..CLOUD）全部输出到 `PostPass` 持有的 HDR 场景目标（RGBA16F，`PostPass::SceneRtv()`），不再直接画后台缓冲**；
+   `PostPass` 自己跟踪场景色 / SSAO / Bloom 各 RT 的状态（`Transition`），`Renderer` 只需在 CLOUD 之后把主深度切到 `PIXEL_SHADER_RESOURCE`、在 POST 之后切回 `DEPTH_WRITE`，并在 POST 末尾调用 `m_postPass.RestoreTargets(list)`；HUD 画在色调映射后的后台缓冲上。
    主深度在 TERRAIN 之后是 `DEPTH_WRITE`；VEG（M3）与 PROP（M4）接在 TERRAIN 之后、与地形共用同一 DSV/深度缓冲且**不清理深度**；
    WATER 读深度前切到 `PIXEL_SHADER_RESOURCE`，WATER 之后切回 `DEPTH_WRITE`
    （CLOUD 要 depth test，下一帧 TERRAIN 要清深度）。**同一深度资源不能同时绑 DSV 和做 SRV**：WATER 的 PSO 不绑 DSV，
-   遮挡在着色器里用深度重建世界点自行判断。**新增 Pass 记得同步 HUD 的 DC 计数公式**（`Renderer::ComposeHudData`，含草不投影、描边可关的扣减）。
+   遮挡在着色器里用深度重建世界点自行判断。**新增 Pass 记得同步 HUD 的 DC 计数公式**（`Renderer::ComposeHudData`，含草不投影、描边可关的扣减、后处理 10 次全屏绘制）。
 7. **设备丢失**：把新 Pass 加进 `CreateSceneResources()` 与 `DestroySceneResources()`；CPU 侧只需要的（如地形数据）留在对象里不要重建。
 8. **Resize**：如果创建了与分辨率相关的 RT/DSV，放进 `CreateDepthTarget()` 同级的重建路径。
 9. **HUD**：需要暴露的参数在 `Renderer::ComposeHudData` 里加一行（ASCII，短）。
@@ -100,8 +102,9 @@ core  ←─ render ←─ passes
 ## 5. 每帧常量与着色器约定
 
 `shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
-字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==512)` 把关；M4.5 新增 `waterFx` 在偏移 496）。
-`waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。改动步骤：
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==528)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512）。
+`waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。
+`postParams` = `(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`，由 `Renderer::Frame` 填；把 Bloom / SSAO 强度置 0 即可关闭对应效果（后处理链路照常跑，方便 A/B 对比，`B` / `N` 键切换）。改动步骤：
 
 1. 改 `SharedTypes.h` 的 `PerFrameConstants`；
 2. 改 `FrameConstants.h` 同步字段，并更新 `offsetof` / `sizeof` 断言；
@@ -127,6 +130,14 @@ core  ←─ render ←─ passes
   - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
   - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。
 - 海水（M4.5，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField()`（3 组长波 → Cel 色带）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 控制 120~260 m 淡出与浅水淡入）、顺风条纹白浪（`su/sv` 沿 `(0.86,0.50)` 拉长）、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出俯视预览再实机确认。
+- 后处理（M5，`PostPass.cpp` ↔ `shaders/Post.hlsl` ↔ `Renderer::Frame` Pass 7~9）：
+  - `PostPass` 持有 7 张自管 RT（`kTargetCount`，SRV 从 `m_srvBase` 起连续 7 张，RTV 在自建 `m_rtvHeap`）：0 场景 HDR（RGBA16F，全分辨率）、1 SSAO 原始（R8_UNORM，半分辨率）、2 SSAO 模糊（R8_UNORM，半分辨率）、3..6 Bloom 4 级（RGBA16F，1/2、1/4、1/8、1/16）。
+  - 一个根签名挂 6 个 PSO：`PSSsao`、`PSSsaoBlur`、`PSBloomPrefilter`、`PSBloomDown`、`PSBloomUp`（加法混合 ONE/ONE）、`PSTonemap`（输出后台缓冲格式）；顶点统一用 `VSFullscreen`（`SV_VertexID` 全屏三角形）。
+  - 根签名：`b0` 每帧常量（根 CBV）、`b1` 每 Pass 参数（4 个根常量，`SetGraphicsRoot32BitConstants`）、`t0`/`t1`/`t2` **三张各 1 个描述符的独立表**（调用方把任意 SRV 槽指给它们，所以一个着色器文件能服务所有后处理 Pass）、静态采样器 `s0` 线性 Clamp、`s1` 点 Clamp。
+  - SSAO：由主深度重建世界点，`cross(ddy, ddx)` 求法线（放在天空早退之前，保证导数在统一控制流里）；世界半径 `clamp(distCam*0.006, 1, 4) * postParams.w`，12 采样黄金角半球 + 交错梯度噪声旋转，视距 550~950 m 淡出；再做 3×3 深度双边模糊。
+  - Bloom：`PSBloomPrefilter` 软膝阈值（0.80 / 膝宽 0.16）从场景提取亮部到 bloom0；`PSBloomDown` 盒式降采样到 1/16；`PSBloomUp` 3×3 tent 加法累加回 bloom0。
+  - `PSTonemap`：`scene × AO + bloom × postParams.x` → `pow(2.2)` 线性化（允许 >1 交给 ACES 滚降）→ 曝光 `postParams.y` → ACES（Narkowicz 拟合）→ `pow(1/2.2)` → 对比 1.06 / 饱和 1.06 补偿 → 抖动。
+  - `PostPass::Resize` 重建全部 7 张 RT 并重写同槽 SRV；`Destroy()` 在 `DestroySceneResources` 调用；新增后处理 Pass 时改 `Post.hlsl` 入口 + `PostPass::Create` 的 `makePso` + `Renderer::Frame` 调用即可。
 - 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
 - 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。
   主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
@@ -196,9 +207,10 @@ core  ←─ render ←─ passes
 3. ~~**M4**：道具（和风地标全套：鸟居/石灯/水井/小祠/地藏/长椅/樱花/竹/倒木/木拱桥/芦苇/石墙/栅栏 + 程序化小帆船）+ 接触阴影 + 只对道具生效的 1~2px 细描边 + 风摆/船随波 + 道具投影。~~ ✅ 已完成（见 WORKLOG M4 与 [ASSETS.md](ASSETS.md)）
    辅助接口：`Props::Load / Place`（种子同地形）、`Props::Instances / MeshCount / Draw`；加道具改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙，再在 `Props::Place` 加摆放规则。
 4. ~~**M4.5**：风之杖 HD 方向融合——卡通动态海水（Voronoi 泡沫格网 + 深蓝暗环 / Cel 涌浪色带 / 顺风白浪 / 岸线同心泡沫环 / 小船泡沫环）、岩石水密修复（80 面块面）、道具整体放大 ~1.5× 与木桥提亮。~~ ✅ 已完成（见 WORKLOG「M4 复核 + 风之杖 HD 海水」、PLAN §8）
-5. **M5（下一步）**：HDR 中间缓冲 → SSAO → 描边 → Bloom（顺带做风之杖 HD 式柔光）→ TAA → ACES；同时把色板切到线性空间；地形细节法线可顺带补。
-5. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子）+ 预设对比图。
-6. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
+5. **M5（进行中）**：~~M5a：HDR 中间缓冲（RGBA16F）+ SSAO（半分辨率 + 双边模糊）+ Bloom 4 级金字塔 + ACES 色调映射（含对比/饱和补偿）~~ ✅ 已完成（见 WORKLOG「M5a 后处理」）；
+   待做 M5b：TAA（抖动投影 + 历史重投影 + 邻域 clamp，云/水/草排除）+ 全屏深度/法线描边（Roberts Cross，接替或补充 inverted-hull）+ 地形细节法线。
+6. **M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子 + 后处理参数 Bloom/曝光/SSAO 强度）+ 预设对比图。
+7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
 
 ---
 

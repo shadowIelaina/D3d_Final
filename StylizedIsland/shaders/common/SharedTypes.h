@@ -24,6 +24,7 @@ struct PerFrameConstants {
     float4 screenParams;     // xy = 分辨率, zw = 1/分辨率
     float4 ambientTint;      // rgb = 环境/阴影色(冷蓝紫), a = 暗部抬升量
     float4 waterFx;          // M4.5：xy = 小帆船世界 XZ, z = 泡沫环半径(米), w = 强度(0 = 关)
+    float4 postParams;       // M5：x = Bloom 强度, y = 曝光, z = SSAO 强度, w = SSAO 世界半径(米)
 };
 
 ConstantBuffer<PerFrameConstants> gFrame : register(b0);

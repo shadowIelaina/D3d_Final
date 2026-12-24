@@ -116,6 +116,7 @@
     <ClCompile Include="src\passes\PropPass.cpp" />
     <ClCompile Include="src\passes\WaterPass.cpp" />
     <ClCompile Include="src\passes\CloudPass.cpp" />
+    <ClCompile Include="src\passes\PostPass.cpp" />
     <ClCompile Include="src\ui\BitmapFont.cpp" />
     <ClCompile Include="src\ui\Hud.cpp" />
   </ItemGroup>
@@ -149,6 +150,7 @@
     <ClInclude Include="src\passes\PropPass.h" />
     <ClInclude Include="src\passes\WaterPass.h" />
     <ClInclude Include="src\passes\CloudPass.h" />
+    <ClInclude Include="src\passes\PostPass.h" />
     <ClInclude Include="src\ui\BitmapFont.h" />
     <ClInclude Include="src\ui\Hud.h" />
   </ItemGroup>
@@ -161,6 +163,7 @@
     <None Include="shaders\Water.hlsl" />
     <None Include="shaders\CloudBillboard.hlsl" />
     <None Include="shaders\ShadowDepth.hlsl" />
+    <None Include="shaders\Post.hlsl" />
     <None Include="shaders\common\Common.hlsl" />
     <None Include="shaders\common\Noise.hlsl" />
     <None Include="shaders\common\StylizedLighting.hlsl" />
