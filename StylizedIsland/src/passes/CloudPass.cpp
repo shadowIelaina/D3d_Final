@@ -14,16 +14,20 @@ using namespace DirectX;
 namespace si {
 namespace {
 
-// 5 朵云围绕岛屿分布（x, y, z, 半宽米）：固定种子，避免每帧随机导致抖动
+// 7 朵云围绕岛屿远处分布（x, y, z, 半宽米）：固定种子，避免每帧随机导致抖动。
+// 高度 200~265m、水平半径 750~950m：从默认机位（眼高≈115m）看仰角约 4°~8°，
+// 正好落在默认画面顶部的天空带里（原来的 285~360m 太高，只在更陡的俯视/抬头时才入镜）。
 struct CloudSeed {
     float x, y, z, size;
 };
 constexpr CloudSeed kClouds[] = {
-    {-280.0f, 330.0f, -430.0f, 190.0f},
-    {120.0f, 360.0f, -520.0f, 220.0f},
-    {-520.0f, 310.0f, 120.0f, 180.0f},
-    {480.0f, 285.0f, -120.0f, 170.0f},
-    {40.0f, 300.0f, 520.0f, 200.0f},
+    {-420.0f, 215.0f, -620.0f, 175.0f},  // 默认视角正中偏左，最大一朵
+    {-80.0f, 245.0f, -780.0f, 200.0f},   // 正中
+    {400.0f, 205.0f, -690.0f, 160.0f},   // 右侧
+    {-800.0f, 230.0f, -230.0f, 190.0f},  // 右侧远
+    {760.0f, 250.0f, -330.0f, 180.0f},
+    {-560.0f, 220.0f, 560.0f, 170.0f},   // 背面三朵，环绕视角时可见
+    {560.0f, 238.0f, 640.0f, 195.0f},
 };
 constexpr uint32_t kCloudCount = static_cast<uint32_t>(sizeof(kClouds) / sizeof(kClouds[0]));
 constexpr uint32_t kVerticesPerCloud = 6;
@@ -99,8 +103,8 @@ D3D12_VERTEX_BUFFER_VIEW CloudPass::BuildBillboards(const XMFLOAT3& cameraPos, f
     for (uint32_t i = 0; i < kCloudCount; ++i) {
         const CloudSeed& c = kClouds[i];
 
-        // 缓慢顺风漂移，并在 ±700m 内循环，长时间运行也不会飘走
-        float cx = std::fmod(c.x + totalSeconds * 1.4f + 700.0f, 1400.0f) - 700.0f;
+        // 缓慢顺风漂移，并在 ±1100m 内循环，长时间运行也不会飘走
+        float cx = std::fmod(c.x + totalSeconds * 1.0f + 1100.0f, 2200.0f) - 1100.0f;
         const float cy = c.y + std::sin(totalSeconds * 0.12f + static_cast<float>(i) * 1.7f) * 4.0f;
         const float cz = c.z;
 

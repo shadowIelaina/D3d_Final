@@ -35,9 +35,10 @@ private:
 
     DirectX::XMFLOAT3 m_target{0.0f, 8.0f, 0.0f};
     float m_yaw = 0.62f;
-    float m_pitch = 0.72f;      // ≈ 41°，视觉上接近 45° 斜俯视
+    // 默认 3/4 视角：低仰角俯视（≈15.5°）+ 略宽 FOV，让地平线上方留出一条天空带给云穹/云团
+    float m_pitch = 0.27f;
     float m_distance = 400.0f;
-    float m_fovY = 0.785f;      // 45°
+    float m_fovY = 0.90f;       // ≈ 51.6°
     float m_near = 0.5f;
     float m_far = 2400.0f;
     float m_aspect = 16.0f / 9.0f;

@@ -19,7 +19,7 @@ constexpr float kMaxDistance = 1400.0f;
 void Camera::Reset() {
     m_target = XMFLOAT3(0.0f, 8.0f, 0.0f);
     m_yaw = 0.62f;
-    m_pitch = 0.72f;
+    m_pitch = 0.27f;      // ≈ 15.5°：地平线上方露出天空带（云穹与云团可见）
     m_distance = 400.0f;
 }
 

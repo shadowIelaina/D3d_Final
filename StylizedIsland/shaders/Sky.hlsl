@@ -26,13 +26,15 @@ float4 PSMain(VSOutput input) : SV_Target {
     float3 dir = normalize(ScreenToWorldRay(input.ndc, gFrame.invViewProj));
     const float time = gFrame.cameraPosition.w;
 
-    // 天空主渐变：地平线偏暖白，天顶青蓝；指数让低空更通透
+    // 天空主渐变：地平线淡青白 → 天顶通透天蓝；指数曲线让低仰角快速离开地平线色
+    // （默认机位只露出 0~10° 天空带，原来的 pow(h,0.62) 在这段几乎全是地平线色，显得灰白）
     float h = saturate(dir.y);
-    float3 sky = lerp(gFrame.skyHorizon.rgb, gFrame.skyTop.rgb, pow(h, 0.62f));
+    float grad = 1.0f - exp(-h * 5.5f);
+    float3 sky = lerp(gFrame.skyHorizon.rgb, gFrame.skyTop.rgb, grad);
 
-    // 地平线附近额外一层淡雾辉光（俯视时形成远处的空气感）
+    // 地平线附近一点点空气辉光（压低，避免把低空洗白）
     float horizonGlow = pow(1.0f - h, 8.0f);
-    sky += gFrame.skyHorizon.rgb * horizonGlow * 0.18f;
+    sky += gFrame.skyHorizon.rgb * horizonGlow * 0.06f;
 
     // 太阳：干净的圆盘 + 两层柔光晕
     float sd = saturate(dot(dir, gFrame.sunDirection.xyz));
@@ -40,30 +42,31 @@ float4 PSMain(VSOutput input) : SV_Target {
     sky += gFrame.sunColor.rgb * pow(sd, 48.0f) * 0.30f;
     sky += gFrame.sunColor.rgb * pow(sd, 6.0f) * 0.07f;
 
-    // ── M2 云穹：视线投到高空云平面，FBM 密度 → 双色卡通云（白亮顶 / 淡蓝底） ──
-    if (dir.y > 0.02f) {
-        const float cloudHeight = 460.0f;
-        float tHit = (cloudHeight - gFrame.cameraPosition.y) / dir.y;
-        if (tHit > 0.0f) {
-            float2 cp = gFrame.cameraPosition.xz + dir.xz * tHit;
-            float2 cuv = cp * 0.0018f + float2(time * 0.0060f, time * 0.0026f);
-            float f = Fbm2(cuv, 5);
-            // 朝太阳方向偏移采样：得到受光侧 / 背光侧的密度梯度
-            float2 sunXZ = normalize(gFrame.sunDirection.xz + float2(1e-4f, 0.0f));
-            float fLit = Fbm2(cuv + sunXZ * 0.22f, 4);
+    // ── M2 云穹：视线方向投影到天空穹顶采样（uv = dir.xz / (dir.y + k)），
+    //    FBM 密度 → 硬边卡通云块；亮白块面 + 淡蓝紫暗部，近地平线化进雾色 ──
+    if (dir.y > 0.005f) {
+        float2 cuv = dir.xz / (dir.y + 0.10f) * 1.25f + float2(time * 0.012f, time * 0.006f);
+        float f = Fbm2(cuv, 5);
+        // 朝太阳方向偏移采样：得到受光侧 / 背光侧的密度梯度
+        float2 sunXZ = normalize(gFrame.sunDirection.xz + float2(1e-4f, 0.0f));
+        float fLit = Fbm2(cuv * 0.92f + sunXZ * 0.55f + float2(11.3f, 4.7f), 4);
 
-            float cover = smoothstep(0.50f, 0.66f, f);
-            float fadeHorizon = smoothstep(0.02f, 0.18f, dir.y);  // 贴地平线的云淡出，避免拉丝
-            float cloud = cover * fadeHorizon;
+        // 覆盖约 1/3 天空，窄 smoothstep 得到赛璐璐式硬边云块
+        float cover = smoothstep(0.505f, 0.555f, f);
+        float fadeHorizon = smoothstep(0.008f, 0.045f, dir.y);  // 贴地平线淡出，避免拉丝
+        float cloud = cover * fadeHorizon;
 
-            float3 cShadow = float3(0.80f, 0.87f, 0.98f);
-            float3 cLight = float3(0.985f, 0.992f, 1.0f);
-            float lit = smoothstep(0.47f, 0.62f, fLit + (f - 0.5f) * 0.55f);
-            float3 cloudCol = lerp(cShadow, cLight, lit);
-            cloudCol += gFrame.sunColor.rgb * pow(sd, 8.0f) * 0.16f;  // 太阳附近的暖辉
+        float3 cShadow = float3(0.70f, 0.79f, 0.94f);
+        float3 cLight = float3(1.00f, 0.995f, 0.985f);
+        float lit = smoothstep(0.50f, 0.56f, fLit + (f - 0.5f) * 0.70f);
+        float3 cloudCol = lerp(cShadow, cLight, lit);
+        cloudCol += gFrame.sunColor.rgb * pow(sd, 8.0f) * 0.18f;  // 太阳附近的暖辉
 
-            sky = lerp(sky, cloudCol, cloud);
-        }
+        // 近地平线的云染上地平线雾色，与远处海面的雾化衔接
+        float haze = 1.0f - smoothstep(0.01f, 0.08f, dir.y);
+        cloudCol = lerp(cloudCol, gFrame.skyHorizon.rgb, haze * 0.70f);
+
+        sky = lerp(sky, cloudCol, cloud);
     }
 
     // 地平线以下（没有地形时露出的部分）：压暗一点，避免噪点感

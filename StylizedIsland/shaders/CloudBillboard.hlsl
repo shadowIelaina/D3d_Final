@@ -47,14 +47,15 @@ float4 PSMain(PSInput input) : SV_Target {
     const float n = Fbm2(q * 1.55f + flow, 4);
     const float n2 = Fbm2(q * 3.20f + flow * 1.7f + float2(3.1f, 9.2f), 2);
     const float shape = 1.0f - r - 0.26f + n * 0.72f + n2 * 0.16f;
-    const float alpha = smoothstep(0.02f, 0.24f, shape);
+    // 边缘收得更硬，得到赛璐璐式清晰云朵轮廓
+    const float alpha = smoothstep(0.00f, 0.11f, shape);
     if (alpha < 0.004f) discard;
 
-    // 两色分层：底淡蓝紫、顶亮白；噪声错开交界
+    // 两色分层：底淡蓝紫、顶亮白；噪声错开交界，交界也用窄 smoothstep 保持硬边
     const float hl = q.y * 0.52f + 0.5f + (n2 - 0.5f) * 0.42f + (n - 0.5f) * 0.18f;
-    const float lit = smoothstep(0.36f, 0.54f, hl);
-    const float3 cBot = float3(0.74f, 0.82f, 0.96f);
-    const float3 cTop = float3(0.99f, 0.995f, 1.0f);
+    const float lit = smoothstep(0.45f, 0.51f, hl);
+    const float3 cBot = float3(0.70f, 0.79f, 0.95f);
+    const float3 cTop = float3(1.0f, 0.995f, 0.985f);
     float3 col = lerp(cBot, cTop, lit);
 
     // 太阳侧暖色亮边

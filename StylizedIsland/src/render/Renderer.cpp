@@ -237,8 +237,9 @@ void Renderer::RecomputeSun() {
     const float t = Smooth01((m_sunElevation - 0.10f) / 1.05f);
 
     m_sunColor = XMFLOAT4(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
-    m_skyTop = XMFLOAT4(0.18f + 0.00f * t, 0.38f + 0.16f * t, 0.66f + 0.26f * t, 1.0f);
-    m_skyHorizon = XMFLOAT4(1.00f - 0.24f * t, 0.80f + 0.10f * t, 0.60f + 0.36f * t, 1.0f);
+    // 天空色板：地平线偏移向淡青白（不再是暖米色，避免低仰角天空一片灰白），天顶更通透
+    m_skyTop = XMFLOAT4(0.17f, 0.36f + 0.16f * t, 0.64f + 0.28f * t, 1.0f);
+    m_skyHorizon = XMFLOAT4(0.96f - 0.28f * t, 0.82f + 0.08f * t, 0.70f + 0.26f * t, 1.0f);
     m_ambientTint = XMFLOAT4(0.40f, 0.47f, 0.72f, 0.75f - 0.22f * t);
 }
 

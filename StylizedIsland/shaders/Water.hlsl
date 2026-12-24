@@ -81,7 +81,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float hX = WaterWaveHeight(p + float2(e, 0.0f), time);
     const float hZ = WaterWaveHeight(p + float2(0.0f, e), time);
     const float2 grad = float2(hX - hC, hZ - hC) / e;
-    const float3 N = normalize(float3(-grad.x * 5.0f, 1.0f, -grad.y * 5.0f));
+    const float3 N = normalize(float3(-grad.x * 3.2f, 1.0f, -grad.y * 3.2f));
     const float3 V = -dir;
     const float ndv = saturate(dot(N, V));
 
@@ -94,33 +94,35 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float fres = pow(1.0f - ndv, 4.0f);
     const float reflectivity = saturate(0.03f + 0.97f * fres);
     const float3 R = reflect(dir, N);
-    const float3 skyRefl = lerp(gFrame.skyHorizon.rgb, gFrame.skyTop.rgb, pow(saturate(R.y), 0.62f));
+    const float skyGrad = 1.0f - exp(-max(R.y, 0.0f) * 5.5f);  // 与 Sky.hlsl 同一渐变曲线
+    const float3 skyRefl = lerp(gFrame.skyHorizon.rgb, gFrame.skyTop.rgb, skyGrad);
     float3 water = lerp(baseColor, skyRefl, reflectivity * 0.80f);
 
     // ── 太阳高光块：收敛的亮斑 + 细碎波光（不做写实拖尾） ──
     const float3 L = gFrame.sunDirection.xyz;
     const float3 H = normalize(L + V);
-    float spec = pow(saturate(dot(N, H)), 160.0f);
-    spec = smoothstep(0.22f, 0.42f, spec) * gFrame.sunDirection.w;
-    const float shimmer = smoothstep(0.55f, 0.80f, Fbm2(P.xz * 0.42f + float2(time * 0.25f, -time * 0.18f), 2));
-    water += gFrame.sunColor.rgb * spec * (0.90f + 0.60f * shimmer);
+    float spec = pow(saturate(dot(N, H)), 380.0f);
+    spec = smoothstep(0.42f, 0.72f, spec) * gFrame.sunDirection.w;
+    const float shimmer = smoothstep(0.62f, 0.86f, Fbm2(P.xz * 0.32f + float2(time * 0.22f, -time * 0.15f), 2));
+    water += gFrame.sunColor.rgb * spec * (0.55f + 0.45f * shimmer) * 0.95f;
 
-    // ── 岸线白沫：水深带 × 两层滚动噪声，卡通式清晰边界 ──
-    const float foamBand = 1.0f - smoothstep(0.0f, 2.2f, waterDepth);
-    const float n1 = Fbm2(P.xz * 0.42f + float2(time * 0.14f, -time * 0.09f), 3);
-    const float n2 = Fbm2(P.xz * 1.25f - float2(time * 0.16f, time * 0.11f), 2);
-    const float foamNoise = n1 * 0.68f + n2 * 0.32f;
-    float foam = smoothstep(0.54f, 0.70f, foamBand * (0.55f + 0.90f * foamNoise));
-    // 外圈一条更细的浪花线
-    const float lace = smoothstep(0.86f, 0.94f, foamBand * (0.60f + 0.80f * n2));
-    foam = saturate(max(foam, lace * 0.65f));
+    // ── 岸线白沫：靠岸浅水带 × 大块滚动噪声 → 断续舌状斑块，不再是一整圈亮白描边 ──
+    const float shore = 1.0f - smoothstep(0.0f, 3.0f, waterDepth);
+    const float n1 = Fbm2(P.xz * 0.34f + float2(time * 0.09f, -time * 0.06f), 3);
+    const float n2 = Fbm2(P.xz * 1.10f - float2(time * 0.15f, time * 0.10f), 2);
+    const float foamMask = n1 * 0.66f + n2 * 0.34f;
+    const float waterline = 1.0f - smoothstep(0.0f, 0.35f, waterDepth);
+    const float foamField = shore * (0.42f + 1.00f * foamMask) + waterline * 0.16f;
+    float foam = smoothstep(0.55f, 0.63f, foamField);
+    const float lace = smoothstep(0.80f, 0.88f, shore * (0.45f + 0.90f * n2));
+    foam = saturate(max(foam, lace * 0.50f));
 
-    const float3 foamColor = float3(0.97f, 0.995f, 1.0f);
-    water = lerp(water, foamColor, foam);
+    const float3 foamColor = float3(0.95f, 0.985f, 1.0f);
+    water = lerp(water, foamColor, foam * 0.92f);
 
     // 混合系数：浅水透出海床（含焦散），深水不透明；白沫强制不透明
     float alpha = lerp(0.30f, 0.94f, saturate(waterDepth / 5.5f));
-    alpha = saturate(max(alpha, foam * 0.96f));
+    alpha = saturate(max(alpha, foam * 0.95f));
 
     float3 color = WaterFog(water, P);
     color += DitherNoise(input.position.xy);
