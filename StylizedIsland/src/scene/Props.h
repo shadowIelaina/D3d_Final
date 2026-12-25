@@ -102,6 +102,18 @@ public:
     int BoatMeshIndex() const { return const_cast<Props*>(this)->FindMesh("boat"); }
     int HeroMeshIndex() const { return const_cast<Props*>(this)->FindMesh("hero"); }
 
+    // A-05 收尾：把 boat 实例的位姿更新为实时 BoatPose（CPU 侧 + 重建 instance VB）
+    // 找到 boat 网格与第一个 boat 实例，把 position/yaw/bob 覆写；返回 false 表示没有 boat。
+    bool UpdateBoatInstance(float x, float y, float z, float yaw, float bob, Uploader& uploader);
+
+    // A-07：程序化 Q 版主角（hero）——低模 ≤600 三角、顶点色 + Cel 行号 0、墨线描边，
+    // 满足 WORKSTREAMS §2.4 B-03 的 hero 网格要求（B-03 落 bake_props.py 后由离线烘焙替换）。
+    // 在 Load() 末尾调用，作为一件运行时网格追加（不进 props.siprop）。
+    bool AppendHeroMesh();
+
+    // A-07：hero 动态实例驱动（PlayerPose）——scale ≤ 0 表示隐藏（驾船/上船过渡时）
+    bool UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader);
+
     const D3D12_VERTEX_BUFFER_VIEW& ContactVb() const { return m_contactVbView; }
     const D3D12_INDEX_BUFFER_VIEW& ContactIb() const { return m_contactIbView; }
     uint32_t ContactIndexCount() const { return m_contactIndexCount; }
