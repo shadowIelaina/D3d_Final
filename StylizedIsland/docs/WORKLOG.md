@@ -1049,3 +1049,11 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 4. 验证：`build.ps1 -Configuration Release` **exit 0、无 warning/error**（两次构建均干净）；`bin/shaders/Water.hlsl` 已同步。
 
 **注意**：本分支尚未推送远端；PR 按 `.github/pull_request_template.md` 起草（见 PR 描述草稿），实机截图/性能数据待下次会话实机复验后补。
+
+### [C] 合并后检查与后续计划（2026-12-25 17:45）
+
+- 现状：`main`（`84b11f5`）已合并 PR #1（路线 C）、#3（路线 B / En-B）、#4（路线 A），工作区干净；`build.ps1 -Configuration Release` **exit 0**，仅 1 个 warning `C4244`（`src/world/MapBaker.cpp:317` 宽→窄）。三条线各自内部闭环：A = 输入→角色/船/相机（OnFoot/Sailing/Transition），B = `--dump-world --verify-route` 离线数据/海图/关卡校验，C = `--demo-ui` 假数据 → 全部导航 UI。
+- **核心缺口（两座桥未搭）**：① **B→A**：`WorldRuntime` 只在 `main.cpp --dump-world` 使用，游戏运行时未加载岛 ini / 交互物 / `WorldEvent` / `IslandMapData` / 多岛（`Renderer.h:86` 仍是 `m_world = null` 注释占位）。② **A→C**：`GameSession::Nav()` 只填了 `player/boat/onBoat/canLand/mapOpen/activeIsland`，`Renderer` 未读取；`m_navState` 仅在 `--demo-ui` 下由 `AdvanceDemo` 填假数据，叠层的输入/渲染/光标释放全部被 `m_demoUi` 门控 → 真实模式无任何导航 UI，而根 bat 默认带 `--demo-ui`（真实画面 + 假 UI 混叠）。
+- 其他问题：真实模式按 `M` 冻结操控但无海图/无光标、`Esc` 直接退出（`GameSession::m_mapOpen` 与 `m_navState.mapOpen` 双状态机，`HandleBack/WantsFreeCursor` 只读后者）；交互键实际 `F`（`GameInput.cpp:27`）而提示写死 `[E] `（`UiText.h:59`）；HUD 按键行缺 `C/F/M/R/Shift`；`--island/--style/--start=boat/--demo-nav` 解析但 `SetXxx` 无调用方；契约 `viewYaw` 接线时须用 `YawFromDir(cam.Forward())`；收集进度无 `collectedMask` 契约字段（C 自计）；仅 2 份岛 ini（缺第 3 风格）；`tools/` 残留合并快照/脚本与 `__pycache__` 已入库；两个启动 bat 重复且默认相反；`STATUS/README/COLLABORATION/PERFORMANCE/DEMO_SCRIPT` 落后于合并后现状。
+- 产出 **`docs/NEXT_PLAN.md`**：现状核对、P0/P1/P2 问题清单（带文件行号证据）、S0~S3 四阶段计划（N-01~N-16，含负责建议与验收：S0 止血/一致性 → S1 世界运行时接线 → S2 导航 UI 接真实数据 → S3 多岛/关卡/文档/收口）、5 个待决策点、风险。本次未改源码。
+- 沙箱限制：本环境无法运行 exe（`--dump-world` 也 exit 5），`--verify-route` 结果需本机复跑存档。
