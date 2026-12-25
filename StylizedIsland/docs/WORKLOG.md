@@ -791,3 +791,12 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
   4. 待实机逐项复核：海图滚轮 0.5~3× / 左键放钉 / 拖动平移 / 右键删最近钉 / 方向键平移 / 8 上限 / `Esc` 分层 / `F9` 重建后底图+迷雾恢复 / `O/B/N/T` 开关 / 音频占位听感。
   5. 协作：分支 `feat/c-01-navoverlay-shell` 6 个提交未推远端；Draft PR、C-01~C-07 issues、`GameContract.h` 三方评审冻结（CP0）未做（需用户本机操作 / A 参与）。
 - STATUS 路线 C 表与「最后更新」同步（C-03/C-04/C-05 状态更新）。
+### C-03 补完：屏外目标屏幕边缘箭头（2026-12-25 10:32）
+
+- 用户：「先把屏外目标箭头补上」。`NavOverlay::BuildObjectiveArrow`（新增）+ `Build` 非开图分支调用（`showCompass` 时画在罗盘之后、提示之前）。
+- 判定：`d = WrapPi(objectiveBearing - m_smoothHeading)`（平滑后的视向，与罗盘一致）；`halfFov = atan(tan(FovY/2) * aspect)`，`FovY = 0.90 rad` 取 `Camera.h` 默认值（运行时固定；16:9 下 ≈ 40.65°）；`|d| > halfFov` 即屏外。超出 0→6° 做 `alpha` 淡入（边界不抖进抖出）；`d < 0` 贴左边缘、`d > 0` 贴右边缘。
+- 画法：箭头中心距边缘 `74*s`、垂直 `H*0.46`（调试面板展开时 `max(…, m_topInsetPx + 58*s)` 让到面板下方，并 `min(…, H - 200*s)` 避开 `[E]` 提示区）；深色描边 + 金色主体（`0.80+0.20·sin(4.2·t)` 呼吸）+ 奶油高光三层三角；下方深底牌 `OBJ %.0fM`（`1.35*s`，与罗盘行一致）。不新增契约字段，纯用 `viewYaw / objectiveX/Z`。
+- 离线预览：`si_nav_sim.py` 加 `draw_obj_arrow` 镜像 + 面板展开两档 `c_preview_play_panel_{1080,720}.png`；1080p 看箭头在右侧边缘、`OBJ 91M`，面板展开时下移到面板下方不重叠，720p 同。
+- 演示轨迹说明：假玩家绕 68 m 圆环、目标 (0,-26) 在环心附近 → 目标相对前进方向恒在右后方（67°~113°），所以演示中箭头常驻右侧，这是判定结果正确而非误显示；真实相机接入后目标进入 ±40.7° 视锥即淡出。
+- 给 A 的提醒（写进 STATUS）：`viewYaw` 必须是**视线方向** yaw（`forward=(sin,cos)`）；`Camera::Yaw()` 是轨道角（`Camera::Forward()` 与其反向），接真实相机请传 `YawFromDir(cam.Forward().x, cam.Forward().z)`（= camYaw+π），否则罗盘与箭头判定会反。
+- 验证：Release exit 0 无 warning；文档 STATUS/DEMO_SCRIPT/WORKLOG 同步。**待实机复核**。

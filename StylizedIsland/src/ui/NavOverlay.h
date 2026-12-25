@@ -14,7 +14,7 @@
 //   UpdateInput(input, navState, dt) → Build(navState, events, n) → Render(list, arena, srvHeap, w, h)
 // 绘制批次顺序：m_bg（蒙版：压暗 / 面板）→ m_chart（海图）→ m_fog（迷雾）→ m_fg（蒙版：文字 / 标记 / 罗盘 / 提示 / 横幅）
 // 分辨率：以 1920×1080 为基准，按 min(w/1920, h/1080) 等比缩放。
-// F1 显隐 HUD 时本叠层与调试面板走同一开关（由 Renderer 控制，不调用即不绘制）。
+// F1 只开关左上角调试面板；本叠层始终渲染，面板展开时由 Renderer::SetTopInsetPx 让出顶部空间（罗盘/横幅/箭头下移）。
 // ─────────────────────────────────────────────────────────────
 
 #include <string>
@@ -100,6 +100,7 @@ private:
     void QueueEvents(const NavState& state, const WorldEvent* events, uint32_t eventCount);
     void SyncMapTextures(const NavState& state);
     void BuildCompass(const NavState& state, float W, float H, float s);
+    void BuildObjectiveArrow(const NavState& state, float W, float H, float s);
     void BuildPrompt(const NavState& state, float W, float H, float s);
     void BuildBanners(const NavState& state, float W, float H, float s);
     void BuildMap(const NavState& state, float W, float H, float s);

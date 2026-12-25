@@ -3,7 +3,7 @@
 > 给组员看的速览：现在做到哪、哪些已完成、哪些没做、怎么跑起来、已知问题。
 > 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
 
-最后更新：2026-12-25 10:25（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部落地，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图（截图 `docs/screenshots/C_demo_map_1080p.png`）；剩余：C-03 屏外目标箭头 / C-05 收集状态展示 / 截图与性能回填 / 契约冻结，详见路线 C 表**；A/B 路线未开工）
+最后更新：2026-12-25 10:32（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部落地，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图（截图 `docs/screenshots/C_demo_map_1080p.png`），10:32 补上 C-03 屏外目标边缘箭头（离线预览通过）；剩余：C-05 收集状态展示 / 截图与性能回填 / 契约冻结，详见路线 C 表**；A/B 路线未开工）
 
 ---
 
@@ -80,13 +80,15 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 |---|---|---|
 | C-01 | `src/ui/NavOverlay.*` 叠层框架（SRV 分配、三 PSO、批次渲染、`GameContract.h` 草案、`--demo-ui` 假数据源、`Renderer/main` 接线） | ✅ 代码完成、Release 编译通过 |
 | C-02 | 顶部罗盘带（±65° 刻度 / 方位字 / `HDG` 读数 / 目标菱形 + `OBJ` 距离，朝向平滑） | ✅ 代码完成（离线预览通过） |
-| C-03 | 屏中下 `[E]` 交互提示（淡入淡出）+ 事件横幅队列（6 种 `EventType`、去重、限流、滑入淡出） | ✅ 代码完成（离线预览通过）；**未做：目标在屏外时的屏幕边缘箭头**（需契约补「目标屏幕位置/相机朝向」字段，见下方遗留） |
+| C-03 | 屏中下 `[E]` 交互提示（淡入淡出）+ 事件横幅队列（6 种 `EventType`、去重、限流、滑入淡出）+ 屏外目标屏幕左/右边缘箭头（`OBJ xxM`、超半视场角淡入、呼吸、让开调试面板与 `[E]` 提示） | ✅ 代码完成（离线预览通过）；屏外箭头 10:32 补齐，**待实机复核**（演示里目标恒在右后方 → 箭头常驻右侧边缘、距离随行进变化） |
 | C-04 | `M` 实时海图（底图 + 迷雾着色、地标/船/目标/玩家箭头、指北框、比例尺、侧栏信息、无数据占位） | ✅ 代码完成；**10:16 实机确认开图（1080p，截图 `docs/screenshots/C_demo_map_1080p.png`）**；缩放/平移/切岛待逐项复核 |
 | C-05 | 海图交互与状态（缩放 0.5~3×、拖动平移、放钉上限 8、右键删最近钉、方向键平移、切岛重置、Esc 分层） | ✅ 代码完成；10:16 实机见海图/迷雾/地标正常；**缩放/放钉/删钉/切岛/`F9` 重建待逐项复核**；收集状态展示未做（缺契约字段） |
 | C-06 | `src/audio/Audio.*` 音效占位：XAudio2（`xaudio2.lib`，SDK 自带）优先 → `winmm` `PlaySound(SND_MEMORY\|SND_ASYNC)` 回退 → 静默；占位音色代码合成（22.05 kHz 单声道 PCM16，13 条），事件 → 音效映射（交互/登顶/收集/发现/存档/目标 + 开合图 + 上下船），不阻塞主循环 | ✅ 代码完成、Release 编译通过（xaudio2.lib / winmm.lib 由 `#pragma comment` 引入，未改 vcxproj 链接项）；**待实机听感确认** |
 | C-07 | `docs/DEMO_SCRIPT.md`：10~15 分钟完整演示流程（启动→看岛→上船→出航→下船→登山解谜→登顶→海图/图钉→换岛→收尾）、`--demo-ui` 三分钟可跑版、截图归档清单、性能/VRAM 回填表、异常排查 | ✅ 初稿；完整流程待 A/B 路线合入后 CP4 走通 |
 
 > 分支 `feat/c-01-navoverlay-shell`，提交 `7042a8a`（尚未推远端，沙箱无外网）。叠层接入点已按 `WORKSTREAMS.md` 每帧调用顺序预留：A 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。音效占位由 `Renderer::Frame` 4.1b 消费 `m_navEvents` + `mapOpen`/`onBoat` 跳变（A 只需照常把 `WorldEvent` 推进 `m_navEvents`）；演示脚本见 **`docs/DEMO_SCRIPT.md`**。
+
+> 给 A 的 `viewYaw` 提醒：契约约定 `forward = (sin viewYaw, 0, cos viewYaw)`（视线方向），而 `Camera::Yaw()` 是**轨道角**（眼位方向 `(sin,cos)` 乘距离，`Camera::Forward()` 的朝向与之相反）——接真实相机时请传 `YawFromDir(cam.Forward().x, cam.Forward().z)`（即 `camYaw + π` 折回 `[-π,π]`），否则罗盘方位与屏外目标箭头会左右/前后颠倒。
 
 ## 四、未完成（渲染/性能线 M0~M7 已收口，以下为玩法线 PLAN §9，均未开工）
 

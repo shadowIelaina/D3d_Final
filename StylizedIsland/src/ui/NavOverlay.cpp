@@ -553,7 +553,10 @@ void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t
     if (state.mapOpen) {
         BuildMap(state, W, H, s);
     } else {
-        if (state.showCompass) BuildCompass(state, W, H, s);
+        if (state.showCompass) {
+            BuildCompass(state, W, H, s);
+            BuildObjectiveArrow(state, W, H, s);
+        }
         BuildPrompt(state, W, H, s);
     }
     BuildBanners(state, W, H, s);
@@ -749,6 +752,57 @@ void NavOverlay::BuildCompass(const NavState& st, float W, float H, float s) {
         const float row2 = row1 + 19.0f * s;
         AddLabel(m_fg, mx, row2, 1.35f * s, kColGold, buf);
     }
+}
+
+// ── C-03 屏外目标：屏幕左/右边缘箭头 + 距离 ──
+// 判定：目标方位与当前视向（平滑后的 m_smoothHeading）的水平夹角 |Δ| 超过水平半视场角 → 目标不在画面内。
+//   水平半视场角 = atan(tan(FovY/2) * aspect)，FovY = 0.90 rad 取自 Camera.h 默认值（运行时固定；16:9 下 ≈ 40.7°）；
+//   超出 0→6° 平滑淡入（避免目标在画面边界附近时箭头抖进抖出），箭头带轻微呼吸。
+//   契约只有 viewYaw（无相机俯仰 / 目标屏幕坐标），所以只能判左右侧：箭头贴对应一侧的屏幕边缘、垂直居中偏上。
+void NavOverlay::BuildObjectiveArrow(const NavState& st, float W, float H, float s) {
+    const float refX = st.onBoat ? st.boat.x : st.player.x;
+    const float refZ = st.onBoat ? st.boat.z : st.player.z;
+    const float od = std::hypot(st.objectiveX - refX, st.objectiveZ - refZ);
+    if (od <= 0.5f) return;
+
+    const float heading = m_headingInit ? m_smoothHeading : BearingFromDir(std::sin(st.viewYaw), std::cos(st.viewYaw));
+    const float ob = BearingFromDir(st.objectiveX - refX, st.objectiveZ - refZ);
+    const float d = WrapPi(ob - heading) * kDeg;   // >0 = 目标在视向右侧，<0 = 左侧
+
+    const float aspect = (H > 1.0f) ? (W / H) : (16.0f / 9.0f);
+    const float halfFov = std::atan(std::tan(0.45f) * aspect) * kDeg;
+    const float over = std::fabs(d) - halfFov;
+    if (over <= 0.0f) return;
+    const float alpha = Sat(over / 6.0f);
+    if (alpha < 0.02f) return;
+
+    const bool left = d < 0.0f;
+    const float dir = left ? -1.0f : 1.0f;
+    const float ax = left ? 74.0f * s : W - 74.0f * s;
+    // 垂直位置：画面中段偏上；调试面板展开（F1）时让到面板下方，同时避开屏中下 [E] 提示（H - 150*s 起）
+    float ay = H * 0.46f;
+    if (m_topInsetPx > 0.0f) ay = std::max(ay, m_topInsetPx + 58.0f * s);
+    ay = std::min(ay, H - 200.0f * s);
+    const float pulse = 0.80f + 0.20f * std::sin(st.timeSeconds * 4.2f);
+
+    // 箭头（箭头指向目标所在的一侧）：深色描边 + 金色主体 + 奶油高光
+    AddTri(m_fg, ax + dir * 27.0f * s, ay, ax - dir * 18.0f * s, ay - 20.0f * s, ax - dir * 18.0f * s, ay + 20.0f * s,
+           WithAlpha(0xE0080C14u, alpha));
+    AddTri(m_fg, ax + dir * 21.5f * s, ay, ax - dir * 14.5f * s, ay - 15.5f * s, ax - dir * 14.5f * s, ay + 15.5f * s,
+           WithAlpha(kColGoldBright, alpha * pulse));
+    AddTri(m_fg, ax + dir * 15.0f * s, ay, ax - dir * 9.0f * s, ay - 9.0f * s, ax - dir * 9.0f * s, ay + 9.0f * s,
+           WithAlpha(kColCream, alpha * (0.55f + 0.45f * pulse)));
+
+    // 距离标签：深底小牌 + 金字，文案与罗盘上的 OBJ 行一致
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "OBJ %.0fM", od);
+    const float sc = 1.35f * s;
+    const float tw = TextWidth(sc, buf);
+    const float k = std::max(1.0f, s);
+    const float ly = ay + 30.0f * s;
+    AddRect(m_fg, ax - tw * 0.5f - 5.0f * k, ly - 2.5f * k, tw + 10.0f * k,
+            BitmapFont::kGlyphH * sc + 5.0f * k, WithAlpha(0xB00B1220u, alpha));
+    AddTextCentered(m_fg, ax, ly, sc, WithAlpha(kColGold, alpha), buf);
 }
 
 // ── C-03 屏中下交互提示 ──
