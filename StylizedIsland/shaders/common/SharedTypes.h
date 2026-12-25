@@ -28,8 +28,6 @@ struct PerFrameConstants {
     row_major float4x4 prevViewProj;  // M5b TAA：上一帧未抖动 viewProj（历史重投影）
     float4 taaParams;        // M5b：x = 历史权重, y = 上一帧历史可用, z/w = 当前抖动 NDC x/y
     float4 taaParams2;       // M5b：x/y = 上一帧抖动 NDC x/y, z = TAA 开关, w = 保留
-    float4 waterParams;      // M6：x = 泡沫格网胞元倍率(1=34m), y = 泡沫覆盖偏移(-0.4..0.4), z = 涌浪色带增益(1=默认), w = 白浪阈值偏移(负值=更多白浪)
-    float4 waterParams2;     // M6：x = 岸线泡沫环速度(1=默认), yzw = 保留
 };
 
 ConstantBuffer<PerFrameConstants> gFrame : register(b0);

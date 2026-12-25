@@ -673,30 +673,14 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **归档**：`docs/screenshots/M5b_final_default.png` / `M5b_final_topdown.png` / `M5b_final_grass.png` / `M5b_final_torii.png`（首轮问题截图保留在 `M5b_review1_*.png` 作对照）。**M5b 至此收尾，渲染线 M0~M5 全部完成并实机确认；下一里程碑 M6（HUD 调参面板）**。
 
-### M6：HUD 调参面板（23:15 实现，待实机复测 + 暂停记录）
+### M6 取消（环境调参面板回退）+ TAA 静止微抖修复（2026-12-25 09:20）
 
-**用户 23:08 确认 M5b 收尾（四张复测图归档 `M5b_final_*.png`），23:10 要求"这版结束就先停工并记录"** → 本轮把 M6 代码落地、编译通过后停止，不再开工 M7，实机复测留给恢复后第一件事。
+**背景**：24 日深夜曾试做 M6（`6408056`：`P` 键右侧调参面板 5 页 27 项、预设存读、`1/2/3` 晨/午/黄昏、Cel 运行时为 Ramp LUT 重烘、`PerFrameConstants` 扩到 656 B）。25 日实机启动后用户反馈：① 画面有轻微“镜头在抖”；② 按 `1/2/3` 切不了时段；并明确**环境控制这一块取消**——后续是按游戏做，场景与光照固定，动态天气以后需要再讨论；HUD 只保留当前可用的移动 / 转动视角提示。据此：
 
-**新增文件（已登记 `StylizedIsland.vcxproj`）**：`src/ui/TuningPanel.h` / `src/ui/TuningPanel.cpp`。其余改动均为现有文件。
+1. **回退整个 M6 面板**：`git revert 6408056`（`TuningPanel.h/.cpp`、`RampBaker` 运行时重烘、`Uploader::UploadTexture2D`、`waterParams/waterParams2`、`Hud` 的 text 缩放重载、`PerFrameConstants` 656 B 一并撤销，回到 M5b 的 624 B）。`1/2/3` 与方向键调太阳的 `UpdateSun` / `ApplyTimeOfDay` 也删除，`RecomputeSun()` 只在 `Renderer::Init` 按固定太阳（`m_sunAzimuth = 0.72` / `m_sunElevation = 0.74`）算一次；`R` 只复位相机。HUD 去掉 `SUN` 信息行与 `ARROWS SUN / 1-2-3 …` 提示，改为两行：`CAMERA: RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP / R RESET` 与 `F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / T TAA / ESC`。
+2. **修复 TAA 静止微抖**（`Renderer.cpp` / `Renderer.h`）：原实现用 `m_frameCounter % 16` 每帧推进 Halton(2,3) 相位，相机静止时画面仍在 ±0.5 px 内逐帧亚像素摆动（TAA 历史权重 0.90 下收敛不彻底，肉眼就是镜头在轻微抖）。改为**相位只跟随相机运动推进**：每帧把未抖动 `viewProjNoJitter` 与上一帧 `m_prevViewProj` 做字节比较（新增 `m_taaPhase` 成员），只有变化时才 `(m_taaPhase + 1) % 16`；相机静止则冻结当前相位，此时重投影 `prevUv == uv`，历史与当前完全对齐，画面稳定。相机一开始拖动/滚轮/平移即恢复 Halton 循环。`T` 关 TAA 时抖动为 0，同样无抖动。
 
-1. **TuningParams + 面板（`TuningPanel`）**：全部可调参数集中在一处，默认值 = M5b 已确认常量。
-   - 5 页 27 项：`TIME + SKY`（PALETTE 5 选 1：CLEAR/VIVID/PASTEL/GOLDEN/TWILIGHT；SUN AZIMUTH 0~358° 环绕；SUN ELEVATION 6~74°；SUN GAIN 0.4~2.0；AMBIENT 0.4~2.0；SKY SAT 0.5~1.6）、`CEL SHADING`（CEL STEPS 2~5；CEL SOFTNESS 0.4~2.0；CEL FLOOR 0.12~0.50）、`ATMOSPHERE`（FOG START 60~700 m；FOG END 500~2600 m；FOG DENSITY 0~2；WIND STRENGTH 0~1.5；WIND FREQ 0~1.5）、`POST FX`（BLOOM 0~1.2；EXPOSURE 0.4~1.8；SSAO 0~1.5；SSAO RADIUS 0.3~2.5；OUTLINE 0~1.5；TAA WEIGHT 0.5~0.97）、`WATER`（FOAM CELL SIZE 0.5~2.0；FOAM COVERAGE -0.4~+0.4；SWELL GAIN 0~2；WHITECAP BIAS -0.5~+0.5；SHORE RING SPEED 0~3；BOAT RING RADIUS 0.5~2.0；BOAT RING GAIN 0~1.5）。
-   - 键位：`P` 开关面板（`main.cpp`）；面板打开时 `Tab` 翻页、`↑/↓` 选行、`←/→` 调值（按下即一步，按住 0.28 s 后每 0.045 s 连发）、`R` 复位当前项、`F5` 存预设 / `F6` 读预设 / `F7` 全部复位；面板关闭时方向键仍为原来的太阳微调、`R` 仍重置相机（`R` 从 `Camera::Update` 移到 `Renderer::Frame` 统一分发）。`1/2/3` 时段预设在任意时刻可用：MORNING（az 95°/elev 30°/PASTEL/雾 1.0/曝光 0.95）、NOON（41°/72°/CLEAR/**天空饱和 1.05**/雾 0.85/曝光 0.90）、DUSK（300°/18°/GOLDEN/雾 1.05/曝光 0.98）——旧版 `ApplyTimeOfDay` 的 0.12 与 0.88 仰角相同导致晨/昏长得一样，这次改为三套真正不同的观感。
-   - 预设文件 `bin/tuning_preset.txt`（`key=value` 纯文本，26 个浮点键 + palette 整型键）；读入后 `Sanitize()` 逐项夹区间并保证 `fogEnd ≥ fogStart + 100`。面板底部显示 `SAVED / LOADED (N KEYS) / RESET ALL TO DEFAULTS` 状态 2.5 s。
-2. **右侧面板（`Hud.h/.cpp`）**：`HudData` 增加 `showRightPanel / rightTitle / rightLines`；抽出 `MeasurePanelWidth / AppendPanel`，左面板保持原位置与配色，右面板锚定右上角；标题宽度按 1.15× 计（顺手修掉旧版长标题溢出底板的问题）。行格式 `> SUN AZIMUTH      95 DEG      [#####-----]`（选中行金色，其余淡蓝）。
-3. **太阳 / 色板（`Renderer::RecomputeSun`）**：基准色仍按太阳高度用原公式（低仰角暖金→高仰角亮白；天空按 day 插值），再叠 4 套色板（`CLEAR` 恒等）+ `SKY SAT` + `AMBIENT`（× `sunColor.a`）；`SUN GAIN` 写 `sunDirection.w`；`RecomputeSun` 每帧调用一次（开销可忽略）。默认参数下每一步都是恒等运算 → 与 M5b 一致。
-4. **Cel 重烘（`RampBaker::Rebuild` + `Uploader::UploadTexture2D(initialState)`）**：第 0 行曲线参数化——`steps` 2..5 用阈值表 `{0.48,0.93} / {0.36,0.66,0.93} / {0.30,0.52,0.74,0.93} / {0.26,0.42,0.58,0.76,0.93}`，权重按「前重后轻」归一化到 `1 - floor`；**3 阶时用旧版权重 0.30/0.28/0.08、柔边 0.035/0.030/0.020**，`floor=0.34, softness=1` 与旧曲线逐字节一致（离线校验最大差 2e-16）。`Rebuild` 用 `Uploader` 的临时命令列表：PSR → COPY_DEST → 拷贝 256×8 → PSR → Flush，调用点在 `Renderer::Frame` 录制本帧命令之前；设备重建时 `CreateSceneResources` 也会按当前调参重烘。
-5. **水面调参**：`PerFrameConstants` 末尾新增 `waterParams`(624) / `waterParams2`(640)，`sizeof 624 → 656`；`Water.hlsl` 把硬编码换成纯乘性参数（格网 `cell = 34·x`、覆盖 `smoothstep(0.34-y, 0.68-y, …)`、涌浪增益 ×z、白浪阈值 `0.67 + w`、岸线环 `time·1.7·waterParams2.x`）；船泡沫环半径/强度走既有 `waterFx`。默认值 `(1,0,1,0)/(1,…)` 与 M5a 常量等价。
-6. **后处理 / TAA / 描边**：`bloom / exposure / ssao / ssaoRadius`、`taaParams.x`（历史权重）、`RenderOutline` 强度改为读调参值；`O/B/N/T` 开关语义不变（`B` 关时 Bloom 强度 0、`N` 关时 SSAO 强度 0、`O` 关时跳过描边 draw）。
-7. **HUD**：标题 `M6 TUNING PANEL (P) + POST FX`；`SUN` 行加 `PALETTE xxx`；提示行改为 `P TUNE PANEL / …` 两行；窗口标题 `(M6)`，启动日志 `（M6）`。HUD 计数不变（面板只是 HUD 的额外顶点，仍 1 个 DC）。
+**验证**：DXC（`Post.hlsl` 的 `PSTaa/PSOutline/PSTonemap`、`Water.hlsl` PSMain @ ps_6_5）无错误；Release exit 0、无新增 warning；`bin/StylizedIsland.exe` 09:18 与 `bin/shaders/*` 同步。
 
-**未接项（如实）**：`种子`（运行时重生成地形/植被/道具需销毁并重建全部场景 GPU 资源，风险高，单列后续）；`时段连续时间轴`（用 1/2/3 预设 + 太阳角替代）。
-
-**验证**：DXC `Water.hlsl`（PS 6_5/6_0）、`Sky.hlsl`、`Terrain.hlsl`、`Post.hlsl`（PSOutline/PSTaa/PSTonemap/PSBloomPrefilter/PSSsao × 6_5/6_0）全过；Release exit 0、无新增 warning；`bin/StylizedIsland.exe` 23:13、`bin/shaders/Water.hlsl` / `common/SharedTypes.h` 23:09 同步。**沙箱无法起 GUI**：面板交互、Cel 重烘、三套时段预设需实机截图确认。
-
-**实机复测清单（恢复后第一件事）**：① 启动后画面应与 M5b 的 `M5b_final_*.png` 一致（默认参数恒等）；② `P` 打开右侧面板，`Tab/↑↓/←→/R` 逐项确认数值变化与画面同步，`F7` 复位、`F5`/`F6` 存取 `bin/tuning_preset.txt`；③ 切到 CEL 页改 `CEL STEPS` 2/4/5 看色阶变化且无花屏（Ramp 重烘）；④ `1/2/3` 三张晨/午/黄昏对比图（M6 验收图）；⑤ 面板打开时 `R` 不重置相机、方向键不转太阳，关闭后恢复。
-
-**暂停记录（23:15）**：本轮 M6 代码完成并编译通过后按用户要求**停工**。仓库状态：`master` 待提交本条（M6 + M5b 收尾归档）；`bin/` 与源码同步，Release 可编译可运行（运行时着色器由 `bin/shaders` 加载，已同步）。**未开工**：M7（性能收口）、M8~M13（玩法）。恢复后顺序：M6 实机复测 → M7 → 玩法（见 `PLAN.md` §9）。
-
-### 下一步（恢复后）
-1) 实机复测 M6（上面五项清单，补 3 张晨/午/黄昏对比图归档）；2) M7 性能收口（预算实测表、设备丢失演练、文档定稿）；3) 玩法 M8~M13（`PLAN.md` §9，未开工）。
+### 下一步（M7）
+性能收口：预算实测表、设备丢失恢复演练、文档定稿。~~M6 HUD 调参~~ 已取消（固定场景；动态天气后续再议）。

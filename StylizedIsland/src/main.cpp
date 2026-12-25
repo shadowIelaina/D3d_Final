@@ -41,12 +41,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // 系统 DPI 感知：客户区按物理像素创建，保证 1080p 内容不被拉伸
     SetProcessDPIAware();
     si::LogInit();
-    si::LogInfo("=== StylizedIsland 启动（M6）===");
+    si::LogInfo("=== StylizedIsland 启动（M5）===");
 
     int exitCode = 0;
     try {
         si::Window window;
-        if (!window.Create(instance, L"StylizedIsland - Wind Isle (M6)", 1920, 1080)) {
+        if (!window.Create(instance, L"StylizedIsland - Wind Isle (M5)", 1920, 1080)) {
             throw std::runtime_error("窗口创建失败");
         }
 
@@ -66,7 +66,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             // ── 全局热键 ──
             if (input.WasPressed(VK_ESCAPE)) window.RequestQuit();
             if (input.WasPressed(VK_F1)) renderer.ToggleHud();
-            if (input.WasPressed('P')) renderer.ToggleTuningPanel();   // M6 调参面板（Tab/方向键/R/F5/F6/F7 在面板内）
             if (input.WasPressed('V')) renderer.ToggleVsync();
             if (input.WasPressed('O')) renderer.ToggleOutline();
             if (input.WasPressed('B')) renderer.ToggleBloom();

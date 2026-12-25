@@ -102,10 +102,9 @@ core  ←─ render ←─ passes
 ## 5. 每帧常量与着色器约定
 
 `shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
-字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==656)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608，M6 新增 `waterParams` 在 624、`waterParams2` 在 640）。
-`waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入（半径 × 调参 `boatRingRadius`、强度 = `boatRingGain`），供 `Water.hlsl` 画船周围泡沫环。
-`waterParams` = `(泡沫格网胞元倍率 1=34m, 泡沫覆盖偏移, 涌浪色带增益, 白浪阈值偏移)`，`waterParams2` = `(岸线泡沫环速度, 0,0,0)`，均由 `TuningPanel` 的 WATER 页给出，默认 `(1,0,1,0)` / `(1,…)` 与 M5a 常量逐项等价（纯乘性）。
-`postParams` = `(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`，由 `Renderer::Frame` 从 `TuningPanel` 填；把 Bloom / SSAO 强度置 0 即可关闭对应效果（后处理链路照常跑，方便 A/B 对比，`B` / `N` 键切换）。`taaParams` = `(历史权重（调参 TAA WEIGHT，默认 0.90）, 上一帧历史可用, 当前抖动 NDC x/y)`、`taaParams2` = `(上一帧抖动 NDC x/y, TAA 开关, 0)`、`prevViewProj` = 上一帧**未抖动** viewProj；`T` 键开关 TAA（关闭时抖动为 0、下一帧 `taaReset` 丢弃历史）。`fogParams` / `windParams` / `sunDirection.w` / `sunColor.a` 同样分别来自调参面板的雾、风、SUN GAIN、AMBIENT（默认值见 `TuningParams`）。改动步骤：
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==624)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608）。
+`waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。
+`postParams` = `(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`，由 `Renderer::Frame` 填；把 Bloom / SSAO 强度置 0 即可关闭对应效果（后处理链路照常跑，方便 A/B 对比，`B` / `N` 键切换）。`taaParams` = `(历史权重 0.90, 上一帧历史可用, 当前抖动 NDC x/y)`、`taaParams2` = `(上一帧抖动 NDC x/y, TAA 开关, 0)`、`prevViewProj` = 上一帧**未抖动** viewProj；`T` 键开关 TAA（关闭时抖动为 0、下一帧 `taaReset` 丢弃历史）。改动步骤：
 
 1. 改 `SharedTypes.h` 的 `PerFrameConstants`；
 2. 改 `FrameConstants.h` 同步字段，并更新 `offsetof` / `sizeof` 断言；
@@ -130,29 +129,22 @@ core  ←─ render ←─ passes
   - 新增道具只需改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙 + 在 `Props::Place` 里加摆放规则，**不用动 Pass**。
   - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
   - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。
-- 海水（M4.5 起，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx` / `waterParams` / `waterParams2`。动态元素都在片元里：`SwellField(p,t,footWorld)`（**近/中/远三组**顺风方向波，按像素足迹 `w = 1 - smoothstep(0.09,0.30,foot·k)` 逐级交棒 → Cel 色带增益 `waterParams.z` 倍 + 陡视角 `steepFade` 压低）、`VoronoiEdge()`（`cell = 34 m × waterParams.x` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` **70~190 m** 近景点缀，`cov` `smoothstep(0.34-y, 0.68-y, …)`）、近/中两层 `WindStreak()` 顺风白浪（沿 `(0.86,0.50)` 拉长，`w = 0.022 + 0.30*foot*fv`，阈值 `0.67 + waterParams.w`，`fade` 0.055~0.14）+ 远海**峰顶白沫** `crestTop = smoothstep(0.80,0.90,swellN) × breakup × 0.55`（不要改回等值线 `crestLine`，远波等值线会闭合成长圆环）、岸线同心环（`lapPhase` 的 `-1.7 t` 项乘 `waterParams2.x`）、船泡沫环（`wfx`）；反射 `lerp(base*1.18, skyRefl, 0.34)` 保留海水本色，`WaterFog` 用 1.15 指数混向偏蓝 `seaHaze`。**教训**：不要把远处噪声白浪的阈值边宽按足迹放宽（值噪声梯度小 → 大片浅色糊斑），远海白沫用峰顶填充 + 足迹淡出；陡视角（俯视 86°）靠 `steepT/steepFade` 非线性压到 10%。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出预览（`%TEMP%\si_farwater_sim.py` 为默认机位整帧重放）再实机确认。
+- 海水（M4.5 起，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField(p,t,footWorld)`（**近/中/远三组**顺风方向波，按像素足迹 `w = 1 - smoothstep(0.09,0.30,foot·k)` 逐级交棒 → Cel 色带 0.94~1.08 + 波峰偏青 + 亮青边）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 120~340 m 近景点缀，`cov` 0.25~0.60 保持线条连续）、近/中两层 `WindStreak()` 顺风白浪（沿 `(0.86,0.50)` 拉长，`w = 0.022 + 0.30*foot*fv`，`fade` 0.055~0.14）+ 远海**波峰白冠线** `crestLine`（`|swellN-0.78|` 等值线，宽 `fwidth(swellN)*1.4`）× `breakup`、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）；反射 `lerp(base*1.18, skyRefl, 0.34)` 保留海水本色，`WaterFog` 用 1.15 指数混向偏蓝 `seaHaze`。**教训**：不要把远处噪声白浪的阈值边宽按足迹放宽（值噪声梯度小 → 大片浅色糊斑），远海白沫用等值线细线 + 足迹淡出。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出预览（`%TEMP%\si_farwater_sim.py` 为默认机位整帧重放）再实机确认。
 - 后处理（M5 / M5b，`PostPass.cpp` ↔ `shaders/Post.hlsl` ↔ `Renderer::Frame` Pass 4 + 8~11）：
   - `PostPass` 持有 9 张自管 RT（`kTargetCount`，SRV 从 `m_srvBase` 起连续 9 张，RTV 在自建 `m_rtvHeap`）：0 场景 HDR（RGBA16F，全分辨率）、1 SSAO 原始（R8_UNORM，半分辨率）、2 SSAO 模糊（R8_UNORM，半分辨率）、3..6 Bloom 4 级（RGBA16F，1/2、1/4、1/8、1/16）、7/8 **TAA 历史乒乓**（RGBA16F，全分辨率；`rgb` = 结果色，`a` = 归一化视深 `curW/2400`，天空/开阔海面记 0）。`ResolvedSrvIndex()` = 7 + `m_taaRead` 是 TAA 后的最新结果，Bloom 与合成读它。
   - 一个根签名挂 8 个 PSO：`PSOutline`（alpha 混合 SRC_ALPHA/INV_SRC_ALPHA，直接盖到场景 RT）、`PSTaa`、`PSSsao`、`PSSsaoBlur`、`PSBloomPrefilter`、`PSBloomDown`、`PSBloomUp`（加法混合 ONE/ONE）、`PSTonemap`（输出后台缓冲格式）；顶点统一用 `VSFullscreen`（`SV_VertexID` 全屏三角形）。
-  - **描边 `PSOutline`**（t0 = 主深度，**Pass 4，在 PROP 与 VEG 之间**）：深度重建世界点/视深/中心差分法线 → Roberts Cross 深度边（相对视深差 0.035~0.10）+ 法线折痕边（0.35~0.80，仅 80~240 m 内）；中心无几何或 `worldPos.y < 0.02` 直接 `discard`（避免地形网格边界在水里画出假线、海床线透出水面）；强度取自调参面板 POST FX 页的 `OUTLINE`（默认 0.85），`O` 键同时控制它是否发起 draw（与几何描边壳一起开关）。因为它跑在植被之前，深度里没有草/树，细草叶与树冠不会被描边（首轮实机踩坑记录见 WORKLOG「M5b 首轮实机复核」）。
-  - **TAA `PSTaa`**（t0 = 场景 HDR，t1 = 上一帧历史，t2 = 主深度）：当前帧投影带 Halton(2,3) ±0.5 px 抖动（`Camera::SetJitter` 改投影 Z 行）；由深度重建世界点 → `prevViewProj`（未抖动）重投影 + `prevJitterUV` → 3×3 邻域 AABB clamp → 视深差 >4% / 越界 / `taaReset` 丢弃历史 → 位移 >24 px 时历史权重 0.9→0.5。**注意**：所有用 `gFrame.viewProj` 投影到屏幕的采样式 Pass（SSAO）与 `invViewProj` 反投影的 Pass（Sky/Water/TAA）都自动跟抖动一致；HUD 在色调映射之后，不受抖动影响。`Camera::ViewProjNoJitter()` 只给 `prevViewProj` 用。
+  - **描边 `PSOutline`**（t0 = 主深度，**Pass 4，在 PROP 与 VEG 之间**）：深度重建世界点/视深/中心差分法线 → Roberts Cross 深度边（相对视深差 0.035~0.10）+ 法线折痕边（0.35~0.80，仅 80~240 m 内）；中心无几何或 `worldPos.y < 0.02` 直接 `discard`（避免地形网格边界在水里画出假线、海床线透出水面）；强度 0.85 由 `O` 键控制（同时控制几何描边壳），关掉时不发起 draw。因为它跑在植被之前，深度里没有草/树，细草叶与树冠不会被描边（首轮实机踩坑记录见 WORKLOG「M5b 首轮实机复核」）。
+  - **TAA `PSTaa`**（t0 = 场景 HDR，t1 = 上一帧历史，t2 = 主深度）：当前帧投影带 Halton(2,3) ±0.5 px 抖动（`Camera::SetJitter` 改投影 Z 行）；由深度重建世界点 → `prevViewProj`（未抖动）重投影 + `prevJitterUV` → 3×3 邻域 AABB clamp → 视深差 >4% / 越界 / `taaReset` 丢弃历史 → 位移 >24 px 时历史权重 0.9→0.5。**相位跟随相机**：`Renderer::Frame` 每帧比较未抖动 `viewProjNoJitter` 与 `m_prevViewProj`，只有相机移动时才推进 `m_taaPhase`（0..15），相机静止则冻结相位——否则静止画面逐帧 ±0.5 px 摆动会像“镜头在抖”（2026-12-25 修，见 WORKLOG「M6 取消 + TAA 静止微抖修复」）。**注意**：所有用 `gFrame.viewProj` 投影到屏幕的采样式 Pass（SSAO）与 `invViewProj` 反投影的 Pass（Sky/Water/TAA）都自动跟抖动一致；HUD 在色调映射之后，不受抖动影响。`Camera::ViewProjNoJitter()` 只给 `prevViewProj` 与相位判断用。
   - 根签名：`b0` 每帧常量（根 CBV）、`b1` 每 Pass 参数（4 个根常量，`SetGraphicsRoot32BitConstants`）、`t0`/`t1`/`t2` **三张各 1 个描述符的独立表**（调用方把任意 SRV 槽指给它们，所以一个着色器文件能服务所有后处理 Pass）、静态采样器 `s0` 线性 Clamp、`s1` 点 Clamp。
   - SSAO：由主深度重建世界点，`cross(ddy, ddx)` 求法线（放在天空早退之前，保证导数在统一控制流里）；世界半径 `clamp(distCam*0.006, 1, 4) * postParams.w`，12 采样黄金角半球 + 交错梯度噪声旋转，视距 550~950 m 淡出；再做 3×3 深度双边模糊。
   - Bloom：`PSBloomPrefilter` **按亮度**（`Luminance(c)`）软膝阈值（0.82 / 膝宽 0.14）从场景提取亮部到 bloom0——不要改回 `max(r,g,b)`：青蓝天空的 B 通道接近 1 但亮度只有 ~0.83，按最大通道会让整片天空自己发光；`PSBloomDown` 盒式降采样到 1/16；`PSBloomUp` 3×3 tent 加法累加回 bloom0。
   - `PSTonemap`：`scene × AO + bloom × postParams.x` → `pow(2.2)` 线性化（允许 >1 交给 ACES 滚降）→ 曝光 `postParams.y` → ACES（Narkowicz 拟合）→ `pow(1/2.2)` → 对比 1.06 → 饱和 `1.06 + 0.70 * smoothstep(0.58, 0.94, 亮度)`（高光回补，抵消 ACES 对青蓝天空/云的去饱和；中性白不变）→ 抖动。
   - `PostPass::Resize` 重建全部 9 张 RT 并重写同槽 SRV（`m_taaRead` 归 0，`Renderer::Resize` 同时 `m_taaHistoryValid = false`）；`Destroy()` 在 `DestroySceneResources` 调用；新增后处理 Pass 时改 `Post.hlsl` 入口 + `PostPass::Create` 的 `makePso`（blendMode 0 覆盖 / 1 加法 / 2 alpha）+ `Renderer::Frame` 调用即可。
 - 地形细节法线（M5b，`Terrain.hlsl`）：两层 `Fbm2` 梯度（1.82 / 0.44 m⁻¹，幅值 0.085 / 0.070，等效坡度约 5°）× 各自足迹淡出（0.10~0.30、0.45~1.20 m）× splat 权重（草 1.0 / 岩 0.85 / 沙 0.35 / 水下 0.10），投影到切平面后加回 `N`；在 `SampleShadow` / `StylizedShade` 之前完成。**幅值不要超过 0.12**：再大会把 Cel 色阶与风格化高光切成细长亮纹（首轮实机踩坑记录见 WORKLOG）。
-- 调参面板（M6，`src/ui/TuningPanel.h/.cpp` + `src/ui/Hud.*` 右侧面板 + `Renderer::RecomputeSun/Frame`）：
-  - `TuningParams` 是全部可调参数的**唯一来源**（太阳角/色板/天空饱和/阳光与环境光倍率/Cel 三参/雾三参/风两参/Bloom·曝光·SSAO·SSAO 半径·描边强度·TAA 权重/水面五参 + 船泡沫环两参），默认值 = M5b 实机确认过的常量。`Renderer` 每帧读 `m_tuning.Params()` 写进 `PerFrameConstants`（不再有散落的魔法数字），**新增可调项只在 `TuningPanel.cpp` 的页表里加一行 + 在 `Renderer::Frame` 消费**。
-  - `Renderer::Frame` 输入顺序：`R`（面板关 = 相机重置，由 Renderer 处理；`Camera::Update` 已移除 `R`）→ `m_camera.Update` → `m_tuning.Update`（面板开时接管 Tab/上下/左右/R/F5/F6/F7；左右按住 0.28 s 后每 0.045 s 连发）→ `1/2/3` 时段预设 `ApplyTimePreset(0/1/2)`（任意时刻可用，写太阳角/色板/雾/曝光）→ `UpdateSun`（面板关时才允许方向键微调太阳）→ 若 `delta.celChanged` 则 `m_ramp.Rebuild` → `RecomputeSun`。
-  - **Cel 重烘**：`RampBaker::Rebuild` 只重算第 0 行并覆盖上传 256×8 LUT。`Uploader::UploadTexture2D` 增加 `initialState` 参数（默认 `COPY_DEST`；重烘时传 `PIXEL_SHADER_RESOURCE`，内部先切回 `COPY_DEST` 再拷、拷完切回 PSR 并 Flush）。**Rebuild 必须在录制本帧命令之前调用**（内部 `Queue::Flush` 会等 GPU）。3 阶 + 柔边 1.0 + 底值 0.34 时 `CelValue` 与旧版逐字节一致，默认不改观感。
-  - 右侧面板：`HudData.showRightPanel/rightTitle/rightLines`，`Hud::Build` 用 `MeasurePanelWidth/AppendPanel` 画第二块底板（锚定右上角；标题按 1.15× 计宽，避免长标题溢出底板）。`F1` 隐藏 HUD 时左右面板一起隐藏。
-  - 预设文件：`bin/tuning_preset.txt`（`F5` 存 / `F6` 读 / `F7` 全部复位），`key=value` 纯文本；读取后 `Sanitize()` 逐项夹到合法区间并保证 `fogEnd ≥ fogStart + 100`。
-  - **默认值即契约**：面板里任何默认值都必须保持 M5b 的观感（色板 CLEAR / 饱和 1.0 / 倍率 1.0 都是恒等；水体参数为纯乘性 1.0 / 0.0）。改默认值等于改画面，需重新走实机确认。
 - 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
 - 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。
   主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
-- Ramp LUT 行号约定：`0` Cel 色阶（默认 3 阶；M6 可由调参面板改 2~5 阶/柔边/底值并运行时重烘）、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
+- Ramp LUT 行号约定：`0` Cel 3 阶、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
 - 光照统一走 `common/StylizedLighting.hlsl` 的 `StylizedShade()` / `SampleShadow()` / `ApplyFog()`，
   **不要在单个 Pass 里另写一套**，否则风格会散。
 
@@ -218,9 +210,9 @@ core  ←─ render ←─ passes
 3. ~~**M4**：道具（和风地标全套：鸟居/石灯/水井/小祠/地藏/长椅/樱花/竹/倒木/木拱桥/芦苇/石墙/栅栏 + 程序化小帆船）+ 接触阴影 + 只对道具生效的 1~2px 细描边 + 风摆/船随波 + 道具投影。~~ ✅ 已完成（见 WORKLOG M4 与 [ASSETS.md](ASSETS.md)）
    辅助接口：`Props::Load / Place`（种子同地形）、`Props::Instances / MeshCount / Draw`；加道具改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙，再在 `Props::Place` 加摆放规则。
 4. ~~**M4.5**：风之杖 HD 方向融合——卡通动态海水（Voronoi 泡沫格网 + 深蓝暗环 / Cel 涌浪色带 / 顺风白浪 / 岸线同心泡沫环 / 小船泡沫环）、岩石水密修复（80 面块面）、道具整体放大 ~1.5× 与木桥提亮。~~ ✅ 已完成（见 WORKLOG「M4 复核 + 风之杖 HD 海水」、PLAN §8）
-5. ~~**M5**~~ ✅ 全部完成并实机确认：M5a（HDR + SSAO + Bloom + ACES + 远海）与 M5b（TAA + 全屏深度/法线描边 + 地形细节法线），见 WORKLOG。
-6. ~~**M6**：HUD 调参面板（`P`；太阳角/色板/Cel 阶数/雾/风/后处理/水面 + 晨/午/黄昏预设 + F5/F6/F7 预设存取）~~ 🚧 代码完成并编译通过（23:13），**待实机复测**；种子（运行时重生成地形/植被/道具）本轮未接，见 WORKLOG「M6」。
-7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。**当前暂停，恢复后从 M6 实机复测 → M7 继续。**
+5. ~~**M5**：M5a HDR 中间缓冲 + SSAO + Bloom + ACES；M5b TAA（抖动投影 + 历史重投影 + 邻域 clamp）+ 全屏深度/法线描边（Roberts Cross）+ 地形细节法线。~~ ✅ 已完成并实机确认（见 WORKLOG「M5a 后处理」「M5b」各节）。
+6. ~~**M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子 + 后处理参数 Bloom/曝光/SSAO 强度）+ 预设对比图。~~ ❌ 已取消并回退（2026-12-25）：后续按游戏做、场景固定，不做运行时环境调参；`Renderer::RecomputeSun` 只在 `Init` 按固定太阳角算一次，`1/2/3` 与方向键调太阳已移除（`R` 只复位相机）。
+7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
 
 ---
 

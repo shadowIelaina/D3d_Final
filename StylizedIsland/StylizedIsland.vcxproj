@@ -119,7 +119,6 @@
     <ClCompile Include="src\passes\PostPass.cpp" />
     <ClCompile Include="src\ui\BitmapFont.cpp" />
     <ClCompile Include="src\ui\Hud.cpp" />
-    <ClCompile Include="src\ui\TuningPanel.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\D3D12Common.h" />
@@ -154,7 +153,6 @@
     <ClInclude Include="src\passes\PostPass.h" />
     <ClInclude Include="src\ui\BitmapFont.h" />
     <ClInclude Include="src\ui\Hud.h" />
-    <ClInclude Include="src\ui\TuningPanel.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\Hud.hlsl" />

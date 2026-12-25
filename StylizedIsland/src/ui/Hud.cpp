@@ -139,37 +139,6 @@ void Hud::AppendText(float x, float y, float scale, uint32_t argb, const char* t
     }
 }
 
-float Hud::MeasurePanelWidth(const std::string& title, const std::vector<HudLine>& lines, float scale,
-                             float padding) const {
-    const float charAdvance = BitmapFont::kAdvance * scale;
-    // 标题按 1.15× 字号绘制，宽度按 1.15 倍计（否则长标题会溢出底板）
-    float maxChars = static_cast<float>(title.size()) * 1.15f;
-    for (const HudLine& line : lines) {
-        maxChars = std::max(maxChars, static_cast<float>(line.text.size()));
-    }
-    return maxChars * charAdvance + padding * 2.0f;
-}
-
-void Hud::AppendPanel(float originX, float originY, float panelW, const char* title, const std::vector<HudLine>& lines,
-                      float scale, float padding) {
-    const float lineHeight = (BitmapFont::kGlyphH + 3.0f) * scale;
-    const float panelH = lineHeight * (static_cast<float>(lines.size()) + 1.6f) + padding * 2.0f;
-
-    // 底板 + 顶部强调条（暖金色，呼应原神 UI 的描边感）
-    float solid[4];
-    BitmapFont::SolidUV(solid);
-    AppendQuad(originX, originY, panelW, panelH, solid, 0x8C0B1220u);
-    AppendQuad(originX, originY, panelW, 2.0f, solid, 0xE6FFC24Du);
-
-    AppendText(originX + padding, originY + padding, scale * 1.15f, 0xFFFFD98Au, title);
-
-    float y = originY + padding + lineHeight * 1.6f;
-    for (const HudLine& line : lines) {
-        AppendText(originX + padding, y, scale, line.color, line.text.c_str());
-        y += lineHeight;
-    }
-}
-
 void Hud::Build(const HudData& data) {
     m_vertices.clear();
 
@@ -177,22 +146,35 @@ void Hud::Build(const HudData& data) {
         AppendGradientQuad(0.0f, 0.0f, static_cast<float>(data.screenW), static_cast<float>(data.screenH),
                            data.bgTop, data.bgBottom);
     }
+    if (!data.showPanel) return;
 
+    const float scale = data.scale;
+    const float lineHeight = (BitmapFont::kGlyphH + 3.0f) * scale;
     const float padding = 10.0f;
+    const float charAdvance = BitmapFont::kAdvance * scale;
+
+    // 计算版心宽度
+    float maxChars = static_cast<float>(data.title.size());
+    for (const HudLine& line : data.lines) {
+        maxChars = std::max(maxChars, static_cast<float>(line.text.size()));
+    }
+    const float panelW = maxChars * charAdvance + padding * 2.0f;
+    const float panelH = lineHeight * (static_cast<float>(data.lines.size()) + 1.6f) + padding * 2.0f;
     const float originX = 14.0f;
     const float originY = 14.0f;
 
-    if (data.showPanel) {
-        const float panelW = MeasurePanelWidth(data.title, data.lines, data.scale, padding);
-        AppendPanel(originX, originY, panelW, data.title.c_str(), data.lines, data.scale, padding);
-    }
+    // 底板 + 顶部强调条（暖金色，呼应原神 UI 的描边感）
+    float solid[4];
+    BitmapFont::SolidUV(solid);
+    AppendQuad(originX, originY, panelW, panelH, solid, 0x8C0B1220u);
+    AppendQuad(originX, originY, panelW, 2.0f, solid, 0xE6FFC24Du);
 
-    // M6 调参面板：右侧独立底板，向左按实际宽度贴边；屏幕过窄时退回左侧（与左面板重叠但至少可见）
-    if (data.showRightPanel && (!data.rightLines.empty() || !data.rightTitle.empty())) {
-        const float panelW = MeasurePanelWidth(data.rightTitle, data.rightLines, data.scale, padding);
-        float x = static_cast<float>(data.screenW) - panelW - originX;
-        if (x < originX) x = originX;
-        AppendPanel(x, originY, panelW, data.rightTitle.c_str(), data.rightLines, data.scale, padding);
+    AppendText(originX + padding, originY + padding, scale * 1.15f, 0xFFFFD98Au, data.title.c_str());
+
+    float y = originY + padding + lineHeight * 1.6f;
+    for (const HudLine& line : data.lines) {
+        AppendText(originX + padding, y, scale, line.color, line.text.c_str());
+        y += lineHeight;
     }
 }
 

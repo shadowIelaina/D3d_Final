@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #include "core/Input.h"
@@ -35,23 +36,6 @@ std::wstring ResolveAssetRoot() {
         if (std::filesystem::exists(candidate)) return candidate.wstring();
     }
     return L"assets";
-}
-
-// M6 调参预设文件：放在 exe 同级（bin/tuning_preset.txt）
-std::wstring ResolvePresetPath() {
-    wchar_t exePath[MAX_PATH] = {};
-    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    if (len > 0) return (std::filesystem::path(exePath).parent_path() / L"tuning_preset.txt").wstring();
-    return L"tuning_preset.txt";
-}
-
-// 调参面板的 Cel 字段 → RampBaker 的烘焙参数
-CelRampParams CelFromTuning(const TuningParams& p) {
-    CelRampParams cel;
-    cel.steps = std::clamp(static_cast<int>(std::lround(p.celSteps)), 2, 5);
-    cel.softness = p.celSoftness;
-    cel.floor = p.celFloor;
-    return cel;
 }
 
 float Saturate(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -102,14 +86,12 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     }
 
     m_camera.Reset();
-    m_tuning.SetPresetPath(ResolvePresetPath());
     RecomputeSun();
 
     CreateDeviceSide();
     CreateSwapChainSide();
 
     LogInfo("渲染器初始化完成: %ux%u, %u 帧环形缓冲", m_width, m_height, kFrameCount);
-    LogInfo("M6 调参面板就绪（P 开关），预设文件: %ls", m_tuning.PresetPath().c_str());
 }
 
 void Renderer::CreateDeviceSide() {
@@ -147,11 +129,6 @@ void Renderer::CreateSceneResources() {
     m_depthSrvIndex = m_srvTableBase + 3;
     m_terrain.CreateGpu(m_device.Get(), m_srvHeap, m_uploader, m_srvTableBase + 0);
     m_ramp.Create(m_device.Get(), m_uploader, m_srvHeap, m_srvTableBase + 1);
-    // M6：设备重建 / 初始化时把当前调参的 Cel 曲线烘进 LUT（默认参数与旧版逐字节一致，跳过重烘）
-    {
-        const CelRampParams cel = CelFromTuning(m_tuning.Params());
-        if (cel != CelRampParams{}) m_ramp.Rebuild(m_device.Get(), m_uploader, cel);
-    }
     m_shadowPass.Create(m_device.Get(), m_compiler, m_srvHeap, m_srvTableBase + 2);
     m_vegetation.CreateGpu(m_device.Get(), m_uploader);
     m_props.CreateGpu(m_device.Get(), m_uploader);
@@ -302,112 +279,22 @@ std::string Renderer::Narrow(const std::wstring& text) {
 
 // ─────────────────────────────────────────────────────────────
 // 太阳 / 天空色板（显示色，直接写入 8bit 后台缓冲）
-// M6：基准色仍由太阳高度派生（与 M5b 相同的公式）；再叠调参面板的「色板 / 天空饱和 / 环境光倍率」。
-// 默认参数（CLEAR / 1.0 / 1.0）时每一步都是恒等运算，结果与 M5b 完全一致。
 // ─────────────────────────────────────────────────────────────
 void Renderer::RecomputeSun() {
-    const TuningParams& tp = m_tuning.Params();
-    constexpr float kDegToRad = 3.14159265f / 180.0f;
-    const float az = tp.sunAzimuth * kDegToRad;
-    const float el = tp.sunElevation * kDegToRad;
-    const float ce = std::cos(el);
-    const float se = std::sin(el);
-    m_sunDir = XMFLOAT3(ce * std::sin(az), se, ce * std::cos(az));
+    const float ce = std::cos(m_sunElevation);
+    const float se = std::sin(m_sunElevation);
+    m_sunDir = XMFLOAT3(ce * std::sin(m_sunAzimuth), se, ce * std::cos(m_sunAzimuth));
 
     // 高度决定色温：低角度暖金，高角度亮白
-    const float t = Smooth01((el - 0.10f) / 1.05f);
-    XMFLOAT4 sun(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
+    const float t = Smooth01((m_sunElevation - 0.10f) / 1.05f);
+
+    m_sunColor = XMFLOAT4(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
     // 天空色板：按日照强度（day）在「暖金地平线」与「骨白偏蓝晴空」之间插值
     // （不再用地平线暖米色常量，否则默认低仰角天空带会发灰发青）
-    const float day = Smooth01((el - 0.30f) / 0.45f);
-    XMFLOAT4 top(0.13f, 0.40f + 0.10f * day, 0.72f + 0.18f * day, 1.0f);
-    XMFLOAT4 hor(0.99f - 0.34f * day, 0.84f - 0.02f * day, 0.68f + 0.30f * day, 1.0f);
-    XMFLOAT4 amb(0.40f, 0.47f, 0.72f, 0.75f - 0.22f * t);
-
-    // 朝目标色混合（k = 混合比例）；s=1 时饱和度为恒等
-    auto mix3 = [](float& a, float b, float k) { a = a + (b - a) * k; };
-    auto sat3 = [](XMFLOAT4& c, float s) {
-        if (std::fabs(s - 1.0f) < 1e-5f) return;
-        const float l = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
-        c.x = l + (c.x - l) * s;
-        c.y = l + (c.y - l) * s;
-        c.z = l + (c.z - l) * s;
-    };
-
-    // M6 色板（0 CLEAR 不改动基色）
-    switch (tp.palette) {
-        case 1:  // VIVID：更饱和的海天 + 偏青地平线
-            sat3(top, 1.28f);
-            sat3(hor, 1.28f);
-            mix3(hor.x, 0.60f, 0.35f);
-            mix3(hor.y, 0.89f, 0.35f);
-            mix3(hor.z, 1.00f, 0.35f);
-            break;
-        case 2:  // PASTEL：低饱和淡彩
-            sat3(top, 0.72f);
-            sat3(hor, 0.72f);
-            mix3(top.x, 0.45f, 0.35f);
-            mix3(top.y, 0.72f, 0.35f);
-            mix3(top.z, 0.95f, 0.35f);
-            mix3(hor.x, 0.90f, 0.45f);
-            mix3(hor.y, 0.95f, 0.45f);
-            mix3(hor.z, 0.99f, 0.45f);
-            mix3(sun.x, 1.00f, 0.35f);
-            mix3(sun.y, 0.93f, 0.35f);
-            mix3(sun.z, 0.85f, 0.35f);
-            break;
-        case 3:  // GOLDEN：金色地平线 + 琥珀阳光
-            mix3(top.x, 0.16f, 0.45f);
-            mix3(top.y, 0.30f, 0.45f);
-            mix3(top.z, 0.62f, 0.45f);
-            mix3(hor.x, 1.00f, 0.65f);
-            mix3(hor.y, 0.74f, 0.65f);
-            mix3(hor.z, 0.46f, 0.65f);
-            mix3(sun.x, 1.00f, 0.70f);
-            mix3(sun.y, 0.75f, 0.70f);
-            mix3(sun.z, 0.44f, 0.70f);
-            sat3(top, 1.12f);
-            sat3(hor, 1.12f);
-            break;
-        case 4:  // TWILIGHT：紫蓝暮色 + 粉橙地平线
-            mix3(top.x, 0.14f, 0.65f);
-            mix3(top.y, 0.16f, 0.65f);
-            mix3(top.z, 0.42f, 0.65f);
-            mix3(hor.x, 0.95f, 0.60f);
-            mix3(hor.y, 0.52f, 0.60f);
-            mix3(hor.z, 0.66f, 0.60f);
-            mix3(sun.x, 1.00f, 0.55f);
-            mix3(sun.y, 0.56f, 0.55f);
-            mix3(sun.z, 0.48f, 0.55f);
-            mix3(amb.x, 0.42f, 0.50f);
-            mix3(amb.y, 0.36f, 0.50f);
-            mix3(amb.z, 0.66f, 0.50f);
-            break;
-        default:
-            break;
-    }
-
-    // 天空饱和度倍率（默认 1.0 恒等）
-    sat3(top, tp.skySat);
-    sat3(hor, tp.skySat);
-    // 环境光强度倍率（sunColor.a 是环境光强度；默认 1.0 恒等）；阳光强度倍率在 Frame 里写进 sunDirection.w
-    sun.w = std::clamp(sun.w * tp.ambient, 0.0f, 3.0f);
-
-    m_sunColor = sun;
-    m_skyTop = top;
-    m_skyHorizon = hor;
-    m_ambientTint = amb;
-}
-
-void Renderer::UpdateSun(const Input& input, float deltaSeconds) {
-    // M6：调参面板打开时方向键归面板导航（选行/调值），这里不动太阳；面板关闭时保持原来的手感
-    if (m_tuning.Open()) return;
-    TuningParams& tp = m_tuning.MutableParams();
-    const float rate = 0.55f * deltaSeconds * 57.29578f;   // 原 0.55 rad/s → 度/秒
-    if (input.IsDown(VK_LEFT)) tp.sunAzimuth = std::fmod(tp.sunAzimuth - rate + 3600.0f, 360.0f);
-    if (input.IsDown(VK_RIGHT)) tp.sunAzimuth = std::fmod(tp.sunAzimuth + rate, 360.0f);
-    if (input.IsDown(VK_UP)) tp.sunElevation = std::clamp(tp.sunElevation + rate * 0.7f, 6.0f, 74.0f);
-    if (input.IsDown(VK_DOWN)) tp.sunElevation = std::clamp(tp.sunElevation - rate * 0.7f, 6.0f, 74.0f);
+    const float day = Smooth01((m_sunElevation - 0.30f) / 0.45f);
+    m_skyTop = XMFLOAT4(0.13f, 0.40f + 0.10f * day, 0.72f + 0.18f * day, 1.0f);
+    m_skyHorizon = XMFLOAT4(0.99f - 0.34f * day, 0.84f - 0.02f * day, 0.68f + 0.30f * day, 1.0f);
+    m_ambientTint = XMFLOAT4(0.40f, 0.47f, 0.72f, 0.75f - 0.22f * t);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -433,44 +320,31 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     m_profiler.BeginFrame(list, frameIndex);
 
-    // 4) 输入 → 相机 / 调参面板 / 太阳
+    // 4) 输入 → 相机（场景固定：太阳/天空在 Init 里算一次，运行时不提供环境调参）
     const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
-    // M6：`R` 键——面板关闭时重置相机；面板打开时由 TuningPanel 用作"复位当前项"
-    if (!m_tuning.Open() && ctx.input->WasPressed('R')) m_camera.Reset();
     m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
 
-    // M6 调参面板：Tab 翻页 / 上下选行 / 左右调值 / R 复位当前项 / F5 存 / F6 读 / F7 全复位
-    const TuningPanel::Delta tuningDelta = m_tuning.Update(*ctx.input, ctx.deltaSeconds);
-    // 1/2/3 时段预设（晨 / 午 / 黄昏）：面板开关状态都可用
-    if (ctx.input->WasPressed('1')) m_tuning.ApplyTimePreset(0);
-    if (ctx.input->WasPressed('2')) m_tuning.ApplyTimePreset(1);
-    if (ctx.input->WasPressed('3')) m_tuning.ApplyTimePreset(2);
-    UpdateSun(*ctx.input, ctx.deltaSeconds);
-    const TuningParams& tuning = m_tuning.Params();
-
-    // Cel 参数变化 → 重烘 Ramp LUT 第 0 行（内部会 Flush 等 GPU 完成，必须在本帧命令录制之前）
-    if (tuningDelta.celChanged) {
-        m_ramp.Rebuild(m_device.Get(), m_uploader, CelFromTuning(tuning));
-    }
-    // 按当前调参重算太阳方向 / 色温 / 天空色板（每帧一次，开销可忽略）
-    RecomputeSun();
-
-    // 4.5) M5b TAA：Halton(2,3) 亚像素抖动（NDC，±0.5 px）加到投影矩阵上；关闭时抖动为 0 且重置历史
+    // 4.5) M5b TAA：Halton(2,3) 亚像素抖动（NDC，±0.5 px）加到投影矩阵上；关闭时抖动为 0 且重置历史。
+    // 相位只在相机运动（未抖动 viewProj 与上一帧不同）时推进：相机静止时冻结在当前相位，
+    // 否则 16 相位循环会让静止画面在 ±0.5 px 内持续微晃（看起来就是“镜头在抖”）。
     constexpr uint32_t kTaaPhases = 16;
     const bool taaReset = !m_taaEnabled || !m_taaHistoryValid;
-    const uint32_t taaPhase = m_taaEnabled ? static_cast<uint32_t>(m_frameCounter % kTaaPhases) : 0u;
+    const XMMATRIX viewProjNoJitter = m_camera.ViewProjNoJitter();
+    XMFLOAT4X4 curNoJitter{};
+    XMStoreFloat4x4(&curNoJitter, viewProjNoJitter);
+    const bool cameraMoved = (std::memcmp(&curNoJitter, &m_prevViewProj, sizeof(curNoJitter)) != 0);
+    if (m_taaEnabled && cameraMoved) m_taaPhase = (m_taaPhase + 1u) % kTaaPhases;
     float jitterX = 0.0f;
     float jitterY = 0.0f;
     if (m_taaEnabled) {
-        jitterX = (Halton(taaPhase + 1u, 2u) - 0.5f) * 2.0f / static_cast<float>(m_width);
-        jitterY = (Halton(taaPhase + 1u, 3u) - 0.5f) * 2.0f / static_cast<float>(m_height);
+        jitterX = (Halton(m_taaPhase + 1u, 2u) - 0.5f) * 2.0f / static_cast<float>(m_width);
+        jitterY = (Halton(m_taaPhase + 1u, 3u) - 0.5f) * 2.0f / static_cast<float>(m_height);
     }
     m_camera.SetJitter(jitterX, jitterY);
 
     // 5) 组装每帧常量
     PerFrameConstants pfc{};
     const XMFLOAT3 camPos = m_camera.Position();
-    const XMMATRIX viewProjNoJitter = m_camera.ViewProjNoJitter();
     {
         const XMMATRIX viewProj = m_camera.ViewProj();
         const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
@@ -479,7 +353,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 
         // TAA 历史重投影用上一帧未抖动 viewProj + 上一帧抖动偏移；写入后记录本帧状态供下一帧用
         pfc.prevViewProj = m_prevViewProj;
-        pfc.taaParams = XMFLOAT4(tuning.taaWeight, taaReset ? 0.0f : 1.0f, jitterX, jitterY);
+        pfc.taaParams = XMFLOAT4(0.90f, taaReset ? 0.0f : 1.0f, jitterX, jitterY);
         pfc.taaParams2 = XMFLOAT4(m_prevJitterX, m_prevJitterY, m_taaEnabled ? 1.0f : 0.0f, 0.0f);
         XMStoreFloat4x4(&m_prevViewProj, viewProjNoJitter);
         m_prevJitterX = jitterX;
@@ -487,33 +361,28 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_taaHistoryValid = m_taaEnabled;
 
         pfc.cameraPosition = XMFLOAT4(camPos.x, camPos.y, camPos.z, static_cast<float>(ctx.totalSeconds));
-        pfc.sunDirection = XMFLOAT4(m_sunDir.x, m_sunDir.y, m_sunDir.z, tuning.sunGain);   // w = 阳光强度倍率
-        pfc.sunColor = m_sunColor;                                                         // a = 环境光强度
+        pfc.sunDirection = XMFLOAT4(m_sunDir.x, m_sunDir.y, m_sunDir.z, 1.0f);
+        pfc.sunColor = m_sunColor;
         pfc.skyTop = m_skyTop;
         pfc.skyHorizon = m_skyHorizon;
         pfc.ambientTint = m_ambientTint;
         pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.35f, 0.0f);
-        pfc.fogParams = XMFLOAT4(tuning.fogStart, tuning.fogEnd, tuning.fogDensity, 0.0f);
-        pfc.windParams = XMFLOAT4(tuning.windStrength, tuning.windFreq, static_cast<float>(ctx.totalSeconds), 1.0f);
+        pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
+        pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);
         pfc.screenParams =
             XMFLOAT4(static_cast<float>(m_width), static_cast<float>(m_height),
                      1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
 
-        // 风之杖式动态水：小帆船周围的泡沫环（半径取船体半长 × 船缩放 × 调参半径倍率，强度可调）
+        // 风之杖式动态水：小帆船周围的泡沫环（半径取船体半长，随缩放）
         pfc.waterFx = XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
         const int boatMesh = m_props.FindMesh("boat");
         if (boatMesh >= 0 && !m_props.Instances(static_cast<uint32_t>(boatMesh)).empty()) {
             const PropInstance& boat = m_props.Instances(static_cast<uint32_t>(boatMesh)).front();
-            pfc.waterFx = XMFLOAT4(boat.position.x, boat.position.z, 2.55f * boat.scale * tuning.boatRingRadius,
-                                   tuning.boatRingGain);
+            pfc.waterFx = XMFLOAT4(boat.position.x, boat.position.z, 2.55f * boat.scale, 1.0f);
         }
-        // M6 水面调参：x 格网胞元倍率 / y 覆盖偏移 / z 涌浪增益 / w 白浪阈值偏移（正偏置 = 更多白浪 → 阈值降低）
-        pfc.waterParams = XMFLOAT4(tuning.latticeCell, tuning.foamCoverage, tuning.swellGain, -0.20f * tuning.whitecapBias);
-        pfc.waterParams2 = XMFLOAT4(tuning.shoreRingSpeed, 0.0f, 0.0f, 0.0f);
 
         // M5 后处理参数：Bloom 强度 / 曝光 / SSAO 强度 / SSAO 半径倍率（关闭时把强度置 0，链路照常跑以便 A/B 对比）
-        pfc.postParams = XMFLOAT4(m_bloomEnabled ? tuning.bloom : 0.0f, tuning.exposure,
-                                  m_ssaoEnabled ? tuning.ssao : 0.0f, tuning.ssaoRadius);
+        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.38f : 0.0f, 0.92f, m_ssaoEnabled ? 0.80f : 0.0f, 1.0f);
 
         m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
                             pfc);
@@ -564,7 +433,7 @@ void Renderer::Frame(const FrameContext& ctx) {
     // ── Pass 4：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景；随后由 TAA 抗锯齿）。
     //            植被 / 水面 / 云在它之后绘制，会自然覆盖落在它们背后的墨线，所以草簇与树冠不会被描成黑边 ──
     m_profiler.BeginPass(list, frameIndex, 4, "OUTLINE");
-    m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? tuning.outline : 0.0f);
+    m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? 0.85f : 0.0f);
     m_profiler.EndPass(list, frameIndex, 4);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（植被写主深度）
@@ -672,7 +541,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M6 TUNING PANEL (P) + POST FX";
+    m_hudData.title = "STYLIZED ISLAND  /  M5b POST FX (TAA + OUTLINE + SSAO + BLOOM + ACES)";
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -748,28 +617,8 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
                   m_camera.Yaw() * 57.29578f, m_camera.Pitch() * 57.29578f);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "SUN  : ELEV %.0f  AZIM %.0f  PALETTE %s", m_tuning.Params().sunElevation,
-                  m_tuning.Params().sunAzimuth,
-                  m_tuning.Params().palette == 0   ? "CLEAR"
-                  : m_tuning.Params().palette == 1 ? "VIVID"
-                  : m_tuning.Params().palette == 2 ? "PASTEL"
-                  : m_tuning.Params().palette == 3 ? "GOLDEN"
-                                                   : "TWILIGHT");
-    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
-
-    m_hudData.lines.push_back({"RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"ARROWS SUN / 1-2-3 MORN-NOON-DUSK / R RESET CAM", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"P TUNE PANEL / F1 HUD / V VSYNC / O OUTLINE / B BLOOM", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"N SSAO / T TAA / ESC QUIT", 0xFF8FA8C0u});
-
-    // M6：右侧调参面板（仅面板打开且 HUD 可见时绘制）
-    m_hudData.showRightPanel = m_hudVisible && m_tuning.Open();
-    if (m_hudData.showRightPanel) {
-        m_tuning.BuildPanel(m_hudData.rightTitle, m_hudData.rightLines);
-    } else {
-        m_hudData.rightTitle.clear();
-        m_hudData.rightLines.clear();
-    }
+    m_hudData.lines.push_back({"CAMERA: RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP / R RESET", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / T TAA / ESC", 0xFF8FA8C0u});
 }
 
 }  // namespace si
