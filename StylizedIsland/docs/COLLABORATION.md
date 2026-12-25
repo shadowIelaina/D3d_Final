@@ -51,7 +51,7 @@ core  ←─ render ←─ passes
 | `src/render/` | `Renderer` 负责 Pass 编排与设备丢失重建；`GpuProfiler` 计时；`FrameConstants.h` 每帧常量 | `core` |
 | `src/passes/` | 每个 Pass 自己的根签名 + PSO + Render 函数 | `core`、`render`、`scene` 的数据结构 |
 | `src/scene/` | `Camera`、`Terrain`、`Vegetation`（CPU 生成 + GPU 上传）、`Props`（读 `assets/props.siprop`、按地形摆放实例、生成接触阴影网格、上传 GPU）等场景数据 | `core`（上传用） |
-| `src/ui/` | 位图字体与 HUD（正交像素坐标） | `core` |
+| `src/ui/` | 位图字体（ASCII 5×7 + 中文点阵 1024² R8 图集）、HUD、导航叠层 `NavOverlay`、界面文案表 `UiText.h`（正交像素坐标） | `core` |
 | `shaders/` | 每个 Pass 一个 `.hlsl`，公共部分在 `common/` | — |
 
 **硬规则**：`core` 里不出现 `scene/passes` 的 include；`scene` 不直接创建 PSO；所有 GPU 状态只在 `passes` / `render` 里设置。

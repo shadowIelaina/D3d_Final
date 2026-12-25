@@ -7,7 +7,8 @@
 
 - **交接速览**：已完成 / 未完成 / 如何运行 / 已知问题 / 下一步，见 [docs/STATUS.md](docs/STATUS.md)（可直接转给组员）。
 - **零第三方依赖**：仅 Win32 + D3D12 + DXGI 1.6 + DXC；数学用系统自带的 DirectXMath；
-  不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用内嵌 5×7 点阵字体自绘。
+  不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用自绘位图字体（内嵌 ASCII 5×7 点阵 + 运行时 GDI 宋体
+  12/16/24 px 中文点阵，界面文案集中在 `src/ui/UiText.h`）。
 - **程序化生成**：地形、splat、色阶 LUT、植被、小帆船全部代码生成；M4 的和风地标道具取自本地
   `资源/场景素材/` 的 SakuraRally（MIT）与 Quaternius（CC0）低模，由 `tools/bake_props.py` 离线烘焙成
   `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)。
@@ -150,7 +151,7 @@ StylizedIsland/
    ├─ passes/                                # ShadowPass(CSM×3，含植被/道具投影)  SkyPass  TerrainPass
    │                                         # VegetationPass(实例化植被)  PropPass(道具主体/描边/接触阴影/投影)
    │                                         # WaterPass(全屏解析海面)  CloudPass(视差云团)
-   └─ ui/                                    # BitmapFont（内嵌字模） Hud
+   └─ ui/                                    # BitmapFont（内嵌 ASCII 字模 + 中文点阵） Hud  NavOverlay  UiText（中文文案）
 ```
 
 ## 6. 当前实测预算（Release 1920×1055，RTX 3060 Laptop，VSync 开）
@@ -174,7 +175,7 @@ StylizedIsland/
 
 - **D3D12 调试层**：本机缺少 `d3d12SDKLayers.dll`，`D3D12GetDebugInterface` 返回
   `DXGI_ERROR_SDK_COMPONENT_MISSING`，程序自动降级并打 WARN；装 “Graphics Tools” 可选功能即启用。
-- **HUD 只支持 ASCII**：HUD 是自绘 5×7 点阵字体（为了零依赖），界面文案用英文缩写，中文只出现在日志与错误弹窗。
+- **界面语言（中文）**：HUD 性能面板与导航叠层（罗盘 / `[E]` 提示 / 事件横幅 / `M` 海图）文案已全部中文化，集中在 `src/ui/UiText.h`。位图字体为 ASCII 5×7 点阵 + 运行时用 GDI（`gdi32`，系统自带）光栅化的宋体 12/16/24 px 非抗锯齿点阵（每字 3 档，按字号自动选档，1024×1024 R8 图集，最多 468 个汉字；`UiText::Vocabulary()` 自动收集用到的汉字）。系统缺中文字体时启动打 WARN 并降级显示 `?`（日志与错误弹窗仍为中文）。契约字段（如 `promptKey = "LIGHT"`）保持英文，只在显示层映射为中文。
 - **地形为统一密度网格**（2m 一格）：M1 为保证无缝先关掉了 LOD，动态 3 级 LOD + 接缝吸附在 M2/M3 补。
 - **海面是全屏解析面**：M2 换成了视线与 y=0 平面求交的解析水面（不写几何深度、没有真实折射与顶点位移，波浪只体现在法线/泡沫上）；海床与近岸由主深度采样驱动深度分层色与白沫，焦散画在 Terrain 着色器里。真正的折射/Gerstner 位移留给后续里程碑。
 - **云分两层**：Sky.hlsl 的云穹是天空方向穹顶上的 FBM 密度层；CloudPass 的 7 朵云团是 billboard（不写深度、只做深度测试，会被山体遮挡），造型为 9 个圆形云团的密度场并集 + 低频域扭曲 + 平底裁切，光照由场梯度伪法线切两阶 Cel。
