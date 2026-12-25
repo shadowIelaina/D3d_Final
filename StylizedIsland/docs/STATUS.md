@@ -3,7 +3,7 @@
 > 给组员看的速览：现在做到哪、哪些已完成、哪些没做、怎么跑起来、已知问题。
 > 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
 
-最后更新：2026-12-25 09:40（M7 性能收口待实机演练；**M8+ 玩法已拆为三条并行路线（见 WORKSTREAMS.md），尚未开工**）
+最后更新：2026-12-25 10:10（M7 性能收口待实机演练；**M8+ 三条并行路线已开工：路线 C（导航与界面）C-01~C-05 代码完成、编译通过，待实机 `--demo-ui` 复核**；A/B 路线未开工）
 
 ---
 
@@ -32,9 +32,27 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 | F1 / V | 显隐 HUD / 垂直同步 |
 | **O / B / N / T** | **描边 / Bloom / SSAO / TAA 开关（对比用）** |
 | F9 | 设备丢失恢复演练：重建全部 GPU 资源（调试用，不显示在 HUD） |
-| ESC | 退出 |
+| ESC | 退出（`--demo-ui` 下海图打开时先关图，再按才退出） |
 
 > 太阳/时段/雾/风/水等环境参数在代码里固定（`Renderer::RecomputeSun` 与各着色器常量），运行时没有调参入口；HUD 只显示性能数据（含 `VRAM … MB` 显存读数）+ 相机操作与上述开关提示。启动参数 `--test-device-lost` 会在运行中自动重建 GPU 资源 3 次（演练用）。
+
+### 路线 C 演示模式（`--demo-ui`，默认关闭）
+
+```powershell
+bin\StylizedIsland.exe --demo-ui      # 假位姿/假事件驱动罗盘、提示、事件横幅、M 键海图
+```
+
+| 键 | 作用 |
+|---|---|
+| M | 开 / 关实时海图（开图冻结相机与演示时钟；关图恢复） |
+| 滚轮（图内） | 缩放 0.5 ~ 3.0× |
+| 左键（图内） | 原地点击 = 放图钉（上限 8）；按住拖动 = 平移海图 |
+| 右键（图内） | 删除光标 26 px 内最近的图钉（开图期间右键不再触发相机鼠标捕获） |
+| 方向键（图内） | 平移海图 |
+| ESC | 海图打开时先关图；关图后再按退出 |
+| F1 | 隐藏/显示 HUD（叠层跟着一起隐藏） |
+
+> 不带 `--demo-ui` 时叠层完全不参与渲染，画面、按键与 M7 基线一致。演示假数据：假岛半径 192 m / 地图 504 m、玩家绕岛心 68 m 圆环行走并揭示迷雾（半径 104 m）、6 个地标（1 个已发现）、假船/假目标、5 段 `[E]` 提示轮换、48 s 一轮 7 条事件横幅。
 
 ## 三、已完成（渲染线）
 
@@ -52,6 +70,20 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 
 当前 Pass 顺序（M5b）：`0 SHADOW → 1 SKY → 2 TERRAIN → 3 PROP → 4 OUTLINE → 5 VEG → 6 WATER → 7 CLOUD → 8 TAA → 9 SSAO → 10 BLOOM → 11 POST → 12 HUD`（描边在植被之前执行，草/树不进深度、不被描黑）。
 GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.00 / OUTLINE 0.03 / VEG 0.19 / WATER 0.69 / CLOUD 0.04 / TAA 0.10 / SSAO 0.11 / BLOOM 0.07 / POST 0.06 / HUD 0.01；整帧 2.60 ms（TRI 311,589 / DC 98 / CPU 6.78 ms / FPS 142.1）。
+
+## 三·二、路线 C（导航与界面）进度 —— `docs/WORKSTREAMS.md` C-01~C-07
+
+| 项 | 内容 | 状态 |
+|---|---|---|
+| C-01 | `src/ui/NavOverlay.*` 叠层框架（SRV 分配、三 PSO、批次渲染、`GameContract.h` 草案、`--demo-ui` 假数据源、`Renderer/main` 接线） | ✅ 代码完成、Release 编译通过 |
+| C-02 | 顶部罗盘带（±65° 刻度 / 方位字 / `HDG` 读数 / 目标菱形 + `OBJ` 距离，朝向平滑） | ✅ 代码完成（离线预览通过） |
+| C-03 | 屏中下 `[E]` 交互提示（淡入淡出）+ 事件横幅队列（6 种 `EventType`、去重、限流、滑入淡出） | ✅ 代码完成（离线预览通过） |
+| C-04 | `M` 实时海图（底图 + 迷雾着色、地标/船/目标/玩家箭头、指北框、比例尺、侧栏信息、无数据占位） | ✅ 代码完成（离线预览通过） |
+| C-05 | 海图交互与状态（缩放 0.5~3×、拖动平移、放钉上限 8、右键删最近钉、方向键平移、切岛重置、Esc 分层） | ✅ 代码完成；**待实机复核** |
+| C-06 | `src/audio/Audio.*` 音效占位（事件 → 占位音效映射，无外部依赖、无音频设备时静默降级） | ⬜ 未开工 |
+| C-07 | `docs/DEMO_SCRIPT.md` 演示脚本（按键序列 + 时间轴 + 录屏分镜） | ⬜ 未开工 |
+
+> 分支 `feat/c-01-navoverlay-shell`，提交 `7042a8a`（尚未推远端，沙箱无外网）。叠层接入点已按 `WORKSTREAMS.md` 每帧调用顺序预留：A 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。
 
 ## 四、未完成（渲染/性能线 M0~M7 已收口，以下为玩法线 PLAN §9，均未开工）
 
@@ -71,6 +103,7 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 1b. **TAA 静止微抖（25 日修）**：TAA 的 16 相位 Halton 抖动在相机静止时仍逐帧循环，±0.5 px 的亚像素摆动看起来像“镜头在抖”。现在相位只在**相机运动**（未抖动 viewProj 与上一帧不同）时推进，静止即冻结，画面稳定；`T` 关掉 TAA 同样无抖动。
 1c. **M6 已回退**：不提供运行时环境/画质调参面板（场景固定）；`1/2/3` 与方向键改太阳的功能一并移除，`R` 只复位相机。
 1d. **M7 待实机演练**：`F9` / `--test-device-lost` 的设备重建路径只在本机编译通过，尚未实机跑过；VRAM 读数是进程本地段总量（含驱动开销），不是单资源精确值。实录后把数字回填 `docs/PERFORMANCE.md` §8。
+1e. **路线 C 待实机复核**：`--demo-ui` 的罗盘/提示/横幅/海图只在离线预览（Python 整帧重放）里核对过布局与配色，**尚未在 GPU 上真机跑过**（沙箱起不了 D3D12 窗口）；已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），行进中按 0.2 s 节流、开图瞬间强制补传，代价是海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；叠层与调试 HUD 共用 `F1` 开关；演示假数据源与正式数据源的接线（A 的 `GameSession`）尚未联调。
 2. 相机只有**轨道展示相机**（绕岛心旋转/推拉），没有角色、没有操控、没有手柄。
 3. 小船是**静态道具**（仅在着色器里随波横摇/纵摇、随风向微摆），不能驾驶；`waterFx` 只有单个船位泡沫环。
 4. **单岛单风格**（日式神社岛），没有多岛加载、没有海图/罗盘、没有存档/目标/收集。
