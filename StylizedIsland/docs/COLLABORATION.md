@@ -13,10 +13,10 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release   # 
 powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 启动
 ```
 
-也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；加 `/buildonly` 只编译）。
+也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；默认带 `--demo-ui` 开路线 C 导航叠层，`/plain` 走 M7 基线不带叠层，`/buildonly` 只编译，`/help` 看选项）。
 注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
 
-启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。
+启动后按 `F1` 开关左上角调试面板（`--demo-ui` 下默认收起，走正常游戏画面），面板里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall；导航叠层（罗盘/提示/横幅/海图）不受 F1 影响。
 日志在进程启动目录的 `island.log`（一键启动脚本下是 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时是 `bin\island.log`；共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
 
 ---
@@ -51,7 +51,7 @@ core  ←─ render ←─ passes
 | `src/render/` | `Renderer` 负责 Pass 编排与设备丢失重建；`GpuProfiler` 计时；`FrameConstants.h` 每帧常量 | `core` |
 | `src/passes/` | 每个 Pass 自己的根签名 + PSO + Render 函数 | `core`、`render`、`scene` 的数据结构 |
 | `src/scene/` | `Camera`、`Terrain`、`Vegetation`（CPU 生成 + GPU 上传）、`Props`（读 `assets/props.siprop`、按地形摆放实例、生成接触阴影网格、上传 GPU）等场景数据 | `core`（上传用） |
-| `src/ui/` | 位图字体与 HUD（正交像素坐标） | `core` |
+| `src/ui/` | 位图字体（ASCII 5×7 + 中文点阵 1024² R8 图集）、HUD、导航叠层 `NavOverlay`、界面文案表 `UiText.h`（正交像素坐标） | `core` |
 | `shaders/` | 每个 Pass 一个 `.hlsl`，公共部分在 `common/` | — |
 
 **硬规则**：`core` 里不出现 `scene/passes` 的 include；`scene` 不直接创建 PSO；所有 GPU 状态只在 `passes` / `render` 里设置。

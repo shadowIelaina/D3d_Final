@@ -7,7 +7,8 @@
 
 - **交接速览**：已完成 / 未完成 / 如何运行 / 已知问题 / 下一步，见 [docs/STATUS.md](docs/STATUS.md)（可直接转给组员）。
 - **零第三方依赖**：仅 Win32 + D3D12 + DXGI 1.6 + DXC；数学用系统自带的 DirectXMath；
-  不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用内嵌 5×7 点阵字体自绘。
+  不用 DirectXTK / ImGui / d3dx12.h / D3D12MA，HUD 用自绘位图字体（内嵌 ASCII 5×7 点阵 + 运行时 GDI 宋体
+  12/16/24 px 中文点阵，界面文案集中在 `src/ui/UiText.h`）。
 - **程序化生成**：地形、splat、色阶 LUT、植被、小帆船全部代码生成；M4 的和风地标道具取自本地
   `资源/场景素材/` 的 SakuraRally（MIT）与 Quaternius（CC0）低模，由 `tools/bake_props.py` 离线烘焙成
   `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)。
@@ -66,7 +67,9 @@
 
 ```powershell
 # 一键（编译 Release + 启动）：直接双击仓库根目录的 一键启动StylizedIsland.bat
-# 只编译不启动：命令行执行 一键启动StylizedIsland.bat /buildonly
+#   默认带 --demo-ui，直接进入路线 C 的导航叠层演示（罗盘 / [E] 提示 / 事件横幅 / M 键海图 / 迷雾与图钉）
+# 只看 M7 基线（不带 --demo-ui）：一键启动StylizedIsland.bat /plain
+# 只编译不启动：一键启动StylizedIsland.bat /buildonly；查看全部选项：/help
 
 # 或者在 StylizedIsland/ 目录内单独操作：
 # 一键编译（Debug），自动把 dxcompiler.dll / dxil.dll 拷到 bin\，并同步 shaders\
@@ -102,7 +105,8 @@ cmake --build build --config Release
 | `R` | 相机复位（默认 15.5° 斜俯视，露出天空带；场景/光照固定，不再有环境调参键） |
 | `O` | 开 / 关描边（几何描边壳 + 全屏深度/法线描边；HUD `PROP` 行 `OUTLINE ON/OFF` 同步） |
 | `B` / `N` / `T` | 开 / 关 Bloom / SSAO / TAA（HUD `POST` 行同步；用于 A/B 对比，链路照常跑） |
-| `F1` / `V` / `Esc` | 显隐 HUD / 切换垂直同步 / 退出 |
+| `F1` / `V` / `Esc` | 显隐调试面板 / 切换垂直同步 / 退出（`--demo-ui` 下调试面板**默认收起**、罗盘贴顶居中；按 `F1` 可展开面板，罗盘自动下移让位；海图打开时 `Esc` 先关图） |
+| `M` | （`--demo-ui`）开 / 关实时海图；图内滚轮缩放、左键放钉/拖动平移、右键删钉、方向键平移（详见 `docs/STATUS.md`「路线 C 演示模式」） |
 | `F9` | **设备丢失恢复演练**：先等 GPU 完成，再走与真实设备丢失相同的完整重建路径（不写进 HUD，见 `docs/PERFORMANCE.md` §6） |
 
 > 原来的 `1/2/3` 晨/午/黄昏与方向键调太阳随 M6 一并取消：场景固定为默认太阳（仰角 ≈42°、方位 41°）。TAA 的 Halton 亚像素相位现在只在相机移动时推进、静止时冻结，所以静止画面不再有 ±0.5 px 的轻微晃动。
@@ -147,7 +151,7 @@ StylizedIsland/
    ├─ passes/                                # ShadowPass(CSM×3，含植被/道具投影)  SkyPass  TerrainPass
    │                                         # VegetationPass(实例化植被)  PropPass(道具主体/描边/接触阴影/投影)
    │                                         # WaterPass(全屏解析海面)  CloudPass(视差云团)
-   └─ ui/                                    # BitmapFont（内嵌字模） Hud
+   └─ ui/                                    # BitmapFont（内嵌 ASCII 字模 + 中文点阵） Hud  NavOverlay  UiText（中文文案）
 ```
 
 ## 6. 当前实测预算（Release 1920×1055，RTX 3060 Laptop，VSync 开）
@@ -171,7 +175,7 @@ StylizedIsland/
 
 - **D3D12 调试层**：本机缺少 `d3d12SDKLayers.dll`，`D3D12GetDebugInterface` 返回
   `DXGI_ERROR_SDK_COMPONENT_MISSING`，程序自动降级并打 WARN；装 “Graphics Tools” 可选功能即启用。
-- **HUD 只支持 ASCII**：HUD 是自绘 5×7 点阵字体（为了零依赖），界面文案用英文缩写，中文只出现在日志与错误弹窗。
+- **界面语言（中文）**：HUD 性能面板与导航叠层（罗盘 / `[E]` 提示 / 事件横幅 / `M` 海图）文案已全部中文化，集中在 `src/ui/UiText.h`。位图字体为 ASCII 5×7 点阵 + 运行时用 GDI（`gdi32`，系统自带）光栅化的宋体 12/16/24 px 非抗锯齿点阵（每字 3 档，按字号自动选档，1024×1024 R8 图集，最多 468 个汉字；`UiText::Vocabulary()` 自动收集用到的汉字）。系统缺中文字体时启动打 WARN 并降级显示 `?`（日志与错误弹窗仍为中文）。契约字段（如 `promptKey = "LIGHT"`）保持英文，只在显示层映射为中文。
 - **地形为统一密度网格**（2m 一格）：M1 为保证无缝先关掉了 LOD，动态 3 级 LOD + 接缝吸附在 M2/M3 补。
 - **海面是全屏解析面**：M2 换成了视线与 y=0 平面求交的解析水面（不写几何深度、没有真实折射与顶点位移，波浪只体现在法线/泡沫上）；海床与近岸由主深度采样驱动深度分层色与白沫，焦散画在 Terrain 着色器里。真正的折射/Gerstner 位移留给后续里程碑。
 - **云分两层**：Sky.hlsl 的云穹是天空方向穹顶上的 FBM 密度层；CloudPass 的 7 朵云团是 billboard（不写深度、只做深度测试，会被山体遮挡），造型为 9 个圆形云团的密度场并集 + 低频域扭曲 + 平底裁切，光照由场梯度伪法线切两阶 Cel。

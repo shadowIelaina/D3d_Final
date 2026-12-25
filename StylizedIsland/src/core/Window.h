@@ -30,6 +30,9 @@ public:
     // 鼠标捕获（M1 起自由飞行相机使用；右键按下捕获，松开释放）
     void SetMouseCapture(bool enable);
     bool MouseCaptured() const { return m_captured; }
+    // 捕获闸门（路线 C 海图用）：关闭后右键不再触发捕获、光标不再被居中隐藏，并立即释放已持有的捕获；
+    // 重新打开后恢复原行为。主循环按 Renderer::WantsFreeCursor() 每帧同步。
+    void SetCaptureEnabled(bool enable);
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -44,6 +47,7 @@ private:
     bool m_quit = false;
     bool m_resized = false;
     bool m_captured = false;
+    bool m_captureEnabled = true;
 };
 
 }  // namespace si

@@ -705,3 +705,128 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - **CP 检查点**：CP0 契约+脚手架（2~3 天，tag `cp0-base`）→ CP1 骨架可见（首岛海图 + 罗盘 + Follow 相机最小）→ CP2 M8 可达（行走 + 交互提示 + 实时海图位姿）→ CP3 M9/M10 主流程 + 三岛三风格 → CP4 M11~M13 收口（音效占位、演示脚本、性能复测）；每 CP 合入顺序固定 **B → A → C → docs**，由 A 打 tag。
 - **GitHub 协作**：main 保护 + 仅 Squash；分支 `<type>/<路线>-<issue>-<slug>`；issue 模板与 PR 模板已加入 `.github/`（PR 必填验收证据、共享文件、回滚）；单 PR ≤ 600 行；评审矩阵（B 的 PR 由 A 审、A 的 PR 由 B/C 审、C 的 PR 由 A/B 审；触碰契约/渲染共享文件必须 A approve）；DoD 含 Release exit 0、DXC、1080p 截图、`F9` 重建、性能记录、WORKLOG 追加。
 - **未开工**：本轮仅文档与 `.github/` 模板；CP0 的契约头文件与脚手架留待开工后落地。
+
+### 路线 C：C-01~C-05 导航叠层 / 实时海图 / `--demo-ui` 假数据源（2026-12-25，分支 `feat/c-01-navoverlay-shell`，提交 `7042a8a`）
+
+按 `WORKSTREAMS.md` 路线 C（导航与界面）从 CP0 起推进，一次性落地 **C-01 叠层框架与资源接入 / C-02 罗盘带 / C-03 交互提示与事件横幅 / C-04 `M` 实时海图 / C-05 迷雾·图钉·发现状态**。默认关闭（不带 `--demo-ui` 时**不调用叠层，画面与 M7 完全一致**）。
+
+**新增文件**
+
+- `src/ui/NavOverlay.{h,cpp}`：类 `NavOverlay`——`CreateGpu / Destroy / UpdateInput / Build / Render / SetTopInsetPx / AdvanceDemo`（假数据源）+ `LastFrameDrawCalls / LastFrameTriangles`。UI 顶点格式与 `Hud` 相同（`POSITION float2 NDC + TEXCOORD float2 + COLOR float4`，CPU 侧用像素坐标排版、`Render` 统一转 NDC 并翻 y），alpha 混合、`CullMode NONE`、无深度，画在 HUD Pass（12）末尾。
+  - **C-02 罗盘**：顶中 640s×34s 带（两端 36s 渐隐底板 + 上下金线），中心视为当前朝向，±65° 内 15° 小刻 / 45° 大刻带方位字（`N` 红色、主方位 2.2s 字、斜方位 1.35s 字），中心向下金三角指针；带下第一行 `HDG 236  SW`，目标菱形（金，带外沿上方）随方位在 ±65° 钳位滑行，第二行 `OBJ 51M` 跟随标记；朝向做最短角平滑（`1-exp(-dt*14)`，约 70 ms 收敛）。
+  - **C-03 提示与横幅**：屏中下 `[E] <promptKey>`（`H-150s`，`[E] ` 金字 + 键名白字，整体乘淡入 alpha，避免距离门控抖动闪烁）；事件横幅居中排在罗盘/HDG/OBJ 行之下（`min(compassTop + 91s, H - 214s)`），0.22 s 滑入 + 0.38 s 淡出、2.6 s 存活；`QueueEvents` 覆盖 6 种 `EventType`：`IslandDiscovered → NEW ISLAND - <NAME>`（青）、`SummitReached → SUMMIT REACHED`（金）、`Collected → COLLECTED n / 8`（薄荷）、`SavePoint → SAVED`、`ObjectiveChanged → OBJECTIVE UPDATED`、`InteractableChanged` 按 `param` 0/1/2 → `LANTERN LIT / ROCK BROKEN / BLOCK PUSHED`（其它 `INTERACTED`）；去重①同文案 3 s 内不重入 ②队列内同文案不叠加；队列上限 4、尾部排队 > 4 s 丢弃。
+  - **C-04 海图**：`M` 开关（开图冻结演示时钟与相机输入，`Esc` 先关图、由 `Renderer::HandleBack()` 分层返回）；全屏压暗 + 面板（80s/54s 边距、56s 页头、36s 页脚、金边）+ 左侧方形视口（`side = min(ph-header-footer-28s, pw*0.60)`）+ 右侧信息栏；底图 + 迷雾为同几何的 `AddTexQuad`（按视口与底图交集裁 uv）；地标（已发现金菱 + 标签 `SUMMIT/DOCK/LANTERN/BRIDGE/SPRING/LOOKOUT/CAVE/SHRINE`；未发现灰菱 + `?`）、船（未上船时木色菱 + `BOAT`）、目标（红菱 + 内金点 + `OBJECTIVE`）、玩家箭头（按世界 `yaw` 指向 `(sin,cos)`，三层描边 + `YOU ARE HERE`）；右上指北框、左下 100 m 比例尺（`24s < bar < side*0.55` 才画）、页脚 `NORTH UP - CONTOURS = ELEVATION / DEPTH LINES = SEA`；侧栏：岛名 / `ISLAND #n  SAILING|ON FOOT` / `ZOOM 1.00X  SPAN 504 M` / OBJECTIVE（DISTANCE / BEARING / TARGET ISLAND）/ YOUR POSITION / LEGEND（LAND / CONTOUR·DEPTH LINE / FOG / YOU ARE HERE / BOAT / OBJECTIVE / PIN）/ `PINS n / 8` / 两行操作提示；无图数据时居中 `CHART DATA LOADING ...` + `PLACEHOLDER - ISLAND MAP NOT READY`。
+  - **C-05 海图交互**：滚轮 `zoom *= 1.15^wheel`，钳 **0.5~3.0×**；左键在视口内按下记起点、位移 > 6s 判拖动平移（`pan += delta * span/mapPx`）、原地抬起为放钉（上限 8，`kind 0`，粉/青交替）；右键删命中 26s 内最近钉；方向键 420s px/s 平移；平移钳 `±span*max(0, 1-1/zoom)/2`（≤1× 固定居中）；切岛重置 zoom/pan/pins；回写 `st.mapZoom/mapPanX/mapPanY`。
+- `shaders/NavMap.hlsl`：`Texture2D<float4> gTex : register(t0)` + 线性 CLAMP 采样器，入口 `VSMain`（无常量缓冲，顶点为 NDC + uv + color）与 `PSMask`（`a *= coverage`，R 通道画蒙版/迷雾/海图统一走它）、`PSChart`（海图着色：海 `deep(A)` 由浅到深、陆 `land(R)` 用 `elev(B)` 由米黄到草绿、线稿 `ink(G)` 压暗成墨绿，`elev` 同时抬亮度）、`PSFog`（`a = (1 - revealed) * color.a`）。
+- `src/gameplay/GameContract.h`：CP0 契约草案 v1（**A 所有、C 只读**）——`YawFromDir/BearingFromDir`、共享阈值常量（0.35/1.60/4.2/6.4/38°/0.45/0.80/0.90/9.0/2.5/2.6）、`PlayerPose/BoatPose/SurfaceKind/SurfaceInfo/InteractInfo/WorldEvent(EventType)/LandmarkPin/IslandMapData(512²底图+256²迷雾+32地标)/MapPin/NavState(8 图钉)`。走 `contract` RFC 冻结，其它路线只读。
+
+**改动的共享文件（均为最小追加，已按「只追加条目」约束处理）**
+
+- `src/core/Uploader.{h,cpp}`：`UploadTexture2D` 增加默认参数 `D3D12_RESOURCE_STATES beforeState = D3D12_RESOURCE_STATE_COPY_DEST`；非 `COPY_DEST` 时先补一次 → `COPY_DEST` 屏障，使**运行期重传**纹理成为可能（旧调用点零改动）。
+- `src/core/Window.{h,cpp}`：新增捕获闸门 `SetCaptureEnabled(bool)`（`m_captureEnabled`，默认开）。关闭后 `SetMouseCapture(true)` 被拒绝、已持有的捕获立即释放、光标归还——**原因**：右键在相机里是“捕获鼠标并居中”，而海图里右键是“删最近图钉”，不关闸门的话右键会把光标锁到屏幕中心、`MouseX/MouseY` 变成中心点，删钉命中全错。
+- `src/ui/Hud.h`：导出 `FontSrvIndex()`（叠层复用同一张字体图集 SRV，不另建）。
+- `src/render/Renderer.{h,cpp}`：`m_navOverlay / m_navState / m_navEvents / m_demoUi`；`SetDemoUi/DemoUi/HandleBack/WantsFreeCursor`；`CreateSwapChainSide` 在 `Hud::Create` 之后 `NavOverlay::CreateGpu`（自分配 2 张 SRV：底图 + 迷雾），`DestroySwapChainSide` 在 `Hud::Destroy` 之前 `Destroy`；`Frame` 4.1 假数据源 + 叠层输入 → 4.2 开图冻结相机 → Pass 12 在 `Hud::Render` 之后按 `SetTopInsetPx(调试面板底 + 8)` 调 `Build/Render` → `m_navEvents.clear()`；`ComposeHudData` 把叠层 TRI / DC 计入统计并多一行 `NAV : DEMO-UI (M MAP / ESC CLOSE)`。
+- `src/main.cpp`：`--demo-ui` 解析与 `SetDemoUi`；`Esc` 改 `if (WasPressed(VK_ESCAPE) && !renderer.HandleBack()) RequestQuit()`；每帧 `window.SetCaptureEnabled(!renderer.WantsFreeCursor())`。
+- `StylizedIsland.vcxproj`：追加 `NavOverlay.cpp/.h`、`GameContract.h`、`NavMap.hlsl`（None）。
+
+**设计要点 / 踩坑**
+
+- **设备重建安全**：`CreateGpu` 重置 `m_loadedMap/m_texUploaded/m_fogChecksum/...`（强制重传底图+迷雾），CPU 侧演示数据（`m_demoBase/m_demoFog/m_demoT`）保留；`F9` 重建后海图与迷雾不丢。`CreateGpu` 必须先于 `CreateSceneResources`、销毁必须后于 `DestroySceneResources`。
+- **迷雾增量上传**：底图只在换指针/换岛/重建时传；迷雾按 FNV 校验和判断变化，行进中节流 0.2 s 一次、**开图瞬间强制补传一次**。`Uploader` 每次上传内部 `EndAndWait()`（阻塞到 GPU 空闲），所以只按需触发。
+- **叠层与调试面板**：`--demo-ui` 下调试面板可见时把罗盘/横幅让到面板下方（面板行数变了会跟着下移），横幅底再钳在 `H-214s` 之上，不与屏中下提示（顶 `H-150s`）重叠；`F1` 隐藏 HUD 时叠层一起隐藏。
+- **演示假数据源参数**：假岛半径 192 m（与现状首岛 `Terrain kWorldSize=384` 同尺度）、地图边距 60 m → span 504 m；假玩家绕心圆环 R=68 m（≈4.2 m/s）；**探索揭示半径 104 m**（最远揭示到 172 m，岛岸外圈与远海留迷雾，绕行约一圈岛面基本探明，能看到迷雾随行进增长）；假船 `(34,150)`、假目标 `(0,-26)`、6 个地标（SUMMIT/DOCK/LANTERN/BRIDGE/SPRING/LOOKOUT）；交互提示按 48 s 周期轮换 `BOARD 5~9.5 / LIGHT 13~17 / BREAK 22~25.5 / PUSH 34~37.5 / LAND 42~46`；7 个假事件 `2.0 IslandDiscovered / 9.0 Collected(1) / 14.5 SavePoint / 20.0 InteractableChanged(0) / 26.0 Collected(2) / 31.0 ObjectiveChanged / 38.0 SummitReached`，开图冻结演示时钟（模拟“开图暂停操控”）。
+- **首次调参**：初版揭示半径 72 m 时离线预览显示海图 95% 是迷雾（72 m 只够盖住岛心一小块），改为 104 m 后海图可读、迷雾边界也能看出在推进。
+
+**验证（无 GUI 环境，仅离线）**
+
+- DXC 离线校验 `NavMap.hlsl` 的 `VSMain/PSMask/PSChart/PSFog` × `vs/ps_6_5`、`6_0` 共 8 项全部 rc=0、无 error。
+- `build.ps1 -Configuration Release` **exit 0**，`Select-String "error C|error LNK|FAILED|warning C"` 无输出；`bin/StylizedIsland.exe` 与 `bin/shaders/NavMap.hlsl` 已由 PostBuild 同步。
+- 离线整帧预览（纯 Python + Pillow 镜像 `NavOverlay.cpp` 几何与假数据、字模从 `BitmapFont.cpp` 解析）：`--demo-ui` 游玩态 1080p/720p、海图 1080p/720p 四张图核对——罗盘刻度/方位/HDG/目标菱形位置、提示与横幅不互相叠、海图面板与侧栏文字不越界（侧栏终点 y=667 / 面板内容底 990；720p 444.7 / 660）、地标/船/目标/玩家标签不重叠、迷雾揭示区可读。
+- **待实机**（沙箱无法起 D3D12 窗口，`exit=5`）：`bin\StylizedIsland.exe --demo-ui` 复核 ① 罗盘随朝向平滑转动、目标菱形与 `OBJ` 距离 ② 五段 `[E]` 提示轮换 ③ 48 s 一轮 7 条横幅（颜色/滑入淡出/去重） ④ `M` 开图后滚轮缩放 0.5~3×、左键放钉与拖动平移、右键删钉、方向键平移、`Esc`/`M` 关图 ⑤ 开图时相机不动、关图恢复 ⑥ `F1` 隐 HUD 时叠层同隐 ⑦ `F9` 重建后海图与迷雾仍在 ⑧ 不带 `--demo-ui` 启动与 M7 基线一致 ⑨ 截图归档 `docs/screenshots/`。
+
+**下一步（路线 C 剩余）**：C-06 音频占位 `src/audio/Audio.*`（事件 → 占位音效映射，无外部依赖，可在无音频设备时静默降级）、C-07 演示脚本 `docs/DEMO_SCRIPT.md`；并把本分支推远端开 PR（评审矩阵：C 的 PR 由 A/B 审；本 PR 触碰了 `Renderer/Window/Uploader/Hud/vcxproj/main` 等 A 的共享文件，需 A 明确 review 并同意 `Uploader` 默认参数、`Window::SetCaptureEnabled`、`Hud::FontSrvIndex` 三处追加）。
+
+### 路线 C：C-06 音频占位 + C-07 演示脚本（2026-12-25 10:40）
+
+1. **C-06 `src/audio/Audio.{h,cpp}`**（路线 C 自有目录）：后端 **XAudio2 优先 → winmm `PlaySound` 回退 → 静默**，任何一步失败都只打日志、不抛异常、不阻塞主循环。占位音色**由代码合成**（22.05 kHz 单声道 PCM16，带 4 ms 起音与 `pow(1-t, decay)` 衰减的扫频/正弦/三角/方波片段），启动时一次性合成 13 条（`UiOpen/UiClose/Interact/Lantern/RockBroken/BlockPushed/BoardBoat/LandBoat/DiscoverIsland/Summit/Collected/SavePoint/Objective`），同时套好 44 字节 RIFF 头备用。XAudio2 路径每条音效一条 `IXAudio2SourceVoice`（格式在创建时给定），`Play` 时若有残留缓冲先 `Stop(0)+FlushSourceBuffers()` 再 `SubmitSourceBuffer` + `Start(0)`（同音效重叠触发不排队积压）；winmm 路径用 `PlaySound(wavBytes, nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT)`。`CoInitializeEx(MULTITHREADED)` 由 `Init` 负责、仅在本次调用成功时配对 `CoUninitialize`（返回 `RPC_E_CHANGED_MODE` 视为已初始化继续）。库用 `#pragma comment(lib, "xaudio2.lib")` / `"winmm.lib"` 引入，**未改 vcxproj 的链接项**。
+   - **事件映射** `Audio::PlayEvent(WorldEvent)`：`InteractableChanged` 按 `param` 0/1/2/其它 → `Lantern / RockBroken / BlockPushed / Interact`；`IslandDiscovered → DiscoverIsland`、`SummitReached → Summit`、`Collected → Collected`、`SavePoint → SavePoint`、`ObjectiveChanged → Objective`。**状态跳变** `OnMapOpenChanged(bool)` → `UiOpen/UiClose`、`OnOnBoatChanged(bool)` → `BoardBoat/LandBoat`（内部记住上次值，同值不重复触发）。主音量 0.45。
+   - **接入**：`Renderer.h` include `audio/Audio.h` + 成员 `Audio m_audio`（与 GPU 资源无关，设备重建不重建它）；`Renderer::Init` 里 `m_audio.Init()`、`Shutdown` 里 `m_audio.Shutdown()`（先于 GPU 销毁）；`Frame` 新增 **4.1b**：`for (e : m_navEvents) m_audio.PlayEvent(e); m_audio.OnMapOpenChanged(m_navState.mapOpen); m_audio.OnOnBoatChanged(m_navState.onBoat);`（在 `AdvanceDemo/UpdateInput` 之后、事件在 Pass 12 清空之前）。A 接线后只需照常把 `WorldEvent` 推进 `m_navEvents` 即可出声，无需再改 C 的文件。`StylizedIsland.vcxproj` 追加 `src\audio\Audio.cpp`（ClCompile）与 `src\audio\Audio.h`（ClInclude）。
+   - 验证：Release **exit 0**、无 warning/error（首次编译漏 `#include <mmsystem.h>` 导致 `PlaySoundW/SND_*` 未声明，已补）。
+2. **C-07 `docs/DEMO_SCRIPT.md`**（初稿）：§0 三句话目标；§1 准备（构建/两种启动/录制/音量/日志检查点）；§2 **10~15 分钟完整流程**时间轴表（启动基线 → 环绕 → 步行 → 上船出航 → 靠岸下船 → 登山解谜 → 登顶 → 海图+图钉 → 换岛 → 收尾），每行“操作 / 画面与 UI 反馈（验收点）”，并给出 P0/P1 零容忍判定；§3 **`--demo-ui` 三分钟可跑版**（逐秒对照 48 s 周期里的横幅/提示/海图/图钉/缩放/右键删钉/Esc 分层/F1/F9，标注当前即可验证）；§4 性能与 VRAM 回填表（默认基线 / 叠层游玩 / 海图 1× / 海图 3×+3 钉 / F9 重建后首秒）与路线 C 待实测项（叠层帧时增量、VRAM 增量 < 2 MiB）；§5 异常排查（M 无反应、海图全黑、右键锁鼠标、无声、叠层压面板）。截图归档命名 `docs/screenshots/C_demo_*.png`（罗盘+横幅 / 提示 / 海图 / 放大+图钉 / 登顶 / 720p）。
+3. 文档同步：`STATUS.md` 路线 C 表 C-06 / C-07 状态、头部日期与本文件链接；WORKLOG 本条。**待实机**（与 C-01~C-05 同批复核）：`--demo-ui` 下听到 13 条占位音（或日志显示回退/静默属正常）、字幕与横幅同拍、`F9` 后音频不受影响（后端不重建）。
+### 一键启动默认开新内容（2026-12-25 10:12）
+
+- 需求：「先把新内容也能用一键启动开启」→ 路线 C 的 `--demo-ui` 导航叠层要能从根目录一键启动进入。
+- `一键启动StylizedIsland.bat` 重写参数解析（`shift` 循环，保持纯 ASCII + CRLF）：
+  - 无参数（双击）= 编译 Release + 带 `--demo-ui` 启动（直接看到罗盘 / `[E]` 提示 / 事件横幅 / `M` 海图 / 迷雾与图钉）；
+  - `/plain`（别名 `/base`、`/no-demo`）= 不带 `--demo-ui`，M7 基线画面；`/demo` / `/demo-ui` 显式开启（同默认）；
+  - `/buildonly` = 只编译；`/help`（别名 `-h`、`/?`）= 打印用法。
+  - 修复：括号块内 `echo ...(route C ...)...` 的 `(` 未转义导致 cmd 报 `... was unexpected at this time`，已去掉括号（批处理块内 echo 不要出现裸括号）。
+- 验证：`/help` exit 0；`/plain` 输出 `Starting ... M7 baseline view, no overlay demo...`；无参数输出 `Starting ... with --demo-ui ...`；Release 构建 exit 0。沙箱内 exe 仍 exit 5（起不了 D3D12 窗口），**界面待实机双击确认**。
+- 文档同步：`README.md` §3、`docs/STATUS.md`（怎么跑 + 路线 C 演示模式）、`docs/COLLABORATION.md`、`docs/DEMO_SCRIPT.md`。
+### 路线 C 界面「正常状态」：调试面板默认收起 + 罗盘贴顶居中（2026-12-25 10:18）
+
+- 用户截图反馈：`--demo-ui` 下左上角调试面板太大挡画面、罗盘被顶到屏幕中部 → 要收起来、导航放顶部居中置顶。
+- `Renderer`：`SetDemoUi(true)` 时默认 `m_hudVisible=false`（非 demo / `/plain` 仍默认展开 = M7 基线不变）；Pass 12 叠层渲染与面板显隐解耦——`if (m_demoUi)` 恒画叠层，`SetTopInsetPx(m_hudVisible ? panelBottom+8 : 0)`；调试面板展开时罗盘/横幅仍自动下移让位。HUD DC 按 `m_hudVisible` 计入（收起时不虚报 1 DC）。
+- `NavOverlay`：`CompassTop` 无留白时默认 `20*s`（原 `30*s`）→ 罗盘带贴屏幕顶部居中；HDG 行在带下、目标菱形/OBJ 标签随其 x、横幅顶 = 罗盘区底下 12*s；`m_topInsetPx=0` 注释同步。
+- 离线预览脚本 `si_nav_sim.py` 同步（播放帧不再画面板、`compass_top` 默认 20*s）并复看 1080p/720p：罗盘贴顶、横幅与 `[E]` 提示不重叠。
+- 验证：Release exit 0 无 warning。文档同步：STATUS（按键表 F1、路线 C 演示模式说明+表、已知问题 1e）、DEMO_SCRIPT（F1 行、流程表）、COLLABORATION、README §4 操作表。
+### 修复：按 `M` 打不开海图（`main.cpp` 输入边沿被提前清空）（2026-12-25 10:22）
+
+- 用户实机反馈：`--demo-ui` 下按 `M` 没反应，地图打不开。
+- 根因（既有 bug，非路线 C 新增）：`main.cpp` 主循环顺序为 `while (window.PumpMessages()) { input.NewFrame(); ... }`。
+  `PumpMessages()` 内部派发 `WM_KEYDOWN` → `Input::OnKeyDown` 写入 `m_pressed[vk]`，紧接着循环体第一行 `input.NewFrame()` 把
+  `m_pressed / m_released / m_mousePressed / m_wheel` 全部清零 → 所有 `WasPressed(...)` 恒为 false。
+  受影响的不止 `M`：`F1`（调试面板）、`O/B/N/T/V`、`Esc`（含海图关图与退出）、`F9` 演练、海图里的左键放钉 / 右键删钉 / 滚轮缩放全都无反应
+  （相机 WASD / 右键拖动走的是 `IsDown` 与 delta，所以一直正常，问题才没被早发现）。
+- 修复：主循环改为 `for (;;) { input.NewFrame(); if (!window.PumpMessages()) break; ... }` —— 先清边沿，再派发消息，本帧逻辑读到的事件才不会被清掉。`continue` 路径（最小化 / 设备丢失）同样回到循环头重新 NewFrame + Pump。
+- 验证：Release 构建 exit 0 无 warning；沙箱无法起窗，**按键行为待用户实机复测**（M 开/关图、图内滚轮/左键/右键/方向键、Esc 关图再退出、F1 展开调试面板）。
+### 实机确认：`--demo-ui` 罗盘/`M` 键海图正常 + 路线 C 剩余项盘点（2026-12-25 10:25）
+
+- 用户实机：`M` 可正常开图（截图归档 `docs/screenshots/C_demo_map_1080p.png`，1080p：`SEA CHART / SHRINE ISLE`、迷雾圆、6 地标、`YOU ARE HERE` / `OBJECTIVE`、`BOAT`、侧栏读数、100 M 比例尺）。
+- 对照 `WORKSTREAMS.md` §3.4/§3.5 盘点 C-01~C-07 剩余：
+  1. C-03「目标在屏外时屏幕边缘箭头」未做 —— 契约 `NavState` 目前没有目标屏幕坐标 / 相机视角字段，只有 `objectiveX/Z/Dist/Bearing`，罗盘 `OBJ` 菱形已覆盖方位；要做需 A 追加字段（RFC）或在联调时由 Renderer 传 view-proj。
+  2. C-05「收集状态」海图未展示 —— 仅横幅 `COLLECTED n / 8`；`NavState`/`IslandMapData` 无 collected 字段，同样需要契约追加（或在 C 侧按 `Collected` 事件自计）。
+  3. C-07 截图归档只起了第一张（`C_demo_map_1080p.png`），还需罗盘+横幅 / 提示 / 海图 3×+图钉 / 登顶横幅；`PERFORMANCE.md` UI 帧时与 VRAM 增量待按 F1 实测回填；2560×1440 档未验。
+  4. 待实机逐项复核：海图滚轮 0.5~3× / 左键放钉 / 拖动平移 / 右键删最近钉 / 方向键平移 / 8 上限 / `Esc` 分层 / `F9` 重建后底图+迷雾恢复 / `O/B/N/T` 开关 / 音频占位听感。
+  5. 协作：分支 `feat/c-01-navoverlay-shell` 6 个提交未推远端；Draft PR、C-01~C-07 issues、`GameContract.h` 三方评审冻结（CP0）未做（需用户本机操作 / A 参与）。
+- STATUS 路线 C 表与「最后更新」同步（C-03/C-04/C-05 状态更新）。
+### C-03 补完：屏外目标屏幕边缘箭头（2026-12-25 10:32）
+
+- 用户：「先把屏外目标箭头补上」。`NavOverlay::BuildObjectiveArrow`（新增）+ `Build` 非开图分支调用（`showCompass` 时画在罗盘之后、提示之前）。
+- 判定：`d = WrapPi(objectiveBearing - m_smoothHeading)`（平滑后的视向，与罗盘一致）；`halfFov = atan(tan(FovY/2) * aspect)`，`FovY = 0.90 rad` 取 `Camera.h` 默认值（运行时固定；16:9 下 ≈ 40.65°）；`|d| > halfFov` 即屏外。超出 0→6° 做 `alpha` 淡入（边界不抖进抖出）；`d < 0` 贴左边缘、`d > 0` 贴右边缘。
+- 画法：箭头中心距边缘 `74*s`、垂直 `H*0.46`（调试面板展开时 `max(…, m_topInsetPx + 58*s)` 让到面板下方，并 `min(…, H - 200*s)` 避开 `[E]` 提示区）；深色描边 + 金色主体（`0.80+0.20·sin(4.2·t)` 呼吸）+ 奶油高光三层三角；下方深底牌 `OBJ %.0fM`（`1.35*s`，与罗盘行一致）。不新增契约字段，纯用 `viewYaw / objectiveX/Z`。
+- 离线预览：`si_nav_sim.py` 加 `draw_obj_arrow` 镜像 + 面板展开两档 `c_preview_play_panel_{1080,720}.png`；1080p 看箭头在右侧边缘、`OBJ 91M`，面板展开时下移到面板下方不重叠，720p 同。
+- 演示轨迹说明：假玩家绕 68 m 圆环、目标 (0,-26) 在环心附近 → 目标相对前进方向恒在右后方（67°~113°），所以演示中箭头常驻右侧，这是判定结果正确而非误显示；真实相机接入后目标进入 ±40.7° 视锥即淡出。
+- 给 A 的提醒（写进 STATUS）：`viewYaw` 必须是**视线方向** yaw（`forward=(sin,cos)`）；`Camera::Yaw()` 是轨道角（`Camera::Forward()` 与其反向），接真实相机请传 `YawFromDir(cam.Forward().x, cam.Forward().z)`（= camYaw+π），否则罗盘与箭头判定会反。
+- 验证：Release exit 0 无 warning；文档 STATUS/DEMO_SCRIPT/WORKLOG 同步。**待实机复核**。
+### 界面文案全中文化 + BitmapFont 中文点阵（2026-12-25 10:45）
+
+- 用户：「另外你记得把UI界面文本换成中文」。新增 `src/ui/UiText.h`：全部界面文案集中为常量（`SI_UI_STRINGS(X)` 宏列表 + `namespace si::UiText`，`inline constexpr const char*`），`Vocabulary()` 把全部字面量拼成一串供字库启动时收集汉字；`PassLabel()` 把 `GpuProfiler` 的 Pass 名映射为中文（SHADOW→阴影、SKY→天空、TERRAIN→地形、PROP→道具、OUTLINE→描边、VEG→植被、WATER→水面、CLOUD→云团、TAA→抗锯齿、SSAO→环境光、BLOOM→泛光、POST→合成、HUD→界面；未知原样返回）。`Renderer::ComposeHudData`、`NavOverlay.cpp` 的全部上屏文字改用 `UiText::*`（性能面板排版结构未动，只换文案）。
+- 字体：`BitmapFont` 图集 128×56 → **1024×1024 R8**。`[0,128)×[0,56)` 保留 ASCII 5×7 点阵（16 列 × 7 行，格子 95 = 纯白实心块）；`y≥64` 为中文区：格子 26×26、每行 39 格（39×26=1014）、最多 `(1024-64)/26×39 = 1404` 格 = **468 字 × 3 档**，每字占连续 3 格（12 / 16 / 24 px）。用 GDI 光栅化（`CreateCompatibleDC` + `CreateDIBSection` 32bpp 顶朝下 + `CreateFontW(-px,…,NONANTIALIASED_QUALITY,…,L"SimSun")` + `TextOutW`，读 R 通道写入图集；`gdi32.lib` 由 `#pragma comment` 引入，未改 vcxproj 链接项）；字体候选 `SimSun → NSimSun（均非抗锯齿）→ Microsoft YaHei / SimHei（ANTIALIASED 兜底）`，先用「中」探测墨迹 ≥ 8 px 才采用；24 px 档墨迹向右下偏 1 px → `kDrawShift[2] = 1`；墨迹在 26×26 格内位于 `(1,1)` 起、边长 `kInkSize = {12,16,24}`。
+- 排版：`BitmapFont::NextGlyph(p, scale, resScale, out)` / `TextWidth(text, scale, resScale)` 按 UTF-8 遍历混排（`DecodeUtf8`）。`PickBucket(asciiGlyphHLogical = 7·scale/resScale)`：≥19 → 24px、≥13.2 → 16px、否则 12px；汉字按 ASCII 字高垂直居中 `yOff = (7·scale − px)·0.5`，步进 `(size + kCjkGap(=1))·resScale`；全角空格 U+3000 只推进不画；未知/缺字回退 `?`。`Hud` 用 `resScale = 1`，`NavOverlay` 用 `m_uiScale = s`；`Hud::Build` 面板宽/版心宽改按实际排版宽度（`TextWidth`）取 max，不再按字节数估算。
+- 契约边界：演示数据 `st.promptKey` 仍用契约英文值（`BOARD/LAND/LIGHT/BREAK/PUSH`），`NavOverlay.cpp` 内 `PromptLabel(key)` 只在显示层映射为「上船/下船/点灯/击碎/推动/交互」；未知 key 原样显示。
+- 缓存：字体图集为进程内静态（`AtlasCache`：1024² 像素 + 码点→起始格表 + 已尝试/成功集合），设备重建（`F9`）只重传纹理、不重复光栅化；启动日志 `中文点阵就绪: N 个汉字 × 3 档（宋体 12/16/24 px，GDI 非抗锯齿）` 与 `位图字体图集就绪: 1024x1024 (5x7 点阵 … + 中文 N 字)`；无中文字体时 WARN「中文点阵不可用（系统缺中文字体？）→ 汉字将显示为 '?'」并降级。
+- 离线校验：`si_nav_sim.py` 重写为同样走 GDI 宋体点阵 + 中文文案的镜像；6 张预览（1080p / 720p：游玩态、海图、面板展开）与放大裁剪图核对：宋体点阵清晰、与 5×7 风格一致；海图侧栏/图例/地标/指北「北」/比例尺「100 米」、罗盘「航向 236 西 / 东南 / 西北」、`[E] 点灯`、横幅「石灯已点亮」、`目标 91 米` 均不越界不重叠（侧栏终点 1080p 667/990、720p 444.7/660，与英文版一致）。
+- 验证：Release 构建 exit 0 无 warning（编译 main/Renderer/BitmapFont/Hud/NavOverlay）；**GPU 实机中文渲染待用户复测**（`一键启动StylizedIsland.bat`：`F1` 中文性能面板、罗盘方向字、`[E]` 提示、横幅、`M` 海图侧栏/图例；`island.log` 应有「中文点阵就绪」行）。
+### [C] 路线 C 收尾：C-05 收集 / 地标进度 + 2560×1440 离线校验（2026-12-25 10:50）
+
+- 用户：「地图已经OK，目前分支c还有什么未完成的继续完成，如果完成了就进行收尾工作」。对照 `WORKSTREAMS.md` §3.4 逐条盘点 C-01~C-07：仅 C-05「收集状态展示」是代码缺口，其余为实机复测 / 截图 / 性能回填（需真机，沙箱起不了 D3D12 窗口）。
+- **C-05 收集 / 地标进度（不改契约）**：`NavOverlay` 内新增 `m_collectIsland / m_collectedCount`（+ `kCollectedTotal = 8`）：在 `QueueEvents` 处理 `Collected` 事件时自计——`param ≥ 1` 视为收集后的总数，否则视为 +1；同岛单调不回退（演示 48 s 周期重放同一 `param` 不会把进度打回去）；事件 `islandId` 变化或切岛（`UpdateInput` 的切岛重置块）清零；上限 8。地标发现数读当前岛 `IslandMapData::landmarks[i].discovered`。海图侧栏「岛屿 #1 步行中」下方新增一行：`收集  n / 8`（薄荷）+ `地标  k / m`（金）；`UiText.h` 新增 `ChartProgressCollect` / `ChartProgressLandmark`。切岛 / 清空退化都在 `m && m->baseRGBA` 判断下安全（无地图时显示 `收集 0 / 8  地标 0 / 0`）。
+- **离线校验**：`si_nav_sim.py` 镜像进度行 + 支持 `zoom / pan / pin_xy` 参数（镜像 `MakeMapView` 的缩放平移与图钉画法）；新增输出 `c_preview_map_zoom_pins.png`（2.4× + 3 图钉 + 平移）与 `c_preview_play_1440.png` / `c_preview_map_1440.png`（2560×1440 档）。结果：1080p / 720p / 2560×1440 侧栏终点 689.0 / 459.3 / 918.7 < 内容底 990 / 660 / 1320；进度行「收集 1 / 8  地标 4 / 6」对齐正常；2.4× 缩放 / 平移钳制 / 视口裁切 / 图钉（粉青交替、图钉 3 / 8）正常。预览图归档 `docs/assets/preview_c_play_1080.png`、`preview_c_map_1080.png`、`preview_c_map_zoom_pins.png`、`preview_c_map_1440.png`。
+- **代码走查（C 侧交互，待实机确认）**：滚轮 `pow(1.15, wheel)` 每格 15%、钳制 0.5~3×；左键按下记录起点、移动 > 6·s px 视为拖动平移、原地抬起放钉（上限 8）；右键删光标 26·s px 内最近钉；方向键 420·s px/s 平移；平移钳制 ±`span·(1−1/zoom)/2`（≤1× 固定居中）；Esc 由 `main.cpp` 的 `HandleBack()` 先关图（再按才退出）；开图时 `WantsFreeCursor()` 禁用鼠标捕获（光标可见，`WM_RBUTTONDOWN` 的 `SetMouseCapture` 被闸门拒绝，不锁鼠标）；`F9` 重建后 `CreateGpu` 复位上传标记，底图 / 迷雾在 `SyncMapTextures` 重新上传（CPU 侧演示数据、时钟、图钉保留）。
+- **收尾清单（需用户本机 / A 参与，沙箱无外网不能 push）**：① `git push -u origin feat/c-01-navoverlay-shell` 并开 Draft PR（PR 正文见 `.workbuddy/C_wrapup_PR_body.md`）；② 实机复测中文界面 + 海图缩放 / 放钉 / 删钉 / 平移 / 切岛 / `F9` / `O B N T` / 音频；③ 补拍 `C_demo_*.png`（中文版，替换旧英文版 `C_demo_map_1080p.png`）并把实测 TRI/DC/GPU/CPU/FPS/VRAM 回填 `DEMO_SCRIPT.md` §4 与 `PERFORMANCE.md`；④ 与 A 过一遍 `GameContract.h` 冻结（C 侧无新增字段需求：`viewYaw` 语义提醒 + `Collected.param` 语义 + 可选 RFC：`NavState.collectedMask/collectedCount`）。
+- 验证：Release 构建 exit 0 无 warning（`NavOverlay.cpp` 重编 + 链接）；文档 STATUS / DEMO_SCRIPT / WORKLOG 同步。
+
+### [C] 实机截图复核：修复罗盘读数方位字错档（2026-12-25 11:22）
+
+- 用户发来两张实机截图（游玩态 1080p + 海图 2.66× 8 图钉）：中文点阵、侧栏「收集 1 / 8  地标 4 / 6」、图例、地标标签、指北「北」、比例尺、`[E] 上船`、屏外箭头「目标 91 米」均正常。
+- **发现并修复 bug**：`BearingFromDir` 返回 `atan2` ∈ [-180°, 180°]，`headingDeg` 未归一化。读数 `hdg` 经 `%360+360` 修正显示正确，但八方位字 `octant = int((headingDeg+22.5)/45) & 7` 对负数向零取整后 `&7` 偏一档——朝向南偏西（方位 180~360）时读数「航向 201」旁显示「西南」（应为「南」），与带内「南」不一致。修复：先 `fmod(headingDeg,360)` 并补正到 [0,360) 再算 `hdg` 与 `octant`；海图侧栏 `obDeg` 原本已 `+360` 归一化，无此问题。
+- 离线镜像 `si_nav_sim.py` 同步修复；穷举 0~359° 验证分档全对；重跑预览确认「航向 235 西南」与带中心一致。Release 构建 exit 0 无 warning。
+
+### [C] 路线 C 收尾归档（2026-12-25 11:25）
+
+- 用户确认「罗盘读数正常，直接收尾」。归档用户 11:18 / 11:41 两张实机中文截图：`docs/screenshots/C_demo_prompt.png`（游玩态 1080p：`[E] 上船` + 右侧屏外箭头「目标 91 米」 + 罗盘带）、`docs/screenshots/C_demo_chart_pins_zoom.png`（海图 2.66× + 8 图钉上限 + 中文侧栏「收集 1 / 8  地标 4 / 6」）；移除旧英文版 `C_demo_map_1080p.png`。
+- 文档同步：`DEMO_SCRIPT.md` 截图表加「状态」列（2 / 6 已归档，4 张待补拍）；`STATUS.md` 顶部与路线 C 表 C-01~C-05 / C-07 按实机确认结果更新（C-01 中文渲染、C-02 中文方位字与罗盘修复、C-03 `[E]` + 屏外箭头、C-04/C-05 2.66× 缩放 + 8 图钉 + 进度行），分支提交数改为 12（最新 `8184545`）。
+- 代码收尾：`git status` 干净；`bin/StylizedIsland.exe` 为最新构建（含罗盘修复）；误生成的 `docs/assets/preview_c_map_zoom_pins.miora`（wb-media 缓存杂项）已删除。
+- 剩余仅本机 / 真机动作：`git push -u origin feat/c-01-navoverlay-shell` + Draft PR（正文 `.workbuddy/C_wrapup_PR_body.md`）；补拍 4 张实机截图（`C_demo_compass_banner` / `C_demo_chart` / `C_demo_summit` / `C_demo_720p`）；回填 `DEMO_SCRIPT.md` §4 与 `PERFORMANCE.md` 实测 TRI/DC/GPU/CPU/FPS/VRAM；与 A 冻结 `GameContract.h`。

@@ -119,6 +119,8 @@
     <ClCompile Include="src\passes\PostPass.cpp" />
     <ClCompile Include="src\ui\BitmapFont.cpp" />
     <ClCompile Include="src\ui\Hud.cpp" />
+    <ClCompile Include="src\ui\NavOverlay.cpp" />
+    <ClCompile Include="src\audio\Audio.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\D3D12Common.h" />
@@ -153,9 +155,14 @@
     <ClInclude Include="src\passes\PostPass.h" />
     <ClInclude Include="src\ui\BitmapFont.h" />
     <ClInclude Include="src\ui\Hud.h" />
+    <ClInclude Include="src\ui\NavOverlay.h" />
+    <ClInclude Include="src\ui\UiText.h" />
+    <ClInclude Include="src\audio\Audio.h" />
+    <ClInclude Include="src\gameplay\GameContract.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\Hud.hlsl" />
+    <None Include="shaders\NavMap.hlsl" />
     <None Include="shaders\Sky.hlsl" />
     <None Include="shaders\Terrain.hlsl" />
     <None Include="shaders\Vegetation.hlsl" />

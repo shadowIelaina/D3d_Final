@@ -8,6 +8,7 @@
 
 #include "core/Input.h"
 #include "core/Log.h"
+#include "ui/UiText.h"
 
 using namespace DirectX;
 
@@ -88,6 +89,13 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_camera.Reset();
     RecomputeSun();
 
+    // 路线 C：导航叠层状态归零（地图关闭、无图钉、罗盘隐藏；--demo-ui 时由假数据源逐帧填充）
+    m_navState = NavState{};
+    m_navEvents.clear();
+
+    // 路线 C-06：音效占位（无声卡 / 后端不可用时静默降级，不影响初始化结果）
+    m_audio.Init();
+
     CreateDeviceSide();
     CreateSwapChainSide();
 
@@ -114,6 +122,10 @@ void Renderer::CreateSwapChainSide() {
 
     m_hud.Create(m_device.Get(), m_compiler, m_device.VsProfile(), m_device.PsProfile(), m_srvHeap, m_uploader,
                  m_swapChain.Format());
+
+    // 路线 C：导航叠层（复用 HUD 的字体图集 SRV；自分配 2 张 SRV：海图底图 + 迷雾）
+    m_navOverlay.CreateGpu(m_device.Get(), m_compiler, m_srvHeap, m_uploader, m_hud.FontSrvIndex(),
+                           m_swapChain.Format());
 
     CreateSceneResources();
 
@@ -169,6 +181,7 @@ void Renderer::DestroySwapChainSide(bool waitForGpu) {
     if (waitForGpu && m_queue.Get()) m_queue.Flush();  // 保证 GPU 不再引用任何资源
 
     DestroySceneResources(false);
+    m_navOverlay.Destroy();
     m_hud.Destroy();
     m_profiler.Destroy();
     m_frames.Destroy();
@@ -219,6 +232,7 @@ void Renderer::DestroyDepthTarget() {
 }
 
 void Renderer::Shutdown() {
+    m_audio.Shutdown();   // 路线 C-06：停掉占位音并释放音频后端（先于 GPU 销毁，无依赖顺序要求）
     if (m_queue.Get()) m_queue.Flush();
     DestroySwapChainSide(false);
     m_uploader.Destroy();
@@ -336,7 +350,26 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     // 4) 输入 → 相机（场景固定：太阳/天空在 Init 里算一次，运行时不提供环境调参）
     const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
-    m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
+
+    // 4.1) 路线 C 接线点：--demo-ui 下由 NavOverlay 的假数据源填充 NavState/事件，并先处理叠层输入
+    //      （M 开图 / 图内缩放平移放钉 / Esc 关图）。真实数据就绪后改由 GameSession 填 m_navState / m_navEvents。
+    if (m_demoUi) {
+        m_navState.screenW = m_width;
+        m_navState.screenH = m_height;
+        m_navOverlay.AdvanceDemo(m_navState, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
+        m_navOverlay.UpdateInput(*ctx.input, m_navState, ctx.deltaSeconds);
+    }
+
+    // 4.1b) 路线 C-06 音效占位：本帧世界事件 → 占位音效；地图开合 / 上下船状态跳变 → UI 音
+    //        （事件由 A / 假数据源写入 m_navEvents；Audio 自己记住上一次 mapOpen/onBoat，同值不重复触发）
+    for (const WorldEvent& e : m_navEvents) m_audio.PlayEvent(e);
+    m_audio.OnMapOpenChanged(m_navState.mapOpen);
+    m_audio.OnOnBoatChanged(m_navState.onBoat);
+
+    // 4.2) 相机：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动轨道相机）；关图恢复
+    if (!(m_demoUi && m_navState.mapOpen)) {
+        m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
+    }
 
     // 4.5) M5b TAA：Halton(2,3) 亚像素抖动（NDC，±0.5 px）加到投影矩阵上；关闭时抖动为 0 且重置历史。
     // 相位只在相机运动（未抖动 viewProj 与上一帧不同）时推进：相机静止时冻结在当前相位，
@@ -533,6 +566,22 @@ void Renderer::Frame(const FrameContext& ctx) {
         if (m_hud.HasContent()) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
+        // 路线 C：导航叠层画在调试面板之后；与调试面板解耦——面板默认收起（F1 展开），
+        // 叠层始终显示并贴顶居中（罗盘 top=20*s）；面板展开时用顶部留白把罗盘 / 横幅让到面板下方
+        if (m_demoUi) {
+            float topInset = 0.0f;
+            if (m_hudVisible) {
+                // 面板高度随行数变化，这里按 Hud::Build 的同一公式算
+                const float lineH = (BitmapFont::kGlyphH + 3.0f) * m_hudData.scale;
+                const float panelBottom =
+                    14.0f + (static_cast<float>(m_hudData.lines.size()) + 1.6f) * lineH + 20.0f;
+                topInset = panelBottom + 8.0f;
+            }
+            m_navOverlay.SetTopInsetPx(topInset);
+            m_navOverlay.Build(m_navState, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()));
+            m_navOverlay.Render(list, slot.upload, m_srvHeap, m_width, m_height);
+        }
+        m_navEvents.clear();   // 本帧事件只消费一次（横幅队列在 NavOverlay 内）
     }
     m_profiler.EndPass(list, frameIndex, 12);
 
@@ -555,7 +604,8 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M5b POST FX (TAA + OUTLINE + SSAO + BLOOM + ACES)";
+    // 面板文案全部来自 UiText.h（中文 UTF-8；汉字用 BitmapFont 中文点阵，ASCII 仍走 5×7）
+    m_hudData.title = UiText::HudTitle;
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -566,13 +616,13 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     char buf[256];
     const uint32_t frameIndex = m_frameCounter % kFrameCount;
 
-    m_hudData.lines.push_back({std::string("GPU  : ") + Narrow(m_device.AdapterName()), 0xFFBFF0FFu});
+    m_hudData.lines.push_back({std::string(UiText::HudAdapter) + Narrow(m_device.AdapterName()), 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "RES  : %ux%u  VSYNC %s  T %.1fS", m_width, m_height, m_vsync ? "ON" : "OFF",
+    std::snprintf(buf, sizeof(buf), UiText::HudRes, m_width, m_height, m_vsync ? UiText::On : UiText::Off,
                   totalSeconds);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "FPS  : %.1f   CPU %.2f MS", fps, cpuMs);
+    std::snprintf(buf, sizeof(buf), UiText::HudFps, fps, cpuMs);
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     // M7：显存读数每 0.5 s 刷新一次（DXGI QueryVideoMemoryInfo 是进程本地显存用量，不是单资源精确值）
@@ -581,15 +631,15 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
         m_vramQuerySeconds = totalSeconds;
     }
     if (m_vramMB >= 0) {
-        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS   VRAM %d MB", m_profiler.TotalMs(frameIndex), m_vramMB);
+        std::snprintf(buf, sizeof(buf), UiText::HudGpu, m_profiler.TotalMs(frameIndex), m_vramMB);
     } else {
-        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS", m_profiler.TotalMs(frameIndex));
+        std::snprintf(buf, sizeof(buf), UiText::HudGpuOnly, m_profiler.TotalMs(frameIndex));
     }
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     const uint32_t passCount = m_profiler.PassCount(frameIndex);
     for (uint32_t i = 0; i < passCount; ++i) {
-        std::snprintf(buf, sizeof(buf), "  - %-7s %5.2f MS", m_profiler.PassName(frameIndex, i),
+        std::snprintf(buf, sizeof(buf), UiText::HudPass, UiText::PassLabel(m_profiler.PassName(frameIndex, i)),
                       m_profiler.PassMs(frameIndex, i));
         m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
     }
@@ -602,9 +652,10 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     // 后处理全屏三角形各 1：描边 1（开启时）+ TAA 1 + SSAO 2 + Bloom 7（预过滤 1 + 降采样 3 + 上采样 3）+ 合成 1
     const uint32_t postDc = 11u + (m_outlineVisible ? 1u : 0u);
     const uint32_t postTris = postDc;
-    const uint32_t hudTris = m_hud.VertexCount() / 3;
+    const uint32_t hudTris = m_hud.VertexCount() / 3 + m_navOverlay.LastFrameTriangles();
     // DrawCall：阴影(地形 3 + 植被投影 3×Ns + 道具 3×M) + 天空 1 + 地形 1 + 植被 N + 道具(接触 1 + 主体 M + 描边 K)
-    //           + 水面 1 + 云团 1 + 后处理 postDc（描边 + TAA + SSAO 2 + Bloom 7 + 合成）+ HUD 1；草不投影，Ns 不含草
+    //           + 水面 1 + 云团 1 + 后处理 postDc（描边 + TAA + SSAO 2 + Bloom 7 + 合成）+ HUD 1
+    //           + 路线 C 导航叠层（--demo-ui 时 2~4 次：蒙版 / 海图 / 迷雾 / 前景；默认 0）；草不投影，Ns 不含草
     uint32_t vegKinds = 0;
     uint32_t vegShadowKinds = 0;
     for (uint32_t k = 0; k < Vegetation::kKindCount; ++k) {
@@ -616,32 +667,46 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     }
     const uint32_t propMeshes = m_props.ActiveMeshCount();
     const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
+    const uint32_t hudDc = m_hudVisible ? 1u : 0u;   // 调试面板收起（--demo-ui 默认）时 HUD 不提交绘制
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
-                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc + 1u;
-    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc +
+                             hudDc + m_navOverlay.LastFrameDrawCalls();
+    std::snprintf(buf, sizeof(buf), UiText::HudTris,
                   terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
                   vegTris, propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "POST : TAA %s  SSAO %s  BLOOM %s  ACES  HDR16F", m_taaEnabled ? "ON" : "OFF",
-                  m_ssaoEnabled ? "ON" : "OFF", m_bloomEnabled ? "ON" : "OFF");
+    std::snprintf(buf, sizeof(buf), UiText::HudPost, m_taaEnabled ? UiText::On : UiText::Off,
+                  m_ssaoEnabled ? UiText::On : UiText::Off, m_bloomEnabled ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
-    std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
-                  m_vegetation.InstanceCount(VegKind::Tree), m_vegetation.InstanceCount(VegKind::Bush),
-                  m_vegetation.InstanceCount(VegKind::Rock), m_vegetation.InstanceCount(VegKind::Grass));
+    std::snprintf(buf, sizeof(buf), UiText::HudVeg, m_vegetation.InstanceCount(VegKind::Tree),
+                  m_vegetation.InstanceCount(VegKind::Bush), m_vegetation.InstanceCount(VegKind::Rock),
+                  m_vegetation.InstanceCount(VegKind::Grass));
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
-    std::snprintf(buf, sizeof(buf), "PROP : %u INST  %u MESH  BOAT %u  OUTLINE %s", m_props.InstanceTotal(),
-                  propMeshes, m_props.BoatCount(), m_outlineVisible ? "ON" : "OFF");
+    std::snprintf(buf, sizeof(buf), UiText::HudProp, m_props.InstanceTotal(), propMeshes, m_props.BoatCount(),
+                  m_outlineVisible ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
-    std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),
-                  m_camera.Yaw() * 57.29578f, m_camera.Pitch() * 57.29578f);
+    std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), m_camera.Yaw() * 57.29578f,
+                  m_camera.Pitch() * 57.29578f);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    m_hudData.lines.push_back({"CAMERA: RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP / R RESET", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / T TAA / ESC", 0xFF8FA8C0u});
+    if (m_demoUi) {
+        m_hudData.lines.push_back({UiText::HudDemoNav, 0xFFFFC24Du});
+    }
+    m_hudData.lines.push_back({UiText::HudKeyCam, 0xFF8FA8C0u});
+    m_hudData.lines.push_back({UiText::HudKeyMisc, 0xFF8FA8C0u});
+}
+
+// 路线 C：Esc 分层返回 —— 海图打开时先关图（返回 true），否则交由主循环退出（返回 false）
+bool Renderer::HandleBack() {
+    if (m_navState.mapOpen) {
+        m_navState.mapOpen = false;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace si

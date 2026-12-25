@@ -42,7 +42,7 @@ void Uploader::EndAndWait() {
 }
 
 void Uploader::UploadTexture2D(ID3D12Resource* dst, const void* data, uint32_t width, uint32_t height,
-                               DXGI_FORMAT format) {
+                               DXGI_FORMAT format, D3D12_RESOURCE_STATES beforeState) {
     ID3D12Device* device = m_device->Get();
 
     D3D12_RESOURCE_DESC desc = dst->GetDesc();
@@ -95,7 +95,12 @@ void Uploader::UploadTexture2D(ID3D12Resource* dst, const void* data, uint32_t w
     dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dstLoc.SubresourceIndex = 0;
 
-    // 目标资源创建时已处于 COPY_DEST，无需前置屏障
+    // 新建纹理处于 COPY_DEST，无需前置屏障；运行期重传（当前处于 PIXEL_SHADER_RESOURCE 等状态）先转回 COPY_DEST
+    if (beforeState != D3D12_RESOURCE_STATE_COPY_DEST) {
+        D3D12_RESOURCE_BARRIER toCopy =
+            MakeTransition(dst, beforeState, D3D12_RESOURCE_STATE_COPY_DEST);
+        m_list->ResourceBarrier(1, &toCopy);
+    }
     m_list->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 
     D3D12_RESOURCE_BARRIER toSrv =
