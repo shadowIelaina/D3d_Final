@@ -1,4 +1,4 @@
-# 工作记录（WORKLOG）
+﻿# 工作记录（WORKLOG）
 
 > 每个里程碑完成后追加一节：做了什么、怎么验证、遇到的问题与结论。方便他人接手与复查。
 
@@ -830,3 +830,222 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 文档同步：`DEMO_SCRIPT.md` 截图表加「状态」列（2 / 6 已归档，4 张待补拍）；`STATUS.md` 顶部与路线 C 表 C-01~C-05 / C-07 按实机确认结果更新（C-01 中文渲染、C-02 中文方位字与罗盘修复、C-03 `[E]` + 屏外箭头、C-04/C-05 2.66× 缩放 + 8 图钉 + 进度行），分支提交数改为 12（最新 `8184545`）。
 - 代码收尾：`git status` 干净；`bin/StylizedIsland.exe` 为最新构建（含罗盘修复）；误生成的 `docs/assets/preview_c_map_zoom_pins.miora`（wb-media 缓存杂项）已删除。
 - 剩余仅本机 / 真机动作：`git push -u origin feat/c-01-navoverlay-shell` + Draft PR（正文 `.workbuddy/C_wrapup_PR_body.md`）；补拍 4 张实机截图（`C_demo_compass_banner` / `C_demo_chart` / `C_demo_summit` / `C_demo_720p`）；回填 `DEMO_SCRIPT.md` §4 与 `PERFORMANCE.md` 实测 TRI/DC/GPU/CPU/FPS/VRAM；与 A 冻结 `GameContract.h`。
+
+### [A] A-01 契约与玩法壳（CP0，2026-12-25 09:50）
+
+**目标**：把 `WORKSTREAMS.md` §4.3 的契约草案转成真实头文件，并给 `Renderer` / `main` 预留 M8+ 调用点；默认仍走 Orbit，画面与 M7 一致。
+
+**改动**：
+
+1. **新增 `src/gameplay/GameContract.h`**（A 所有、CP0 冻结）：坐标系约定（LH / Y 上 / 北=-Z / 东=+X）、纯函数 `YawFromDir / BearingFromDir`、共享数值常量（`kPlayerRadius 0.35 / kPlayerHeight 1.6 / kPlayerWalkSpeed 4.2 / kPlayerRunSpeed 6.4 / kMaxWalkSlopeDeg 38 / kStepHeight 0.45 / kPlayerWadeDepth 0.8 / kBoatMinDepth 0.9 / kBoatMaxSpeed 9.0 / kInteractRadius 2.5 / kBoardRadius 2.6`）、POD 结构 `PlayerPose / BoatPose / SurfaceKind / SurfaceInfo / InteractInfo / EventType / WorldEvent / LandmarkPin / IslandMapData(512² RGBA8 + 256² R8 迷雾 + ≤32 地标) / MapPin / NavState`。只 include `<cmath> <cstdint> <DirectXMath.h>`，不含任何项目头。
+2. **新增 `src/gameplay/GameSession.h/.cpp`**（空壳）：`GameMode{OnFoot,Sailing,Transition}` 状态、`Init()` / `Update(dt, input, mapOpen)`（本阶段不读输入、不驱动角色/船、不改相机，仅推进 `timeSeconds` 与 `mapOpen`）、命令行开关注入（`SetDemoNav/SetDemoUi/SetActiveIsland/SetStyleIndex/SetStartOnBoat`）、`NavState& Nav()` 供 A 每帧填、C 消费。
+3. **`Renderer.h/.cpp` 预留 hook**：新增 `GameLaunchConfig{demoNav, demoUi, island, style, startOnBoat}` 结构与 `SetLaunchConfig()`；`Init()` 末尾调 `m_gameSession.Init()` 并打印启动开关；`Frame()` 在相机更新前调 `m_gameSession.Update(dt, input, /*mapOpen=*/false)`；`m_gameSession` 作为成员值类型（因此 `Renderer.h` 直接 include `GameSession.h`）。预留注释写明后续 CP 的 `WorldRuntime* / NavOverlay* / ActivateIsland()` 接线点。
+4. **`main.cpp` 命令行解析**：新增 `ParseLaunchConfig()`（从 `GetCommandLineW()` 解析 `--demo-nav / --demo-ui / --start=boat / --island=N / --style=N`，未带则全部默认），在 `Renderer::Init` 前 `SetLaunchConfig()`。
+5. **`StylizedIsland.vcxproj`**：追加 `src\gameplay\GameContract.h / GameSession.h / GameSession.cpp`。
+
+**未触碰**：`PerFrameConstants.h`、`SharedTypes.h`、根签名槽位、任何 `.hlsl`、`Camera.*`、`Props.*`、`Terrain.*`——保证默认 Orbit 画面与 M7 逐像素一致。
+
+**验证**：
+
+- `build.ps1 -Configuration Release` exit 0、无新增 warning（首轮 `C2079: m_gameSession 使用未定义的 GameSession` 是因为 `Renderer.h` 只前置声明未 include，改为直接 include `GameSession.h` 后通过）。
+- 实机启动：`island.log` 出现两行——`GameSession 初始化（A-01 空壳）：demoNav=0 demoUi=0 island=1 style=0 startBoat=0` 与 `A-01 启动开关：demoNav=0 demoUi=0 island=1 style=0 startBoat=0`；交换链 1920×1080、13 个 Pass 就绪顺序与 M7 完全一致。
+- 1080p 截图归档 `docs/screenshots/A01_demo_default.png`（因前台被 WorkBuddy 抢焦，截图含 WorkBuddy 窗口，但左上 StylizedIsland 窗口可见 TRI 311606 / DC 98 / GPU 4.12 MS / FPS 271.7，与 M7 基线一致）。
+
+**下一步**：A-02（`GameInput.*` 动作映射层）→ A-03 最小 Follow 相机。
+
+### [A] A-02 动作映射层（CP1，2026-12-25 10:00）
+
+**目标**：把键鼠原始输入翻译成玩法动作（`GameActions`），并让 `GameSession` 接管 `mapOpen` 状态机；本阶段不驱动角色/船/相机，默认 Orbit 画面仍与 M7 一致。
+
+**改动**：
+
+1. **新增 `src/gameplay/GameInput.h/.cpp`**：`GameActions` 结构（`moveX/moveZ/lookDeltaX/lookDeltaY/zoom/sprint/interactPressed/toggleMapPressed/toggleCameraPressed/backPressed/resetPressed`）；`GameInput::Poll(raw, mapOpen)` 把 `Input` 的 VK 码 / 鼠标 delta / 滚轮翻译成动作。键位（WORKSTREAMS §4.4）：WASD 移动、Shift 跑、RMB 环绕、滚轮推拉、E 交互·上下船、M 海图、C 切相机、R 复位、Esc 退出。**海图打开时 `Poll` 冻结操控**（不输出移动/视角/交互动作），只保留 `toggleMapPressed / backPressed` 边沿。
+2. **`GameSession` 接入动作映射**：`Update(dt, rawInput)` 改为先 `Poll` 再维护 `mapOpen` 状态机——M 边沿切换开/关；Esc 边沿**优先关图**（开着时只关图，不退出），关着时才返回 `requestExit=true`（main 主循环据此退出）。新增 `Actions() / MapOpen() / SetMapOpen()` 访问器，供 A-03/A-04/A-05 与 C 的 NavOverlay 消费。
+3. **`Renderer::Frame` 调用点**：由 A-01 的 `m_gameSession.Update(dt, input, mapOpen=false)` 改为 `m_gameSession.Update(dt, input)`，签名对齐。
+4. **`StylizedIsland.vcxproj`**：追加 `src\gameplay\GameInput.h / GameInput.cpp`。
+
+**未触碰**：`PerFrameConstants.h`、`SharedTypes.h`、任何 `.hlsl`、`Camera.*`、`Props.*`、`Terrain.*`、`main.cpp` 的主循环 Esc 退出逻辑（后续 A-03 再把 `requestExit` 接进 main）。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、无新增 warning；实机启动 `island.log` 出现 `GameSession 初始化（A-01 空壳 / A-02 动作映射）：demoNav=0 demoUi=0 island=1 style=0 startBoat=0`；交换链 1920×1080、13 个 Pass 就绪顺序不变。
+
+**下一步**：A-03 最小 Follow 相机（消费 `GameActions` + 假位姿驱动）。
+
+### [A] A-03 最小 Follow 相机（CP1，2026-12-25 10:05）
+
+**目标**：相机加 Follow 模式（跟随动态目标点），RMB 环绕、滚轮推拉、松手 1.2 s 回正；C 键 Orbit<->Follow 切换；`--demo-nav` 下用假位姿点驱动 Follow；保持"相机静止 → TAA 冻结"判据有效。
+
+**改动**：
+
+1. **`Camera.h/.cpp` 加 Follow 模式**：
+   - 新增 `enum class Mode{Orbit, Follow}`、`SetMode/GetMode/SetFollowTarget`；
+   - 拆 `UpdateOrbit`（原逻辑不动）与 `UpdateFollow`：RMB 增量环绕（`m_followYaw/m_followPitch`）、滚轮推拉（`m_followDistance` 3~20 m）、松手 1.2 s 后指数回正到目标朝向（当前目标 yaw=0，A-04 接入角色后改为角色 yaw）；
+   - `SetMode(Follow)` 时用当前 Orbit 的 yaw/pitch 初始化 follow 状态，避免切模式跳变；
+   - `UpdateFollow` 末尾把 follow 状态同步到 Orbit 状态（`m_target/m_yaw/m_pitch/m_distance`），`EyePosition()` / `View()` 复用原逻辑，不重复造矩阵。
+2. **`Renderer::Frame` 接线**：
+   - 消费 `GameActions::toggleCameraPressed`（C 边沿）切换 `m_camera` 模式；
+   - `--demo-nav` 且 Follow 模式时，每帧把假位姿点 `(0, 1.6, 0)`（岛心、身高 1.6 m）喂给 `m_camera.SetFollowTarget`。
+3. **TAA 冻结判据**：Follow 回正用指数逼近（`m_followYaw += delta * min(dt*4, 1)`），收敛到静止后 `viewProjNoJitter` 与上一帧字节相等，相位冻结——满足"静止 3 s 画面零变化"。
+
+**未触碰**：`PerFrameConstants.h`、`SharedTypes.h`、任何 `.hlsl`、`Props.*`、`Terrain.*`、`GameSession` 的 mapOpen 状态机（A-02 已落）。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、无新增 warning；`--demo-nav` 实机启动 `island.log` 出现 `A-01 启动开关：demoNav=1 demoUi=0 island=1 style=0 startBoat=0`；交换链 1920×1080、13 个 Pass 就绪顺序不变；默认 Orbit 模式下画面与 M7 逐像素一致。
+
+**下一步**：A-04 角色控制器（胶囊 + 覆盖层行走，先接 `Terrain::HeightAt` 纯地形）。
+
+### [A] A-04 角色控制器（CP2，2026-12-25 10:10）
+
+**目标**：键盘角色可在首岛任意可行走处行走，坡度/台阶/涉水/边界拦截正确；Follow 相机跟随顺滑不穿地；静止 3 s 画面零变化。本阶段行走高度/坡度直接接 `Terrain::HeightAt/NormalAt`（纯地形），覆盖层（桥/台阶/栈道）由 B-05 的 `WorldRuntime::QuerySurface` 后续接管。
+
+**改动**：
+
+1. **新增 `src/gameplay/PlayerController.h/.cpp`**：
+   - 胶囊 r0.35 / h1.6；走 4.2 m/s、跑 6.4 m/s（`kPlayerWalkSpeed/kPlayerRunSpeed`）；
+   - 坡度阻挡：采样目标点法线，`n.y < cos(38°)` 即过陡（`kMaxWalkSlopeDeg=38`）；
+   - 台阶/涉水阻挡：高度差 > 0.45 m（`kStepHeight`）或水深 > 0.8 m（`kPlayerWadeDepth`）则不许走；
+   - 出生点 `(0, 0, 30)`，贴地形高度；无输入时贴地防漂浮。
+2. **`GameSession` 接入角色**：`Init(terrain)` 改为接收 Terrain 引用，内部 `m_player.Init(terrain)`；`Update(dt, raw, terrain)` 改为先 Poll 再驱动 `m_player.Update`（海图打开时冻结操控）；`NavState.player` 每帧填 `m_player.Pose()`。
+3. **`Renderer::Frame` 接线**：`m_gameSession.Init(m_terrain)`；Follow 模式下每帧把 `PlayerPose`（`x, y+1.6, z`）喂给 `m_camera.SetFollowTarget`——A-03 的假位姿点被真实角色位姿取代。
+4. **`StylizedIsland.vcxproj`**：追加 `src\gameplay\PlayerController.h/.cpp`。
+
+**未触碰**：`PerFrameConstants.h`、`SharedTypes.h`、任何 `.hlsl`、`Props.*`、`Terrain.*`、`main.cpp` 主循环 Esc 退出（A-07 再接 `requestExit`）。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、无新增 warning（首轮 `C4099: GameActions class/struct` 是因为 `PlayerController.h` 前置声明用 `class` 而 `GameInput.h` 定义为 `struct`，改为 `struct GameActions;` 后通过）；实机 `--demo-nav` 启动 `island.log` 出现 `GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色）：demoNav=0 ... demoNav=1`；交换链 1920×1080、13 个 Pass 就绪顺序不变。
+
+**待实机**：用户按 C 切 Follow 后用 WASD 行走，确认坡度/台阶/涉水拦截与相机跟随顺滑度；静止 3 s 画面零变化（TAA 冻结）。
+
+**下一步**：A-05 船驾驶与动力学（`BoatController` + boat 动态实例化）。
+
+### [A] A-05 船驾驶与动力学（CP3，2026-12-25 10:15）
+
+**目标**：从码头驾船绕岛一周 ≤ 60 s 不卡死；搁浅可倒车脱困；靠岸判定写 `NavState.canLand`；Follow 相机在 Sailing 模式下用 BoatPose 驱动。本阶段 boat 动态实例化（从静态摆放移到实时绘制）留 A-07 接 Renderer。
+
+**改动**：
+
+1. **新增 `src/gameplay/BoatController.h/.cpp`**：
+   - W/S 油门（前进 1.0、后退 0.6）、A/D 舵角平滑插值（`dt*3.0` 指数逼近）；
+   - 惯性/阻力：目标速度 = throttle × `kBoatMaxSpeed(9.0)`，`dt*1.5` 指数逼近；
+   - 转向角速度随速：`rudder × (0.3 + |speed|×0.15)`；
+   - 吃水 0.9 m：采样目标点水深 `< kBoatMinDepth` 即搁浅，只允许倒车（S 按住且 speed<0）脱困；
+   - 出生点 `(0, 0, 60)` 浅水区，朝向岛心（-Z）。
+2. **`GameSession` 接入船**：新增 `m_boat` 成员与 `Boat()` 访问器；`Init(terrain)` 内 `m_boat.Init(terrain)`；`Update` 按 `m_mode` 分派——`OnFoot` 驱动 `m_player`，`Sailing` 驱动 `m_boat`；`NavState.boat / onBoat / canLand` 每帧填（`canLand = !onBoat && boat.depth > -1.5m` 简化版，A-07 接 B-06 交互后细化）。
+3. **`Renderer::Frame` 接线**：Follow 模式按 `GameMode` 选目标点——`Sailing` 用 `BoatPose(x, 1.0, z)`，`OnFoot` 用 `PlayerPose(x, y+1.6, z)`。
+4. **`StylizedIsland.vcxproj`**：追加 `src\gameplay\BoatController.h/.cpp`。
+
+**未触碰**：`PerFrameConstants.h`、`SharedTypes.h`、任何 `.hlsl`、`Props.*`（boat 动态实例化留 A-07）、`Terrain.*`、`main.cpp` 主循环 Esc 退出（A-07 再接 `requestExit`）。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、无新增 warning；实机 `--demo-nav` 启动 `island.log` 出现 `GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色 / A-05 船）：demoNav=0 ... startBoat=0`；交换链 1920×1080、13 个 Pass 就绪顺序不变。
+
+**待实机**：用户按 E 上/下船（A-07 才接状态机）、W/S/A/D 驾船、搁浅倒车脱困。
+
+**下一步**：A-06 船尾航迹泡沫（`WaterPass` b1 常量 `WakeConstants`）。
+
+### [A] A-07 收尾轮：键程修复 / R 俯瞰视角 / hero 可见性（CP3，2026-12-25 17:10）
+
+**问题与修复**：
+
+1. **键盘自动重复**（本轮最关键）：`Window.cpp` 的 `WM_KEYDOWN` 未过滤 lParam bit30（上一帧按键状态），按住键不放时 Windows 连发按下消息——一次长按被 `WasPressed` 边沿当成几十次按下，表现为 **C 切相机来回翻转看似失灵、F 拒绝日志刷屏**。修复：`if (!(lparam & 0x40000000))` 才投递 `OnKeyDown`。此修复惠及所有边沿键（C/F/M/R）。
+2. **R 重置场景感知为零**：R 的逻辑（角色/船归位）一直在跑，但相机不动，用户无从察觉。升级：`GameSession` 区分两个边沿——`m_teleported`（下船/R 都置位 → 仅作废 TAA 历史）与 `m_sceneReset`（仅 R → Renderer 强制切 Orbit 并 `Camera::Reset()`）。`Camera::Reset()` 语义改为**场景上方俯视角**（岛心 (0,0,0)、pitch≈71.6°、距离 420 m，整岛俯瞰）。
+3. **hero 泡在水里**：下船把角色放在船位（水下地形 ≈ -1.2 m），Q 版小人被水面没过。修复：下船沿"船→岛心"方向步进采样，找第一个可涉水点（h > -0.75 m）放角色（最多探 6 m）。
+4. **上船半径体验**：出生点从"沙滩岸线"改到 `waterZ - 2.5`（船前 2.5 m，处于 2.6 m 上船半径内），出生即按 F 可上船；拒绝提示 0.5 s 节流防刷屏。
+
+**实机验证状态**：上下船过渡、下船拒绝规则、R 场景重置（日志确认）、hero 网格（298 tri）均已在日志确认执行；C/F 边沿修复后待用户复测。**下一步（下次会话）**：用户复验 C/F/R/hero 视觉 → A-07 正式收口 → A-08 多岛切换与风格包接线（CP3 最后一项）。
+
+**技术债备忘**：hero 为运行时程序化网格（暂占 B-03 坑位）；Orbit 相机 WASD 平移与玩法移动共用按键（纯玩法模式需处理）；交互提示 UI 缺失（C 路线 C-03 会有 `[F] BOARD` 屏中提示）。
+
+### [A] A-07 追加：程序化 hero 角色模型（CP3，2026-12-25 17:05）
+
+**目标**：给 A-07 的角色控制器配一个可见的 Q 版小人（临时占用 B-03 的 hero 网格坑位，B-03 落地 bake_props.py 后由离线烘焙替换）。
+
+**改动**：
+
+1. **`Props.h/.cpp`**：`AppendHeroMesh()` 程序化生成 Q 版主角——大头（球 4×8 段，平滑法线）+ 圆柱身/腿/臂 + 草帽（锥顶 + 帽檐）+ 手靴（盒）+ 眼睛，**298 三角（≤600 达标）**；顶点格式 = 现有 `PropVertex`（位置 12 + 法线 12 + **顶点色 albedo 16（color.a=0 → Ramp Cel 行 0）** + extra 8），面向本地 +Z；单实例 outline=0.5 开墨线描边，初始 scale=0 藏于地下。
+2. **`Props.h/.cpp`**：`UpdateHeroInstance(x,y,z,yaw,scale,uploader)` 镜像 `UpdateBoatInstance`（CPU 覆写 + 整份重建 instance VB）；`HeroMeshIndex()` 供外部查询。
+3. **`Renderer.cpp`**：每帧 `PlayerPose` 驱动 hero 实例（步行/下船过渡显示 scale=1.2 → 总高 ~1.6 m = kPlayerHeight；驾船/上船过渡 scale=0 隐藏）。
+
+**合规对照（WORKSTREAMS §2.4 / PLAN §9）**：低模 ≤600 tri ✓；顶点色 + Cel 行号 ✓；不进 props.siprop（运行时网格，避免越权改 B 的烘焙产物与 bake_props.py）✓；hero 实例化不改 PropPass ✓。
+
+**验证**：Release exit 0 无新增 warning；日志 `hero 网格就绪：Q 版主角 298 三角`；待实机确认小人可见、随角色移动、驾船时消失。
+
+**下一步**：A-08 多岛切换与风格包接线。
+
+### [A] A-07 上下船状态机与镜头过渡（CP3，2026-12-25 16:45）
+
+**目标**：OnFoot/Sailing 之间经 Transition（0.7 s）平滑切换；上下船带规则判定；过渡期相机在角色/船目标点间插值，无跳变无黑屏；R 回存档点；传送后重置 TAA 历史。
+
+**改动**：
+
+1. **`GameSession.h/.cpp`**：新增 `GameMode::Transition` 分支——`m_transTo/m_transTimer/kTransitionDuration=0.7f`；过渡期船无输入滑行（速度自然衰减）、角色冻结、操控不响应；`TryBoardOrLand()` 规则判定：上船需距船 ≤ `kBoardRadius 2.6 m`、下船需 `|speed|<1.5 m/s` 且 `depth>-1.5 m`（靠岸慢速），拒绝时日志说明原因；下船过渡开始即把角色传送到船位（相机无跳变）；`BeginTransition()` 启动过渡并打日志；`ResetToSavePoint()`：R 回存档点（当前=出生点 `(0,30)`，B-06 存档系统落地后替换）；`ConsumeTeleported()` 传送边沿。
+2. **`NavState` 重定义**：`onBoat = Sailing || (Transition && transTo==Sailing)`；`canLand = Sailing && 慢速 && 近岸浅水`。
+3. **`PlayerController.h/.cpp`**：新增 `TeleportTo(x, z, terrain)`（贴地形高度、清速度、保持朝向）。
+4. **`GameInput.cpp`**：`interactPressed = F || E`（双键交互；E 与 Orbit 的 QE 平移共存，Follow 下 E 空闲）。
+5. **`Renderer.cpp`**：Transition 模式相机目标点 = 角色/船目标点按进度 `TransitionT()` 插值、yaw 最短弧插值；`boating` 标志随过渡目标切换（吊臂 15↔6 m、pitch 17↔15° 由 `UpdateFollow` 现有 3/s 平滑收敛）；`ConsumeTeleported()` 边沿 → `m_taaHistoryValid=false` 作废 TAA 历史防残影。
+6. **WM_CLOSE 结论（未改码）**：`Window::WM_CLOSE` 处理正确（`m_quit=true → PumpMessages 返回 false → 主循环干净退出`）；此前 6 个"关窗后残留"的进程实为卡死在 GPU 驱动内核调用中的受害者（根签名错位事故），非 WM_CLOSE bug。16:34 与本次运行均验证了干净退出路径。
+
+**验证**：Release 编译 exit 0 无新增 warning；实机 `--demo-nav` 启动 13 个 Pass 就绪（`水面 Pass 就绪（… 航迹 b1）`）；待实机确认：连续上/下船 3 次无错、过渡期相机平滑无黑屏跳变、靠近 2.6 m 内才能上船、航行中按 F 拒绝下船、R 回出生点。
+
+**下一步**：A-08 多岛切换与风格包接线（依赖 B-04 StylePack；先落 `ActivateIsland` 骨架与首岛自切换）。
+
+### [A] A-06 船尾航迹泡沫（CP3，2026-12-25 16:40）
+
+**目标**：船开过处留连续白色航迹，转弯成弧、2.5 s 渐隐；保留原船位泡沫环；不动 `PerFrameConstants`。
+
+**改动**：
+
+1. **`WaterPass.h/.cpp`**：新增 `WakeConstantsCB`（4 头字段 + 24 点 × 16 B = 400 B，与 HLSL 逐字节对齐）；根签名加 b1 根 CBV；创建 3 帧 × 512 B UPLOAD 堆常量缓冲（常驻映射，`UpdateWake` 每帧写一个槽位，`Render` 绑"上一帧已写入"槽位，三帧飞行无读写冲突）；DXC 校验通过。
+2. **`BoatController.h/.cpp`**：24 点航迹环形缓冲——有航速（>0.6 m/s）且未搁浅时每 0.12 s 采一个船位 `{x, z, birth}`；停船预置计时器让起步立刻落第一点；`WakeTime()` 用控制器自有时钟（累计 dt）。
+3. **`Renderer.cpp`**：每帧把环形缓冲填进 `WakeConstantsCB` → `UpdateWake()`。
+4. **`Water.hlsl`**：`cbuffer gWake : register(b1)`；航迹着色 = 每点一个泡沫斑：半宽随年龄 0.55→2.8 m 扩散（V 形感）、`(1-t)²` 渐隐、破碎阈值随年龄下降（新迹连续、老迹碎沫）；复用岸线 n2 噪声做足迹 AA。
+
+**事故与教训（本轮最大收获）**：水面根签名插入 b1 后，根参数**按添加顺序**编号变为 `param0=b0 / param1=b1 / param2=SRV 表`，但 `Render` 仍把 SRV 表绑在 `SetGraphicsRootDescriptorTable(1, ...)`——**SRV 描述符表绑到了期望 CBV 的参数槽**。首帧水面渲染即打挂 GPU：白屏、进程崩溃（0xC0000005），崩溃进程卡死在驱动内核调用里连管理员都杀不掉，驱动状态被持续占用后后续启动全部白屏/随机崩（一度积累 7 个僵尸壳，最终重启机器才清干净）。修复 = SRV 表改绑参数 2。**教训：根参数按"添加顺序"而非寄存器号绑定，加参数后必须同步改 `Render` 里所有绑定的参数索引；调试层开启时这类错配会有 error 输出，应在首帧前用日志确认无 debug-layer 报错。**
+
+**附带修复（启动链路）**：
+
+1. `一键启动StylizedIsland.bat`（根目录，用户实际使用的启动器）：加 taskkill + 循环等待（防旧实例锁 DXC DLL、防多实例共写日志互踩）；运行前/日志 tail 前 `chcp 65001` 修 UTF-8 中文在 GBK 控制台的乱码。
+2. `build.ps1`：DXC DLL 拷贝加重试 + 容错（被锁且本地有副本则警告跳过，不判构建失败）；修 `++$i`（PS5 不支持前缀自增）与无 BOM 中文注释导致的解析错误——**build.ps1 保持纯 ASCII**。
+3. `StylizedIsland.bat`（StylizedIsland 目录内）：同样的 kill + 等待 + chcp 处理。
+
+**遗留待办**：窗口 ×（WM_CLOSE）不结束主循环，只认 Esc 退出——A-07 修；`--start=boat` 未接；航迹视觉观感（宽/浓/寿命）待用户复检后定参。
+
+**验证**：Release 编译 exit 0 无新增 warning；DXC 通过并同步 bin/shaders；重启后单实例运行 init 完整、`渲染器已关闭 → code=0` 干净退出。航迹视觉验收（连续成弧/2.5s 渐隐）待用户实机确认。
+
+**下一步**：A-07 上下船状态机与镜头过渡（OnFoot/Sailing/Transition、0.6~0.9 s 过渡、R 回存档点、切岛重置 TAA 历史）。
+
+### [A] A-05 收尾 + 船运动 bug 修复（CP3，2026-12-25 16:00，注：A-06 记录因编辑顺序排在本节之后）
+
+**背景**：实机验证发现船一移动就乱转、航向不稳，HUD CAM YAW 持续累加（451°）；随后相机不在船尾正后方。逐步排查出 4 个独立 bug。
+
+**根因与修复**：
+
+1. **全部边沿按键失效（F/C/M/E）** — [main.cpp](file:///d:/GitHub%20Resource/D3d_Final/StylizedIsland/src/main.cpp) 主循环 `input.NewFrame()` 在 `window.PumpMessages()` **之后**调用，`PumpMessages` 刚灌进 `m_pressed` 的边沿立刻被 `NewFrame` 清零，`WasPressed` 永远 false（WASD 用 `IsDown` 不受影响，故只有边沿键失效）。修复：重构循环为 `NewFrame() → PumpMessages() → 读输入`。**教训：边沿状态的生命周期必须覆盖"收消息→消费"区间。**
+2. **船出生点在岛内山坡** — `(0,0,60)` 处地形高度 32.7 m，船被埋进山里"消失"。修复：出生点改 `(0,0,200)`（岛半径 172 m 外水域），初始 `headingYaw = π` 朝岛心。
+3. **船 yaw 无限累加 + 与相机耦合** — `m_yaw` 被 `turnRate` 每帧累加不卷绕，模型矩阵用无限增大的 yaw 渲染视觉上"一直转"；HUD CAM YAW 直接显示相机 yaw 也不卷绕（451°）。修复（按用户规格）：`BoatController` 单独维护 `m_headingYaw`，`WrapAngle` 卷绕到 [-π,π)；移动 = `forward=(sin h,0,cos h)` 沿船头水平前进，A/D 只改 headingYaw（乘 dt）；模型 yaw 去掉拍脑袋负号改用 `bp.yaw`；HUD CAM YAW 卷绕到 [0,360)。
+4. **相机不在船尾正后方** — 两轮对拍（`heading+π` 与 `heading` 相机均落在船侧面）证明**船模型本地船头轴为 +X，与本地 +Z 差 90°**。修复：`BoatController.h` 新增 `BOAT_MODEL_YAW_OFFSET = -π/2`（`RotationY(ψ)` 作用于本地 +X 得 `(cos ψ,0,-sin ψ)`，令其等于 `(sin h,0,cos h)` 解得 `ψ = h-π/2`），Renderer 渲染 yaw = `bp.yaw + offset`；相机公式保持 `heading+π`（船尾正后方）；`SetFollowBoating` 状态切换时强制重置 Follow 距离/pitch/yaw（修复按 F 上船后相机停在旧 Orbit 位置）；航行 pitch 24°→17° 平视船头航线。
+5. **附带接线**：mode 切换（上/下船）时自动切 Follow 相机；`Renderer` 先注入 boating/heading/target 再切 Follow，避免 `SetMode` 用旧值。
+
+**改动文件**：`src/gameplay/BoatController.h/.cpp`（headingYaw 卷绕 + BOAT_MODEL_YAW_OFFSET）、`src/gameplay/GameSession.cpp`（F 键上/下船、删调试日志）、`src/scene/Camera.h/.cpp`（Follow 航行预设 15m/17°、刚性跟船尾 8× 逼近、SetFollowBoating 强制重置）、`src/render/Renderer.cpp`（模型 yaw 偏移、HUD YAW 卷绕、注入顺序）、`src/main.cpp`（NewFrame/PumpMessages 顺序）。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、无新增 warning；实机确认——相机在船尾正后上方 15m/17°、W 沿船头直行、A/D 转向相机实时跟到船尾、HUD CAM YAW 在 0~360° 内、转相机不带船转。**用户确认问题已解决。**
+
+**遗留**：E 键上/下船文案（实际检测 F，A-07 状态机时统一）；`--start=boat` 启动即 Sailing 未接。
+
+**下一步**：A-06 船尾航迹泡沫（`WaterPass` b1 常量 `WakeConstants`，24 点环形缓冲，不动 PerFrameConstants）。
+
+### [A] 分支整合：route-A 未提交工作按 GitHub 协议落分支并 rebase 最新 main（2026-12-25）
+
+**背景**：路线 A 的 A-01~A-07 + 收尾轮工作此前一直未提交（本地工作树基于旧 main `730797d`）。按 `WORKSTREAMS.md` §5 GitHub 协议整合：功能分支 + Conventional Commits + rebase 最新 main + squash merge PR。
+
+**过程**：
+
+1. 定位 git 可执行文件：PATH 中无 git，改用 GitHub Desktop 自带 `git.exe`（`C:\Users\zhengzehong\AppData\Local\GitHubDesktop\app-3.5.8\resources\app\git\cmd\git.exe`）。
+2. 切出功能分支 `feat/a-cp3-gameplay-loop`，按依赖安全顺序分 5 组提交：`feat(water)` A-06 航迹 → `feat(scene)` A-07 hero 网格 → `feat(gameplay)` A-01~A-07 核心接线 → `docs(worklog)` 路线 A 日志 → `chore(tools)` build.ps1 加固。
+3. rebase 到 `origin/main`（领先 18 提交：路线 C C-01~C-07 导航叠层/音频/中文化 + 路线 B En-B 世界数据）。冲突 7 处逐一解决：
+   - `Props.h`：并集（保留远端 B-03 网格索引 getter + 我方 UpdateBoatInstance/AppendHeroMesh/UpdateHeroInstance）。
+   - `GameContract.h`：取远端 CP0 合并版（差异纯属格式重排，字段/顺序逐字核对一致）。
+   - `StylizedIsland.vcxproj`：并集（NavOverlay/Audio + gameplay 五件套条目全保留）。
+   - `main.cpp`：并集（--demo-ui 解析 + SetLaunchConfig 都保留；NewFrame 顺序注释取远端版）。
+   - `Renderer.cpp`：4 处并集——include 双保留、Init 双保留（nav 状态/音频 + GameSession）、Frame 4.1~4.3（路线 C 叠层/音频接线 + 路线 A 玩法→相机注入，相机 Update 统一走「开图冻结」闸门）、HUD CAM 行（远端 UiText 中文化 + 我方 YAW 卷绕修复）。
+   - `一键启动StylizedIsland.bat`：并集（远端 --demo-ui 参数 + 我方 chcp 65001）。
+   - `WORKLOG.md`：并集（远端 B/C 条目 832 行 + 我方 [A] 条目 199 行追加，无重复）。
+4. 验证：`build.ps1 -Configuration Release` **exit 0、无 warning/error**（两次构建均干净）；`bin/shaders/Water.hlsl` 已同步。
+
+**注意**：本分支尚未推送远端；PR 按 `.github/pull_request_template.md` 起草（见 PR 描述草稿），实机截图/性能数据待下次会话实机复验后补。

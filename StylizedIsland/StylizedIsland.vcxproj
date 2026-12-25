@@ -127,6 +127,10 @@
     <ClCompile Include="src\ui\Hud.cpp" />
     <ClCompile Include="src\ui\NavOverlay.cpp" />
     <ClCompile Include="src\audio\Audio.cpp" />
+    <ClCompile Include="src\gameplay\GameSession.cpp" />
+    <ClCompile Include="src\gameplay\GameInput.cpp" />
+    <ClCompile Include="src\gameplay\PlayerController.cpp" />
+    <ClCompile Include="src\gameplay\BoatController.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\D3D12Common.h" />
@@ -172,6 +176,10 @@
     <ClInclude Include="src\ui\UiText.h" />
     <ClInclude Include="src\audio\Audio.h" />
     <ClInclude Include="src\gameplay\GameContract.h" />
+    <ClInclude Include="src\gameplay\GameSession.h" />
+    <ClInclude Include="src\gameplay\GameInput.h" />
+    <ClInclude Include="src\gameplay\PlayerController.h" />
+    <ClInclude Include="src\gameplay\BoatController.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\Hud.hlsl" />

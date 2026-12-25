@@ -124,6 +124,7 @@ bool Props::Load(const std::wstring& path) {
         totalTris += m.info.triangleCount;
     }
     LogInfo("道具模型就绪：%u 件 / %u 三角（%ls）", count, totalTris, path.c_str());
+    AppendHeroMesh();  // A-07：程序化 Q 版主角（运行时网格，PlayerPose 驱动）
     return true;
 }
 
@@ -132,6 +133,229 @@ int Props::FindMesh(const char* name) const {
         if (m_meshes[i].info.name == name) return static_cast<int>(i);
     }
     return -1;
+}
+
+// ── A-07：hero 程序化网格的小工具（平面着色低模，风格与 siprop 道具一致） ──
+namespace {
+
+struct HeroBuilder {
+    std::vector<PropVertex> verts;
+    std::vector<uint32_t> indices;
+
+    void PushTri(const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c, const XMFLOAT4& col) {
+        // 平面法线
+        XMVECTOR va = XMLoadFloat3(&a), vb = XMLoadFloat3(&b), vc = XMLoadFloat3(&c);
+        XMVECTOR n = XMVector3Normalize(XMVector3Cross(XMVectorSubtract(vb, va), XMVectorSubtract(vc, va)));
+        XMFLOAT3 nf{};
+        XMStoreFloat3(&nf, n);
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        for (const XMFLOAT3* p : {&a, &b, &c}) {
+            PropVertex v{};
+            v.position = *p;
+            v.normal = nf;
+            v.color = col;
+            v.extra = XMFLOAT2(0.85f, 0.0f);  // roughness / 自发光
+            verts.push_back(v);
+        }
+        indices.insert(indices.end(), {base, base + 1, base + 2});
+    }
+
+    void PushQuad(const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c, const XMFLOAT3& d,
+                  const XMFLOAT4& col) {
+        PushTri(a, b, c, col);
+        PushTri(a, c, d, col);
+    }
+
+    // 轴对齐盒子（12 tri，平面法线）
+    void AddBox(float cx, float cy, float cz, float hx, float hy, float hz, XMFLOAT4 col) {
+        const float x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+        // 微调顶点色做简易 AO：越低越暗
+        col.x *= 0.94f; col.y *= 0.94f; col.z *= 0.94f;
+        XMFLOAT4 dark = col; dark.x *= 0.82f; dark.y *= 0.82f; dark.z *= 0.82f;
+        PushQuad(XMFLOAT3(x0,y0,z1), XMFLOAT3(x1,y0,z1), XMFLOAT3(x1,y1,z1), XMFLOAT3(x0,y1,z1), col);  // +Z
+        PushQuad(XMFLOAT3(x1,y0,z0), XMFLOAT3(x0,y0,z0), XMFLOAT3(x0,y1,z0), XMFLOAT3(x1,y1,z0), col);  // -Z
+        PushQuad(XMFLOAT3(x1,y0,z1), XMFLOAT3(x1,y0,z0), XMFLOAT3(x1,y1,z0), XMFLOAT3(x1,y1,z1), col);  // +X
+        PushQuad(XMFLOAT3(x0,y0,z0), XMFLOAT3(x0,y0,z1), XMFLOAT3(x0,y1,z1), XMFLOAT3(x0,y1,z0), col);  // -X
+        PushQuad(XMFLOAT3(x0,y1,z1), XMFLOAT3(x1,y1,z1), XMFLOAT3(x1,y1,z0), XMFLOAT3(x0,y1,z0), col);  // +Y
+        PushQuad(XMFLOAT3(x0,y0,z0), XMFLOAT3(x1,y0,z0), XMFLOAT3(x1,y0,z1), XMFLOAT3(x0,y0,z1), dark); // -Y
+    }
+
+    // Y 轴圆柱（侧面径向平滑法线；可选顶/底盖）
+    void AddCylinderY(float cx, float cy, float cz, float r, float h, int sides, XMFLOAT4 col,
+                      bool capTop, bool capBottom) {
+        const float y0 = cy - h * 0.5f, y1 = cy + h * 0.5f;
+        for (int i = 0; i < sides; ++i) {
+            const float a0 = 6.2831853f * static_cast<float>(i) / sides;
+            const float a1 = 6.2831853f * static_cast<float>(i + 1) / sides;
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            const XMFLOAT3 p[4] = {{cx + c0 * r, y0, cz + s0 * r}, {cx + c1 * r, y0, cz + s1 * r},
+                                   {cx + c1 * r, y1, cz + s1 * r}, {cx + c0 * r, y1, cz + s0 * r}};
+            const XMFLOAT3 n[4] = {{c0, 0, s0}, {c1, 0, s1}, {c1, 0, s1}, {c0, 0, s0}};
+            for (int k = 0; k < 4; ++k) {
+                PropVertex v{};
+                v.position = p[k];
+                v.normal = n[k];
+                v.color = col;
+                v.extra = XMFLOAT2(0.85f, 0.0f);
+                verts.push_back(v);
+            }
+            indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            if (capTop)  PushTri(p[3], p[2], XMFLOAT3(cx, y1, cz), col);
+            if (capBottom) PushTri(p[1], p[0], XMFLOAT3(cx, y0, cz), col);
+        }
+    }
+
+    // Y 轴球（逐顶点平滑法线，stacks×slices×2 tri）
+    void AddSphere(float cx, float cy, float cz, float r, int stacks, int slices, XMFLOAT4 col) {
+        for (int i = 0; i < stacks; ++i) {
+            const float t0 = 3.14159265f * static_cast<float>(i) / stacks - 1.5707963f;
+            const float t1 = 3.14159265f * static_cast<float>(i + 1) / stacks - 1.5707963f;
+            for (int j = 0; j < slices; ++j) {
+                const float a0 = 6.2831853f * static_cast<float>(j) / slices;
+                const float a1 = 6.2831853f * static_cast<float>(j + 1) / slices;
+                XMFLOAT3 p[4], n[4];
+                const float ta[2] = {t0, t1}, aa[2] = {a0, a1};
+                for (int k = 0; k < 4; ++k) {
+                    const float t = ta[k >> 1], a = aa[k & 1];
+                    const float nx = std::cos(t) * std::cos(a), ny = std::sin(t), nz = std::cos(t) * std::sin(a);
+                    p[k] = XMFLOAT3(cx + nx * r, cy + ny * r, cz + nz * r);
+                    n[k] = XMFLOAT3(nx, ny, nz);
+                }
+                const uint32_t base = static_cast<uint32_t>(verts.size());
+                for (int k = 0; k < 4; ++k) {
+                    PropVertex v{};
+                    v.position = p[k];
+                    v.normal = n[k];
+                    v.color = col;
+                    v.extra = XMFLOAT2(0.85f, 0.0f);
+                    verts.push_back(v);
+                }
+                indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            }
+        }
+    }
+
+    // Y 轴圆锥（侧面 + 底盖可选）
+    void AddConeY(float cx, float cy, float cz, float r, float h, int sides, XMFLOAT4 col, bool capBottom) {
+        const float y0 = cy - h * 0.5f, y1 = cy + h * 0.5f;
+        for (int i = 0; i < sides; ++i) {
+            const float a0 = 6.2831853f * static_cast<float>(i) / sides;
+            const float a1 = 6.2831853f * static_cast<float>(i + 1) / sides;
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            // 侧面平面法线（近似取两角中点的径向 + 斜率）
+            const float am = 0.5f * (a0 + a1);
+            const float slope = r / h;
+            const float inv = 1.0f / std::sqrt(1.0f + slope * slope);
+            const XMFLOAT3 n(std::cos(am) * inv, slope * inv, std::sin(am) * inv);
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            const XMFLOAT3 p[3] = {{cx + c0 * r, y0, cz + s0 * r}, {cx + c1 * r, y0, cz + s1 * r},
+                                   {cx, y1, cz}};
+            for (int k = 0; k < 3; ++k) {
+                PropVertex v{};
+                v.position = p[k];
+                v.normal = n;
+                v.color = col;
+                v.extra = XMFLOAT2(0.85f, 0.0f);
+                verts.push_back(v);
+            }
+            indices.insert(indices.end(), {base, base + 1, base + 2});
+            if (capBottom) PushTri(p[1], p[0], XMFLOAT3(cx, y0, cz), col);
+        }
+    }
+};
+
+}  // namespace
+
+bool Props::AppendHeroMesh() {
+    // Q 版主角：大头 + 圆柱身 + 草帽，面向本地 +Z（眼睛在 +Z 侧）。
+    // 实例 scale≈1.2 → 总高 ~1.6 m（契约 kPlayerHeight）。顶点色 albedo，color.a=0 → Ramp Cel 行。
+    HeroBuilder b;
+    const XMFLOAT4 skin  = {0.96f, 0.80f, 0.66f, 0.0f};
+    const XMFLOAT4 shirt = {0.30f, 0.58f, 0.72f, 0.0f};
+    const XMFLOAT4 pants = {0.42f, 0.36f, 0.32f, 0.0f};
+    const XMFLOAT4 boots = {0.25f, 0.20f, 0.18f, 0.0f};
+    const XMFLOAT4 hat   = {0.87f, 0.71f, 0.44f, 0.0f};
+    const XMFLOAT4 eyes  = {0.16f, 0.14f, 0.13f, 0.0f};
+
+    // 腿（裤）+ 靴
+    b.AddCylinderY(-0.09f, 0.19f, 0.0f, 0.065f, 0.28f, 8, pants, true, false);
+    b.AddCylinderY( 0.09f, 0.19f, 0.0f, 0.065f, 0.28f, 8, pants, true, false);
+    b.AddBox(-0.09f, 0.05f, 0.03f, 0.075f, 0.05f, 0.11f, boots);
+    b.AddBox( 0.09f, 0.05f, 0.03f, 0.075f, 0.05f, 0.11f, boots);
+    // 身体（上衣）
+    b.AddCylinderY(0.0f, 0.60f, 0.0f, 0.17f, 0.44f, 10, shirt, true, true);
+    // 手臂（袖）+ 手（肤色盒）
+    b.AddCylinderY(-0.225f, 0.60f, 0.0f, 0.05f, 0.36f, 6, shirt, false, false);
+    b.AddCylinderY( 0.225f, 0.60f, 0.0f, 0.05f, 0.36f, 6, shirt, false, false);
+    b.AddBox(-0.225f, 0.41f, 0.0f, 0.05f, 0.05f, 0.05f, skin);
+    b.AddBox( 0.225f, 0.41f, 0.0f, 0.05f, 0.05f, 0.05f, skin);
+    // 头（肤色球，平滑法线）
+    b.AddSphere(0.0f, 1.02f, 0.0f, 0.21f, 4, 8, skin);
+    // 草帽（锥顶 + 帽檐环）
+    b.AddConeY(0.0f, 1.26f, 0.0f, 0.19f, 0.10f, 10, hat, false);
+    b.AddCylinderY(0.0f, 1.20f, 0.0f, 0.33f, 0.02f, 10, hat, true, true);
+    // 眼睛（+Z 面两小块）
+    b.AddBox(-0.075f, 1.05f, 0.195f, 0.028f, 0.04f, 0.012f, eyes);
+    b.AddBox( 0.075f, 1.05f, 0.195f, 0.028f, 0.04f, 0.012f, eyes);
+
+    MeshData m{};
+    m.info.name = "hero";
+    m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+    m.info.bboxMin = XMFLOAT3(-0.34f, 0.0f, -0.12f);
+    m.info.bboxMax = XMFLOAT3( 0.34f, 1.34f,  0.12f);
+    m.info.outlineUsed = true;
+    m.verts = std::move(b.verts);
+    m.indices = std::move(b.indices);
+
+    // 单个动态实例：初始藏在地下且 scale=0（Renderer 每帧用 PlayerPose 覆写）
+    PropInstance inst{};
+    inst.position = XMFLOAT3(0.0f, -100.0f, 0.0f);
+    inst.scale = 0.0f;
+    inst.outline = 0.5f;
+    m.instances.push_back(inst);
+    m.info.instanceCount = 1;
+
+    m_meshes.push_back(std::move(m));
+    LogInfo("hero 网格就绪：Q 版主角 %u 三角（程序化，B-03 离线烘焙后替换）",
+            m_meshes.back().info.triangleCount);
+    return true;
+}
+
+bool Props::UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader) {
+    if (!m_gpuReady) return false;
+    const int idx = FindMesh("hero");
+    if (idx < 0) return false;
+    MeshData& m = m_meshes[idx];
+    if (m.instances.empty()) return false;
+    PropInstance& inst = m.instances[0];
+    inst.position = XMFLOAT3(x, y, z);
+    inst.yaw = yaw;
+    inst.scale = scale;
+    const uint64_t instBytes = static_cast<uint64_t>(m.instances.size()) * sizeof(PropInstance);
+    uploader.UploadBuffer(m.instVb.Get(), m.instances.data(), instBytes, 0,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    return true;
+}
+
+bool Props::UpdateBoatInstance(float x, float y, float z, float yaw, float bob, Uploader& uploader) {
+    if (!m_gpuReady) return false;
+    const int boatIdx = FindMesh("boat");
+    if (boatIdx < 0) return false;
+    MeshData& m = m_meshes[boatIdx];
+    if (m.instances.empty()) return false;
+
+    // 覆写第一个 boat 实例的位姿（CPU 侧）
+    PropInstance& inst = m.instances[0];
+    inst.position = XMFLOAT3(x, y, z);
+    inst.yaw = yaw;
+    inst.bob = bob;
+
+    // 重建 instance VB（整份上传）
+    const uint64_t instBytes = static_cast<uint64_t>(m.instances.size()) * sizeof(PropInstance);
+    uploader.UploadBuffer(m.instVb.Get(), m.instances.data(), instBytes, 0,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    return true;
 }
 
 uint32_t Props::InstanceTotal() const {

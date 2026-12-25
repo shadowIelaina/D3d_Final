@@ -4,11 +4,14 @@
 #include "core/RootSignatureBuilder.h"
 #include "core/ShaderCompiler.h"
 
+#include <cstring>
+
 namespace si {
 
 void WaterPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMAT rtvFormat) {
     RootSignatureBuilder builder;
     builder.AddRootCbv(0, D3D12_SHADER_VISIBILITY_ALL);
+    builder.AddRootCbv(1, D3D12_SHADER_VISIBILITY_PIXEL);  // A-06：gWake 航迹常量
     builder.AddSrvTable(0, 4, D3D12_SHADER_VISIBILITY_PIXEL);  // t0 splat / t1 ramp / t2 shadow / t3 depth
     builder.AddStaticSampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
                              D3D12_SHADER_VISIBILITY_PIXEL);
@@ -51,12 +54,40 @@ void WaterPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORM
     pso.SampleDesc.Count = 1;
 
     SI_CHECK(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pso)), "CreateGraphicsPipelineState(Water)");
-    LogInfo("水面 Pass 就绪（深度分层色 + 白沫 + 双层法线 + 菲涅尔 + 高光）");
+
+    // A-06：航迹常量 UPLOAD 堆缓冲（3 帧环形槽位，常驻映射，CPU 写 / GPU 读不同槽位无冲突）
+    {
+        const D3D12_HEAP_PROPERTIES heap = HeapProps(D3D12_HEAP_TYPE_UPLOAD);
+        const D3D12_RESOURCE_DESC desc = BufferDesc(kWakeSlotStride * kWakeSlots);
+        SI_CHECK(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(&m_wakeCB)),
+                 "CreateCommittedResource(WakeCB)");
+        D3D12_RANGE noRead{0, 0};
+        SI_CHECK(m_wakeCB->Map(0, &noRead, reinterpret_cast<void**>(&m_wakeMapped)), "Map(WakeCB)");
+        std::memset(m_wakeMapped, 0, kWakeSlotStride * kWakeSlots);
+        m_wakeFrameCounter = 0;
+    }
+
+    LogInfo("水面 Pass 就绪（深度分层色 + 白沫 + 双层法线 + 菲涅尔 + 高光 + 航迹 b1）");
 }
 
 void WaterPass::Destroy() {
+    if (m_wakeCB && m_wakeMapped) {
+        D3D12_RANGE noWrite{0, 0};
+        m_wakeCB->Unmap(0, &noWrite);
+        m_wakeMapped = nullptr;
+    }
+    m_wakeCB.Reset();
     m_pso.Reset();
     m_rootSignature.Reset();
+}
+
+void WaterPass::UpdateWake(const WakeConstantsCB& wake) {
+    if (!m_wakeMapped) return;
+    const uint32_t slot = m_wakeFrameCounter % kWakeSlots;
+    std::memcpy(m_wakeMapped + slot * kWakeSlotStride, &wake, sizeof(WakeConstantsCB));
+    ++m_wakeFrameCounter;
 }
 
 void WaterPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS frameConstants,
@@ -75,7 +106,13 @@ void WaterPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRES
     list->SetPipelineState(m_pso.Get());
     list->SetGraphicsRootSignature(m_rootSignature.Get());
     list->SetGraphicsRootConstantBufferView(0, frameConstants);
-    list->SetGraphicsRootDescriptorTable(1, srvHeap.Gpu(srvTableBase));
+    // 根参数按添加顺序编号：param0 = b0 每帧常量, param1 = b1 航迹常量, param2 = SRV 表
+    // A-06 修复：SRV 表原来错绑在 param1（那里现在是 b1 CBV），导致 GPU 首帧即挂/白屏
+    if (m_wakeCB) {
+        const uint32_t slot = (m_wakeFrameCounter + kWakeSlots - 1) % kWakeSlots;
+        list->SetGraphicsRootConstantBufferView(1, m_wakeCB->GetGPUVirtualAddress() + slot * kWakeSlotStride);
+    }
+    list->SetGraphicsRootDescriptorTable(2, srvHeap.Gpu(srvTableBase));
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
 }

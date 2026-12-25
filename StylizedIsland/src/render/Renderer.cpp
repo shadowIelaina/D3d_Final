@@ -9,6 +9,7 @@
 #include "core/Input.h"
 #include "core/Log.h"
 #include "ui/UiText.h"
+#include "gameplay/GameSession.h"
 
 using namespace DirectX;
 
@@ -95,6 +96,12 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
     // 路线 C-06：音效占位（无声卡 / 后端不可用时静默降级，不影响初始化结果）
     m_audio.Init();
+
+    // A-01：GameSession 空壳初始化（默认仍走 Orbit，不改变任何渲染行为）
+    m_gameSession.Init(m_terrain);
+    LogInfo("A-01 启动开关：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d",
+            m_launch.demoNav ? 1 : 0, m_launch.demoUi ? 1 : 0, m_launch.island, m_launch.style,
+            m_launch.startOnBoat ? 1 : 0);
 
     CreateDeviceSide();
     CreateSwapChainSide();
@@ -348,7 +355,10 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     m_profiler.BeginFrame(list, frameIndex);
 
-    // 4) 输入 → 相机（场景固定：太阳/天空在 Init 里算一次，运行时不提供环境调参）
+    // 4) 输入 → 玩法 → 相机（场景固定：太阳/天空在 Init 里算一次，运行时不提供环境调参）
+    // A-02：GameSession 先把原始输入翻译成 GameActions 并维护 mapOpen；
+    // A-03：--demo-nav 时用假位姿点驱动 Follow 相机；C 键切换 Orbit<->Follow。
+    m_gameSession.Update(ctx.deltaSeconds, *ctx.input, m_terrain);
     const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
 
     // 4.1) 路线 C 接线点：--demo-ui 下由 NavOverlay 的假数据源填充 NavState/事件，并先处理叠层输入
@@ -366,7 +376,62 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_audio.OnMapOpenChanged(m_navState.mapOpen);
     m_audio.OnOnBoatChanged(m_navState.onBoat);
 
-    // 4.2) 相机：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动轨道相机）；关图恢复
+    // 4.2) 路线 A：先注入 boating/heading/target，再切 Follow——
+    // 这样 SetMode(Follow) 能用最新的 headingYaw 直接对准船尾背后，不停错角度。
+    // A-07：Transition 模式下在角色/船目标点间按进度插值（最短弧插值 yaw），相机平滑过桥不跳变。
+    if (m_gameSession.Mode() == GameMode::Transition) {
+        const PlayerPose& pp = m_gameSession.Player().Pose();
+        const BoatPose& bp = m_gameSession.Boat().Pose();
+        const float t = m_gameSession.TransitionT();
+        const bool toSailing = (m_gameSession.TransitionTarget() == GameMode::Sailing);
+        // 进度 0 = 过渡起点侧目标点，1 = 终点侧目标点
+        const XMFLOAT3 fromPt = toSailing ? XMFLOAT3(pp.x, pp.y + 1.6f, pp.z) : XMFLOAT3(bp.x, 1.0f, bp.z);
+        const XMFLOAT3 toPt = toSailing ? XMFLOAT3(bp.x, 1.0f, bp.z) : XMFLOAT3(pp.x, pp.y + 1.6f, pp.z);
+        const float fromYaw = toSailing ? pp.yaw : bp.yaw;
+        const float toYaw = toSailing ? bp.yaw : pp.yaw;
+        float dyaw = toYaw - fromYaw;
+        while (dyaw > 3.14159265f) dyaw -= 6.28318530f;
+        while (dyaw < -3.14159265f) dyaw += 6.28318530f;
+        m_camera.SetFollowTarget(XMFLOAT3(fromPt.x + (toPt.x - fromPt.x) * t,
+                                          fromPt.y + (toPt.y - fromPt.y) * t,
+                                          fromPt.z + (toPt.z - fromPt.z) * t));
+        m_camera.SetFollowBoating(toSailing);   // 相机拉远/拉近随过渡进度平滑收敛
+        m_camera.SetFollowHeading(fromYaw + dyaw * t);
+    } else if (m_gameSession.Mode() == GameMode::Sailing) {
+        const BoatPose& bp = m_gameSession.Boat().Pose();
+        m_camera.SetFollowTarget(XMFLOAT3(bp.x, 1.0f, bp.z));
+        m_camera.SetFollowBoating(true);
+        m_camera.SetFollowHeading(bp.yaw);
+    } else {
+        const PlayerPose& pp = m_gameSession.Player().Pose();
+        m_camera.SetFollowTarget(XMFLOAT3(pp.x, pp.y + 1.6f, pp.z));
+        m_camera.SetFollowBoating(false);
+        m_camera.SetFollowHeading(pp.yaw);
+    }
+
+    // A-07：传送边沿（下船/R 重置场景）→ 作废 TAA 历史；仅 R（场景重置）才把视角重置为上方俯瞰
+    if (m_gameSession.ConsumeTeleported()) {
+        m_taaHistoryValid = false;
+    }
+    if (m_gameSession.ConsumeSceneReset()) {
+        m_camera.SetMode(Camera::Mode::Orbit);
+        m_camera.Reset();   // 场景上方俯视角（岛心正上方高俯视）
+    }
+
+    // A-03：C 键切换相机模式（消费 toggleCameraPressed 边沿）
+    if (m_gameSession.Actions().toggleCameraPressed) {
+        m_camera.SetMode(m_camera.GetMode() == Camera::Mode::Orbit ? Camera::Mode::Follow
+                                                                   : Camera::Mode::Orbit);
+    }
+
+    // A-05 收尾：mode 切换（上/下船）时自动切到 Follow 相机，不用手动按 C
+    static GameMode s_prevMode = GameMode::OnFoot;
+    if (m_gameSession.Mode() != s_prevMode) {
+        m_camera.SetMode(Camera::Mode::Follow);
+        s_prevMode = m_gameSession.Mode();
+    }
+
+    // 4.3) 相机更新：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动轨道相机）；关图恢复
     if (!(m_demoUi && m_navState.mapOpen)) {
         m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
     }
@@ -421,11 +486,46 @@ void Renderer::Frame(const FrameContext& ctx) {
                      1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
 
         // 风之杖式动态水：小帆船周围的泡沫环（半径取船体半长，随缩放）
+        // A-05 收尾：若 Sailing 模式，用 BoatPose 实时驱动 boat 实例位姿，再读回 waterFx。
+        // 风之杖标准：模型 yaw = headingYaw（已卷绕），去掉拍脑袋负号；世界矩阵由 PropPass
+        // 用 Scale * RotationY(yaw) * Translation(pos) 组合，与本地 forward 轴一致。
+        if (m_gameSession.Mode() == GameMode::Sailing && m_props.BoatCount() > 0) {
+            const BoatPose& bp = m_gameSession.Boat().Pose();
+            // 渲染 yaw = headingYaw + BOAT_MODEL_YAW_OFFSET（模型本地船头为 +X，-90° 校正）
+            m_props.UpdateBoatInstance(bp.x, 0.0f, bp.z,
+                                       bp.yaw + BoatController::BOAT_MODEL_YAW_OFFSET,
+                                       0.0f, m_uploader);
+        }
         pfc.waterFx = XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
         const int boatMesh = m_props.FindMesh("boat");
         if (boatMesh >= 0 && !m_props.Instances(static_cast<uint32_t>(boatMesh)).empty()) {
             const PropInstance& boat = m_props.Instances(static_cast<uint32_t>(boatMesh)).front();
             pfc.waterFx = XMFLOAT4(boat.position.x, boat.position.z, 2.55f * boat.scale, 1.0f);
+        }
+
+        // A-07：hero 动态实例——PlayerPose 驱动 Q 版小人（步行/下船过渡显示，驾船/上船过渡隐藏 scale=0）
+        {
+            const PlayerPose& hp = m_gameSession.Player().Pose();
+            const bool heroVisible = (m_gameSession.Mode() == GameMode::OnFoot) ||
+                                     (m_gameSession.Mode() == GameMode::Transition &&
+                                      m_gameSession.TransitionTarget() == GameMode::OnFoot);
+            m_props.UpdateHeroInstance(hp.x, hp.y, hp.z, hp.yaw, heroVisible ? 1.2f : 0.0f, m_uploader);
+        }
+
+        // A-06 船尾航迹：BoatController 24 点环形缓冲 → b1 WakeConstantsCB（Water.hlsl 画渐隐弧形尾迹）
+        {
+            WakeConstantsCB wake{};
+            const BoatController& bc = m_gameSession.Boat();
+            const int wakeN = bc.WakeCount();
+            wake.count = static_cast<uint32_t>(wakeN);
+            wake.nowTime = bc.WakeTime();
+            wake.lifetime = kWakeLifetime;
+            wake.sampleInterval = kWakeSampleInterval;
+            for (int i = 0; i < wakeN && i < static_cast<int>(kWakeMaxPoints); ++i) {
+                const BoatController::WakeSample& s = bc.WakeSamples()[i];
+                wake.points[i] = {s.x, s.z, s.birth, 0.0f};
+            }
+            m_waterPass.UpdateWake(wake);
         }
 
         // M5 后处理参数：Bloom 强度 / 曝光 / SSAO 强度 / SSAO 半径倍率（关闭时把强度置 0，链路照常跑以便 A/B 对比）
@@ -689,7 +789,11 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
                   m_outlineVisible ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
-    std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), m_camera.Yaw() * 57.29578f,
+    // CAM YAW 卷绕到 [0, 360)，避免航行相机跟随 headingYaw 时一直累加（451°→91°）
+    float camYawDeg = m_camera.Yaw() * 57.29578f;
+    while (camYawDeg < 0.0f) camYawDeg += 360.0f;
+    while (camYawDeg >= 360.0f) camYawDeg -= 360.0f;
+    std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), camYawDeg,
                   m_camera.Pitch() * 57.29578f);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 

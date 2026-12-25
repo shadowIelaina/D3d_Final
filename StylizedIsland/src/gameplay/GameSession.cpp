@@ -1,0 +1,180 @@
+#include "gameplay/GameSession.h"
+
+#include "core/Input.h"
+#include "core/Log.h"
+#include "scene/Terrain.h"
+
+#include <cmath>
+
+namespace si {
+
+void GameSession::Init(const Terrain& terrain) {
+    m_mode = GameMode::OnFoot;
+    m_mapOpen = false;
+    // 默认导航状态：首岛、无提示、无海图（C 画占位）
+    m_nav = NavState{};
+    m_nav.activeIsland = m_activeIsland;
+    m_nav.map = nullptr;
+    m_nav.showCompass = false;
+    m_nav.promptKey = nullptr;
+    m_nav.mapOpen = false;
+    m_nav.mapZoom = 1.0f;
+
+    // A-04：角色控制器初始化（出生点贴地形）
+    m_player.Init(terrain);
+    // A-05：船控制器初始化（出生点浅水区）
+    m_boat.Init(terrain);
+
+    // A-07：数据驱动出生点——沿 +Z（南）扫描地形高度场：
+    //   角色生在「最后一个可走沙滩点」（h > 0.3 m）往回 3 m；
+    //   船生在「第一个足够深的水域点」（h < -1.0 m，吃水 0.9 m 不搁浅）。
+    // 这样角色与船只隔一小段浅滩，走几步即可上船（上船半径 2.6 m）。
+    float shoreZ = 0.0f;
+    float waterZ = 0.0f;
+    for (float z = 100.0f; z <= 210.0f; z += 1.0f) {
+        const float h = terrain.HeightAt(0.0f, z);
+        if (h > 0.3f) shoreZ = z;
+        if (h < -1.0f && waterZ == 0.0f) waterZ = z;
+    }
+    if (shoreZ > 0.0f && waterZ > 0.0f) {
+        m_saveX = 0.0f;
+        m_saveZ = waterZ - 2.5f;  // 出生点直接落在上船半径（2.6 m）内：出生按 F 即可上船
+        m_boatSpawnX = 0.0f;
+        m_boatSpawnZ = waterZ;
+        m_player.TeleportTo(m_saveX, m_saveZ, terrain);
+        m_boat.PlaceAt(0.0f, waterZ, terrain);
+        LogInfo("[A-07] 出生点：角色 (%.0f, %.0f)  船 (0, %.0f)  相距 %.1f m",
+                m_saveX, m_saveZ, waterZ, waterZ - m_saveZ);
+    } else {
+        LogInfo("[A-07] 出生点扫描失败（shoreZ=%.0f waterZ=%.0f），沿用默认", shoreZ, waterZ);
+    }
+
+    LogInfo("GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色 / A-05 船）：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d",
+            m_demoNav ? 1 : 0, m_demoUi ? 1 : 0, m_activeIsland, m_styleIndex, m_startOnBoat ? 1 : 0);
+}
+
+bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
+    // 1) 动作映射（mapOpen 状态在本轮内还是上一帧的值，先翻译再翻状态）
+    m_actions = m_input.Poll(rawInput, m_mapOpen);
+
+    // 2) mapOpen 状态机：M 边沿切换开/关；Esc 边沿优先关图（开着时），否则上报退出
+    bool requestExit = false;
+    if (m_actions.toggleMapPressed) {
+        m_mapOpen = !m_mapOpen;
+    }
+    if (m_actions.backPressed) {
+        if (m_mapOpen) {
+            m_mapOpen = false;
+        } else {
+            requestExit = true;
+        }
+    }
+
+    // 3) A-04/A-05/A-07：驱动角色/船控制器（海图打开或过渡期冻结操控）
+    if (m_mode == GameMode::Transition) {
+        // 过渡期：船无输入滑行（速度自然衰减），角色冻结，倒计时结束切目标模式
+        m_transTimer -= deltaSeconds;
+        if (m_transTimer <= 0.0f) {
+            m_mode = m_transTo;
+            LogInfo("[A-07] 过渡完成 → mode=%d", (int)m_mode);
+        }
+        GameActions idle{};
+        m_boat.Update(deltaSeconds, idle, terrain);
+    } else if (!m_mapOpen) {
+        // E/F 边沿：上/下船（带规则判定）
+        if (m_actions.interactPressed) {
+            // 拒绝提示节流：0.5 s 最多一条，避免按住 F 刷屏
+            static float s_rejectCooldown = 0.0f;
+            const float dist = fabsf(m_player.Pose().z - m_boat.Pose().z);
+            if (m_mode == GameMode::OnFoot && dist > kBoardRadius && s_rejectCooldown > 0.0f) {
+                s_rejectCooldown -= deltaSeconds;
+            } else {
+                TryBoardOrLand(terrain);
+                s_rejectCooldown = 0.5f;
+            }
+        }
+        // R 边沿：重置场景（任何模式可用：角色回存档点、船回出生水域、模式归 OnFoot）
+        if (m_actions.resetPressed) {
+            ResetToSavePoint(terrain);
+        }
+        if (m_mode == GameMode::OnFoot) {
+            m_player.Update(deltaSeconds, m_actions, terrain);
+        } else {
+            m_boat.Update(deltaSeconds, m_actions, terrain);
+        }
+    }
+
+    // 4) 同步 NavState（A 每帧填、C 消费）
+    m_nav.timeSeconds += deltaSeconds;
+    m_nav.mapOpen = m_mapOpen;
+    m_nav.activeIsland = m_activeIsland;
+    m_nav.player = m_player.Pose();
+    m_nav.boat = m_boat.Pose();
+    m_nav.onBoat = (m_mode == GameMode::Sailing) ||
+                   (m_mode == GameMode::Transition && m_transTo == GameMode::Sailing);
+    // 靠岸判定：驾船中、近岸慢速才可下船
+    m_nav.canLand = (m_mode == GameMode::Sailing) &&
+                    (fabsf(m_boat.Pose().speed) < kLandMaxSpeed) &&
+                    (m_boat.Pose().depth > kLandMinDepth);
+    return requestExit;
+}
+
+// ── A-07：上下船规则判定 ──
+void GameSession::TryBoardOrLand(const Terrain& terrain) {
+    if (m_mode == GameMode::OnFoot) {
+        const PlayerPose& pp = m_player.Pose();
+        const BoatPose& bp = m_boat.Pose();
+        const float dx = pp.x - bp.x;
+        const float dz = pp.z - bp.z;
+        if (dx * dx + dz * dz <= kBoardRadius * kBoardRadius) {
+            BeginTransition(GameMode::Sailing);
+        } else {
+            LogInfo("[A-07] 上船拒绝：距船 %.1f m > %.1f m", sqrtf(dx * dx + dz * dz), kBoardRadius);
+        }
+    } else if (m_mode == GameMode::Sailing) {
+        const BoatPose& bp = m_boat.Pose();
+        if (fabsf(bp.speed) < kLandMaxSpeed && bp.depth > kLandMinDepth) {
+            // 下船：沿"船→岛心"方向找第一个可涉水点（h > -0.75 m）放角色，
+            // 避免角色站在船位的水下地形里（hero 会被水面没过）
+            const float len = sqrtf(bp.x * bp.x + bp.z * bp.z);
+            float dirX = 0.0f, dirZ = 0.0f;
+            if (len > 1e-3f) { dirX = -bp.x / len; dirZ = -bp.z / len; }
+            float px = bp.x, pz = bp.z;
+            for (float step = 0.5f; step <= 6.0f; step += 0.5f) {
+                const float tx = bp.x + dirX * step;
+                const float tz = bp.z + dirZ * step;
+                px = tx;
+                pz = tz;
+                if (terrain.HeightAt(tx, tz) > -0.75f) break;
+            }
+            m_player.TeleportTo(px, pz, terrain);
+            m_teleported = true;
+            BeginTransition(GameMode::OnFoot);
+        } else {
+            LogInfo("[A-07] 下船拒绝：speed=%.1f m/s depth=%.1f m（需靠岸且慢速）", bp.speed, bp.depth);
+        }
+    }
+}
+
+void GameSession::BeginTransition(GameMode to) {
+    m_transTo = to;
+    m_transTimer = kTransitionDuration;
+    m_mode = GameMode::Transition;
+    LogInfo("[A-07] 开始过渡 → %s（%.1f s）", to == GameMode::Sailing ? "Sailing" : "OnFoot", kTransitionDuration);
+}
+
+void GameSession::ResetToSavePoint(const Terrain& terrain) {
+    m_player.TeleportTo(m_saveX, m_saveZ, terrain);
+    m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
+    // 强制归位：模式/过渡/海图全清（重置场景 = 回到刚开局状态）
+    m_mode = GameMode::OnFoot;
+    m_transTo = GameMode::OnFoot;
+    m_transTimer = 0.0f;
+    m_mapOpen = false;
+    m_teleported = true;
+    m_sceneReset = true;
+    LogInfo("[A-07] R 重置场景：角色 (%.0f, %.0f) 船 (%.0f, %.0f) mode=OnFoot",
+            m_saveX, m_saveZ, m_boatSpawnX, m_boatSpawnZ);
+}
+
+}  // namespace si

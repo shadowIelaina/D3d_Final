@@ -136,7 +136,12 @@ LRESULT Window::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             return 0;
 
         case WM_KEYDOWN:
-            m_input.OnKeyDown(static_cast<uint32_t>(wparam));
+            // 过滤键盘自动重复（lParam bit30 = 上一帧按键状态）：
+            // 按住不放时 Windows 连发 WM_KEYDOWN，边沿检测会把一次长按当成多次按下
+            // （表现为 C 切相机来回翻转、F 拒绝日志刷屏）
+            if (!(lparam & 0x40000000)) {
+                m_input.OnKeyDown(static_cast<uint32_t>(wparam));
+            }
             return 0;
         case WM_KEYUP:
             m_input.OnKeyUp(static_cast<uint32_t>(wparam));

@@ -8,6 +8,8 @@
 //   · 多尺度顺风白浪：近/中两层条纹 + 沿涌浪波峰的细白冠线（等值线，线宽按 fwidth 走），稀疏白沫，仅深水
 //   · 岸线白沫：舌状斑块 + 随水深向外脉动的同心泡沫环
 //   · 小船泡沫环：由 gFrame.waterFx 给出的世界坐标画一圈随波脉动的白环
+//   · 船尾航迹（A-06）：gWake 24 点环形缓冲（0.12 s 采样、寿命 2.5 s），
+//     每点画一个随年龄扩大并渐隐的泡沫斑，点间距 ≈1.1 m 自然连成弧形尾迹
 //   · 双层滚动法线 + 风之杖式反射（保留海水本色，不整片映成浅色天空）+ 收敛型太阳高光
 //   · 海雾：向偏蓝的海天交界色收敛，而不是天空地平线的浅色
 // 约定：主深度为 R32_TYPELESS 资源，以 R32_FLOAT SRV 绑定在 t3（见 Renderer::CreateDepthTarget）
@@ -19,6 +21,21 @@
 Texture2D<float4> gRamp : register(t1);
 Texture2D<float> gSceneDepth : register(t3);
 SamplerState gPointClamp : register(s3);
+
+// ── A-06 船尾航迹常量（b1，与 src/passes/WaterPass.h 的 WakeConstantsCB 布局逐字节一致） ──
+struct WakePoint {
+    float x;      // 世界 XZ
+    float z;
+    float birth;  // 采样时刻（秒）
+    float pad;
+};
+cbuffer gWake : register(b1) {
+    uint  wakeCount;     // 有效点数（≤24）
+    float wakeNow;       // 当前时间（秒）
+    float wakeLife;      // 寿命 2.5 s
+    float wakeInterval;  // 采样间隔 0.12 s
+    WakePoint wakePoints[24];
+};
 
 struct VSOutput {
     float4 position : SV_Position;
@@ -281,6 +298,26 @@ float4 PSMain(VSOutput input) : SV_Target {
         const float ring = 1.0f - smoothstep(0.0f, 0.55f + 0.30f * n2, abs(db - (wfx.z + pulse)));
         const float inner = (1.0f - smoothstep(wfx.z * 0.50f, wfx.z * 0.92f, db)) * smoothstep(0.40f, 0.62f, n2);
         foam = saturate(max(foam, (ring * 0.95f + inner * 0.45f) * wfx.w));
+    }
+
+    // ── 船尾航迹（A-06）：24 点环形缓冲，每点一个随年龄扩大并渐隐的泡沫斑 ──
+    //    采样间隔 0.12 s、航速 9 m/s → 点间距 ≈1.1 m，半宽 0.55 m 起步 → 相邻斑块自然重叠连成弧形尾迹；
+    //    半宽随年龄扩到 2.8 m（V 形扩散感），透明度 (1-t)² 渐隐；破碎度随年龄上升（老航迹断成碎沫）
+    float wakeFoam = 0.0f;
+    if (wakeCount > 0u) {
+        for (uint wi = 0u; wi < wakeCount; ++wi) {
+            const float age = wakeNow - wakePoints[wi].birth;
+            const float t = age / wakeLife;
+            if (t < 0.0f || t >= 1.0f) continue;
+            const float dbw = length(P.xz - float2(wakePoints[wi].x, wakePoints[wi].z));
+            const float halfW = lerp(0.55f, 2.8f, t);
+            const float band = smoothstep(halfW, halfW * 0.35f, dbw);
+            const float fade = (1.0f - t) * (1.0f - t * 0.55f);
+            // 破碎：复用岸线泡沫的 n2（含像素足迹 AA），阈值随年龄下降 → 新航迹连续、老航迹碎
+            const float brk = smoothstep(0.34f - 0.22f * t, 0.60f, lerp(0.5f, n2, saturate(footWorld * 1.1f)));
+            wakeFoam = max(wakeFoam, band * fade * lerp(0.60f, 1.0f, brk));
+        }
+        foam = saturate(max(foam, wakeFoam * 0.88f));
     }
 
     const float3 foamColor = float3(0.94f, 0.98f, 1.0f);

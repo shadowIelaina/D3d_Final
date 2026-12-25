@@ -60,6 +60,19 @@ if not exist "%PROJ%\build.ps1" (
 
 echo [1/2] Building StylizedIsland (Release)...
 echo       (if the title says "Select", press Esc: the console was paused by a click)
+
+rem kill any running instance first: it locks dxcompiler.dll (breaks the DXC
+rem copy step) and sharing island.log with a second instance crashes on start
+taskkill /F /IM StylizedIsland.exe >nul 2>&1
+set /a tries=0
+:waitkill
+timeout /t 1 /nobreak >nul
+tasklist /FI "IMAGENAME eq StylizedIsland.exe" 2>nul | find /I "StylizedIsland.exe" >nul
+if errorlevel 1 goto killdone
+set /a tries+=1
+if %tries% LSS 5 goto waitkill
+:killdone
+
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\build.ps1" -Configuration Release
 if errorlevel 1 (
     echo.
@@ -89,6 +102,8 @@ if defined DEMO (
 ) else (
     echo [2/2] Starting StylizedIsland - M7 baseline view, no overlay demo...
 )
+rem UTF-8 console: the game's Chinese stdout/log lines render correctly
+chcp 65001 >nul
 pushd "%PROJ%"
 "bin\StylizedIsland.exe" %EXE_ARGS%
 set "CODE=%ERRORLEVEL%"
@@ -97,7 +112,11 @@ popd
 if not "%CODE%"=="0" (
     echo.
     echo [WARN] StylizedIsland exited with code %CODE%. Log tail:
+    rem island.log is UTF-8: switch the console codepage before dumping it,
+    rem otherwise Chinese lines render as mojibake under the default GBK codepage
+    chcp 65001 >nul
     type "%PROJ%\island.log" 2>nul
+    chcp 936 >nul
     pause
 )
 exit /b %CODE%
