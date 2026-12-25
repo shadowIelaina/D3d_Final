@@ -823,3 +823,10 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 用户发来两张实机截图（游玩态 1080p + 海图 2.66× 8 图钉）：中文点阵、侧栏「收集 1 / 8  地标 4 / 6」、图例、地标标签、指北「北」、比例尺、`[E] 上船`、屏外箭头「目标 91 米」均正常。
 - **发现并修复 bug**：`BearingFromDir` 返回 `atan2` ∈ [-180°, 180°]，`headingDeg` 未归一化。读数 `hdg` 经 `%360+360` 修正显示正确，但八方位字 `octant = int((headingDeg+22.5)/45) & 7` 对负数向零取整后 `&7` 偏一档——朝向南偏西（方位 180~360）时读数「航向 201」旁显示「西南」（应为「南」），与带内「南」不一致。修复：先 `fmod(headingDeg,360)` 并补正到 [0,360) 再算 `hdg` 与 `octant`；海图侧栏 `obDeg` 原本已 `+360` 归一化，无此问题。
 - 离线镜像 `si_nav_sim.py` 同步修复；穷举 0~359° 验证分档全对；重跑预览确认「航向 235 西南」与带中心一致。Release 构建 exit 0 无 warning。
+
+### [C] 路线 C 收尾归档（2026-12-25 11:25）
+
+- 用户确认「罗盘读数正常，直接收尾」。归档用户 11:18 / 11:41 两张实机中文截图：`docs/screenshots/C_demo_prompt.png`（游玩态 1080p：`[E] 上船` + 右侧屏外箭头「目标 91 米」 + 罗盘带）、`docs/screenshots/C_demo_chart_pins_zoom.png`（海图 2.66× + 8 图钉上限 + 中文侧栏「收集 1 / 8  地标 4 / 6」）；移除旧英文版 `C_demo_map_1080p.png`。
+- 文档同步：`DEMO_SCRIPT.md` 截图表加「状态」列（2 / 6 已归档，4 张待补拍）；`STATUS.md` 顶部与路线 C 表 C-01~C-05 / C-07 按实机确认结果更新（C-01 中文渲染、C-02 中文方位字与罗盘修复、C-03 `[E]` + 屏外箭头、C-04/C-05 2.66× 缩放 + 8 图钉 + 进度行），分支提交数改为 12（最新 `8184545`）。
+- 代码收尾：`git status` 干净；`bin/StylizedIsland.exe` 为最新构建（含罗盘修复）；误生成的 `docs/assets/preview_c_map_zoom_pins.miora`（wb-media 缓存杂项）已删除。
+- 剩余仅本机 / 真机动作：`git push -u origin feat/c-01-navoverlay-shell` + Draft PR（正文 `.workbuddy/C_wrapup_PR_body.md`）；补拍 4 张实机截图（`C_demo_compass_banner` / `C_demo_chart` / `C_demo_summit` / `C_demo_720p`）；回填 `DEMO_SCRIPT.md` §4 与 `PERFORMANCE.md` 实测 TRI/DC/GPU/CPU/FPS/VRAM；与 A 冻结 `GameContract.h`。
