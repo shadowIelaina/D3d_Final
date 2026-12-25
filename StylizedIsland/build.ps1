@@ -59,12 +59,28 @@ Write-Host "[build] Project : $proj ($Configuration|x64)"
 if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
 
 # ---- deploy DXC runtime from the Windows SDK ------------------------------
+# Tolerant copy: retry when target dll is locked by a running game instance;
+# if a local copy already exists, skip with a warning instead of failing the build.
+function Copy-DxcRuntime($src, $dstDir) {
+    $dst = Join-Path $dstDir (Split-Path $src -Leaf)
+    for ($i = 1; $i -le 3; $i++) {
+        try { Copy-Item $src $dstDir -Force; return $true } catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+    if (Test-Path $dst) {
+        Write-Warning "$dst locked by running process; existing copy kept (non-fatal)"
+        return $true
+    }
+    throw "Cannot copy $src (target locked and no local copy)"
+}
+
 $dxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Bin\*\x64\dxcompiler.dll" -ErrorAction SilentlyContinue |
        Sort-Object FullName -Descending | Select-Object -First 1
 if ($dxc) {
-    Copy-Item $dxc.FullName $outDir -Force
+    Copy-DxcRuntime $dxc.FullName $outDir | Out-Null
     $dxil = Join-Path $dxc.DirectoryName "dxil.dll"
-    if (Test-Path $dxil) { Copy-Item $dxil $outDir -Force }
+    if (Test-Path $dxil) { Copy-DxcRuntime $dxil $outDir | Out-Null }
     Write-Host "[build] DXC      : $($dxc.DirectoryName)"
 } else {
     Write-Warning "dxcompiler.dll not found in Windows SDK; runtime shader compile will fail."
