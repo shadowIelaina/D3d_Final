@@ -1029,3 +1029,23 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **遗留**：E 键上/下船文案（实际检测 F，A-07 状态机时统一）；`--start=boat` 启动即 Sailing 未接。
 
 **下一步**：A-06 船尾航迹泡沫（`WaterPass` b1 常量 `WakeConstants`，24 点环形缓冲，不动 PerFrameConstants）。
+
+### [A] 分支整合：route-A 未提交工作按 GitHub 协议落分支并 rebase 最新 main（2026-12-25）
+
+**背景**：路线 A 的 A-01~A-07 + 收尾轮工作此前一直未提交（本地工作树基于旧 main `730797d`）。按 `WORKSTREAMS.md` §5 GitHub 协议整合：功能分支 + Conventional Commits + rebase 最新 main + squash merge PR。
+
+**过程**：
+
+1. 定位 git 可执行文件：PATH 中无 git，改用 GitHub Desktop 自带 `git.exe`（`C:\Users\zhengzehong\AppData\Local\GitHubDesktop\app-3.5.8\resources\app\git\cmd\git.exe`）。
+2. 切出功能分支 `feat/a-cp3-gameplay-loop`，按依赖安全顺序分 5 组提交：`feat(water)` A-06 航迹 → `feat(scene)` A-07 hero 网格 → `feat(gameplay)` A-01~A-07 核心接线 → `docs(worklog)` 路线 A 日志 → `chore(tools)` build.ps1 加固。
+3. rebase 到 `origin/main`（领先 18 提交：路线 C C-01~C-07 导航叠层/音频/中文化 + 路线 B En-B 世界数据）。冲突 7 处逐一解决：
+   - `Props.h`：并集（保留远端 B-03 网格索引 getter + 我方 UpdateBoatInstance/AppendHeroMesh/UpdateHeroInstance）。
+   - `GameContract.h`：取远端 CP0 合并版（差异纯属格式重排，字段/顺序逐字核对一致）。
+   - `StylizedIsland.vcxproj`：并集（NavOverlay/Audio + gameplay 五件套条目全保留）。
+   - `main.cpp`：并集（--demo-ui 解析 + SetLaunchConfig 都保留；NewFrame 顺序注释取远端版）。
+   - `Renderer.cpp`：4 处并集——include 双保留、Init 双保留（nav 状态/音频 + GameSession）、Frame 4.1~4.3（路线 C 叠层/音频接线 + 路线 A 玩法→相机注入，相机 Update 统一走「开图冻结」闸门）、HUD CAM 行（远端 UiText 中文化 + 我方 YAW 卷绕修复）。
+   - `一键启动StylizedIsland.bat`：并集（远端 --demo-ui 参数 + 我方 chcp 65001）。
+   - `WORKLOG.md`：并集（远端 B/C 条目 832 行 + 我方 [A] 条目 199 行追加，无重复）。
+4. 验证：`build.ps1 -Configuration Release` **exit 0、无 warning/error**（两次构建均干净）；`bin/shaders/Water.hlsl` 已同步。
+
+**注意**：本分支尚未推送远端；PR 按 `.github/pull_request_template.md` 起草（见 PR 描述草稿），实机截图/性能数据待下次会话实机复验后补。
