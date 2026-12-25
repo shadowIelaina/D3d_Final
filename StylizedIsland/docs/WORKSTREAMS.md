@@ -164,7 +164,7 @@
 | **只读使用** | `src/gameplay/GameContract.h`（A）、`src/core/Input.h`、`core/DescriptorHeap.h`、`core/FrameResources.h`（`UploadArena`）、`shaders/Hud.hlsl`（如需改，需 A 在 PR 里改，C 提需求） |
 | **允许的小改（需在 PR 说明）** | `docs/WORKLOG.md` 末尾追加；`StylizedIsland.vcxproj` 追加自己新增的源文件；`docs/PERFORMANCE.md` 的 UI 帧时数据由 A 代填（C 在 PR 给实测） |
 
-> `Hud.*` / `BitmapFont.*` 属于 C，但 `Renderer::ComposeHudData` 里性能面板的文字由 A 维护；C 改 `Hud` 的绘制接口时**不得改变现有性能面板的排版与内容**（只做向后兼容的扩展：导出字体 SRV、公开追加图元的方法）。
+> `Hud.*` / `BitmapFont.*` 属于 C，但 `Renderer::ComposeHudData` 里性能面板的文字由 A 维护；C 改 `Hud` 的绘制接口时**不得改变现有性能面板的排版与内容**（只做向后兼容的扩展：导出字体 SRV、公开追加图元的方法）。**C-01 起界面已中文化**：上屏文案统一放 `src/ui/UiText.h`，位图字体扩为 1024² 图集（ASCII 5×7 + GDI 宋体 12/16/24 px 点阵）；A 在 `ComposeHudData` 新增/修改文字时请用 `UiText::*` 并在 `UiText.h` 加条目（`Vocabulary()` 会自动把汉字收进图集），不要直接写上屏英文或宽字符字面量；`promptKey` 等契约值保持英文。
 
 ### 3.4 议题清单
 

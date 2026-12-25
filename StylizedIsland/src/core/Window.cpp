@@ -92,6 +92,7 @@ bool Window::ConsumeResize(uint32_t& width, uint32_t& height) {
 }
 
 void Window::SetMouseCapture(bool enable) {
+    if (enable && !m_captureEnabled) enable = false;   // 闸门关闭（海图打开等）：拒绝捕获，光标保持自由
     if (m_captured == enable) return;
     m_captured = enable;
     if (enable) {
@@ -104,6 +105,12 @@ void Window::SetMouseCapture(bool enable) {
     } else {
         ShowCursor(TRUE);
     }
+}
+
+void Window::SetCaptureEnabled(bool enable) {
+    if (m_captureEnabled == enable) return;
+    m_captureEnabled = enable;
+    if (!enable) SetMouseCapture(false);   // 关闭闸门时立即归还光标（例如开图瞬间右键正按着）
 }
 
 LRESULT Window::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {

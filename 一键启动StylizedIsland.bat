@@ -4,8 +4,15 @@ rem ============================================================
 rem  StylizedIsland one-click launcher (double-click this file)
 rem    step 1: build Release via StylizedIsland\build.ps1 (MSBuild)
 rem    step 2: run StylizedIsland\bin\StylizedIsland.exe
-rem  Options:
+rem  Default launch passes --demo-ui so the route C nav overlay
+rem  (compass / prompt / event banners / M sea chart / fog / pins)
+rem  is visible right away with its demo data source.
+rem  Options (can be combined, e.g. /buildonly /plain):
+rem    /plain       launch WITHOUT --demo-ui (M7 baseline view)
+rem                 aliases: /base /no-demo
+rem    /demo        launch with --demo-ui (already the default)
 rem    /buildonly   compile only, do not launch
+rem    /help        show this usage and exit
 rem  NOTE: keep this file ASCII-only. cmd.exe mis-parses UTF-8 text.
 rem ============================================================
 set "ROOT=%~dp0"
@@ -14,6 +21,35 @@ title StylizedIsland Launcher
 
 rem Tip: if the window title starts with "Select" (localized "Xuan Ze"), the
 rem console is in mark mode: a mouse click paused everything. Press Esc.
+
+set "BUILDONLY="
+set "DEMO=1"
+
+:parse
+if "%~1"=="" goto :parsed
+if /I "%~1"=="/buildonly" set "BUILDONLY=1"
+if /I "%~1"=="/demo" set "DEMO=1"
+if /I "%~1"=="/demo-ui" set "DEMO=1"
+if /I "%~1"=="/plain" set "DEMO="
+if /I "%~1"=="/base" set "DEMO="
+if /I "%~1"=="/no-demo" set "DEMO="
+if /I "%~1"=="/help" goto :usage
+if /I "%~1"=="/-h" goto :usage
+if /I "%~1"=="-h" goto :usage
+if /I "%~1"=="/?" goto :usage
+shift
+goto :parse
+
+:usage
+echo Usage: "%~nx0" [/plain] [/demo] [/buildonly] [/help]
+echo   (no option)  build Release and launch WITH --demo-ui (route C nav demo)
+echo   /plain       launch WITHOUT --demo-ui (M7 baseline; aliases /base /no-demo)
+echo   /demo        launch with --demo-ui (same as the default)
+echo   /buildonly   compile Release only, do not launch
+echo   /help        show this message
+exit /b 0
+
+:parsed
 
 if not exist "%PROJ%\build.ps1" (
     echo [ERROR] Cannot find "%PROJ%\build.ps1".
@@ -32,7 +68,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if /I "%~1"=="/buildonly" (
+if defined BUILDONLY (
     echo [OK] Build finished: "%PROJ%\bin\StylizedIsland.exe"
     exit /b 0
 )
@@ -43,9 +79,18 @@ if not exist "%PROJ%\bin\StylizedIsland.exe" (
     exit /b 1
 )
 
-echo [2/2] Starting StylizedIsland...
+set "EXE_ARGS="
+if defined DEMO set "EXE_ARGS=--demo-ui"
+
+if defined DEMO (
+    echo [2/2] Starting StylizedIsland with --demo-ui - route C nav overlay demo...
+    echo       M = sea chart, Esc = close chart / quit, F1 = toggle HUD
+    echo       run launcher with /plain to start the M7 baseline view instead
+) else (
+    echo [2/2] Starting StylizedIsland - M7 baseline view, no overlay demo...
+)
 pushd "%PROJ%"
-"bin\StylizedIsland.exe"
+"bin\StylizedIsland.exe" %EXE_ARGS%
 set "CODE=%ERRORLEVEL%"
 popd
 

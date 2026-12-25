@@ -16,9 +16,12 @@ public:
     void Create(Device& device, CommandQueue& queue);
     void Destroy();
 
-    // 上传二维纹理（RGBA/R8 等单平面格式），上传后自动转到 PIXEL_SHADER_RESOURCE
+    // 上传二维纹理（RGBA/R8 等单平面格式），上传后自动转到 PIXEL_SHADER_RESOURCE。
+    // beforeState：目标纹理当前状态（新建为 COPY_DEST；已上传过、当前处于 PIXEL_SHADER_RESOURCE 时传入后者，
+    // 内部会先补一次 → COPY_DEST 屏障；路线 C 的迷雾纹理运行期增量刷新用到）
     void UploadTexture2D(ID3D12Resource* dst, const void* data, uint32_t width, uint32_t height,
-                         DXGI_FORMAT format);
+                         DXGI_FORMAT format,
+                         D3D12_RESOURCE_STATES beforeState = D3D12_RESOURCE_STATE_COPY_DEST);
 
     // 上传整块缓冲（dst 创建时需为 COPY_DEST）；finalState 非 COPY_DEST 时额外补一次状态转换
     void UploadBuffer(ID3D12Resource* dst, const void* data, uint64_t size, uint64_t dstOffset = 0,
