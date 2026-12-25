@@ -74,6 +74,8 @@ PROPS = [
     ("small_bridge", "CC0_PolyPizza_Quaternius/small_bridge.glb", 1.0),
     # 小帆船：没有现成素材，按《风之杖》红船白帆的印象程序化自建（见 build_boat）
     ("boat", "@procedural:boat", 1.0),
+    # 主角：低模 Q 版角色（头 + 身体 + 四肢），纯色无贴图（见 build_hero）
+    ("hero", "@procedural:hero", 1.0),
 ]
 
 # 材质名 → 粗糙度（未列出的用 0.82）。高光块只对金属/水面类略微可见，其余基本哑光。
@@ -550,6 +552,105 @@ def build_boat():
     return out, idx, stats
 
 
+def build_hero():
+    """低模 Q 版主角：圆头 + 方体躯干 + 圆柱四肢，纯色无贴图。
+    局部坐标：+x 朝前（面向），+y 向上，z 左右；烘焙后统一重定位（底面 y=0、XZ 居中）。
+    高度约 1.6m（头 0.5m + 身体 0.9m + 腿 0.2m），比例偏可爱（头大身小）。"""
+    H = _Builder()
+    SKIN = (0.95, 0.78, 0.62)
+    HAIR = (0.20, 0.12, 0.08)
+    SHIRT = (0.20, 0.45, 0.75)   # 蓝衣
+    PANTS = (0.25, 0.25, 0.30)   # 深色裤
+    SHOES = (0.15, 0.10, 0.08)
+
+    def blob(center, radii, col, seg=6, rings_n=3):
+        """低模椭球头。"""
+        pts = []
+        for r in range(rings_n + 1):
+            phi = 3.14159265 * r / rings_n
+            row = []
+            for s in range(seg):
+                th = 2.0 * 3.14159265 * s / seg
+                row.append((center[0] + radii[0] * math.sin(phi) * math.cos(th),
+                            center[1] + radii[1] * math.cos(phi),
+                            center[2] + radii[2] * math.sin(phi) * math.sin(th)))
+            pts.append(row)
+        for r in range(rings_n):
+            for s in range(seg):
+                s2 = (s + 1) % seg
+                p0, p1, p2, p3 = pts[r][s], pts[r][s2], pts[r + 1][s2], pts[r + 1][s]
+                if r == 0:
+                    H.poly([p0, p2, p3], col, hint=_sub(p3, center))
+                elif r == rings_n - 1:
+                    H.poly([p0, p1, p2], col, hint=_sub(p0, center))
+                else:
+                    mid = (0.25 * (p0[0] + p1[0] + p2[0] + p3[0]) - center[0],
+                           0.25 * (p0[1] + p1[1] + p2[1] + p3[1]) - center[1],
+                           0.25 * (p0[2] + p1[2] + p2[2] + p3[2]) - center[2])
+                    H.quad(p0, p1, p2, p3, col, hint=mid)
+
+    def box(center, size, col, rough=0.85):
+        """方体（躯干/鞋）。size = (sx, sy, sz) 全宽。"""
+        sx, sy, sz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
+        cx, cy, cz = center
+        v = [
+            (cx - sx, cy - sy, cz - sz), (cx + sx, cy - sy, cz - sz),
+            (cx + sx, cy + sy, cz - sz), (cx - sx, cy + sy, cz - sz),
+            (cx - sx, cy - sy, cz + sz), (cx + sx, cy - sy, cz + sz),
+            (cx + sx, cy + sy, cz + sz), (cx - sx, cy + sy, cz + sz),
+        ]
+        H.quad(v[0], v[1], v[2], v[3], col, rough, hint=(0, 0, -1))
+        H.quad(v[5], v[4], v[7], v[6], col, rough, hint=(0, 0, 1))
+        H.quad(v[4], v[0], v[3], v[7], col, rough, hint=(-1, 0, 0))
+        H.quad(v[1], v[5], v[6], v[2], col, rough, hint=(1, 0, 0))
+        H.quad(v[3], v[2], v[6], v[7], col, rough, hint=(0, 1, 0))
+        H.quad(v[4], v[5], v[1], v[0], col, rough, hint=(0, -1, 0))
+
+    # 腿：左右两根圆柱
+    H.tube((-0.12, 0.42, -0.10), (-0.12, 0.02, -0.10), 0.09, 0.08, 5, PANTS)
+    H.tube((0.12, 0.42, -0.10), (0.12, 0.02, -0.10), 0.09, 0.08, 5, PANTS)
+    # 鞋：左右两个小方体
+    box((-0.12, 0.04, -0.16), (0.18, 0.08, 0.26), SHOES)
+    box((0.12, 0.04, -0.16), (0.18, 0.08, 0.26), SHOES)
+    # 躯干：方体（蓝衣）
+    box((0.0, 0.82, 0.0), (0.42, 0.78, 0.30), SHIRT)
+    # 手臂：左右两根圆柱（自然下垂）
+    H.tube((-0.28, 1.15, 0.0), (-0.30, 0.50, 0.0), 0.07, 0.06, 5, SHIRT)
+    H.tube((0.28, 1.15, 0.0), (0.30, 0.50, 0.0), 0.07, 0.06, 5, SHIRT)
+    # 手：左右两个小球
+    blob((-0.30, 0.44, 0.0), (0.07, 0.07, 0.07), SKIN, seg=5, rings_n=2)
+    blob((0.30, 0.44, 0.0), (0.07, 0.07, 0.07), SKIN, seg=5, rings_n=2)
+    # 头：Q 版圆头（肤色）
+    blob((0.0, 1.45, 0.0), (0.26, 0.28, 0.24), SKIN, seg=7, rings_n=4)
+    # 头发：头顶椭球（深棕）
+    blob((0.0, 1.58, 0.0), (0.27, 0.16, 0.25), HAIR, seg=7, rings_n=3)
+    # 眼睛：左右两个小黑点
+    blob((0.0, 1.48, -0.21), (0.03, 0.04, 0.02), HAIR, seg=5, rings_n=2)
+    blob((0.0, 1.48, 0.21), (0.03, 0.04, 0.02), HAIR, seg=5, rings_n=2)
+
+    verts = H.verts
+    idx = H.idx
+
+    lo = [1e30, 1e30, 1e30]
+    hi = [-1e30, -1e30, -1e30]
+    for p, _, _, _ in verts:
+        for k in range(3):
+            lo[k] = min(lo[k], p[k])
+            hi[k] = max(hi[k], p[k])
+    cx = (lo[0] + hi[0]) * 0.5
+    cz = (lo[2] + hi[2]) * 0.5
+    out = []
+    for p, n, c, e in verts:
+        out.append(((p[0] - cx, p[1] - lo[1], p[2] - cz), n, c, e))
+    stats = {
+        "verts": len(out),
+        "tris": len(idx) // 3,
+        "min": [lo[0] - cx, 0.0, lo[2] - cz],
+        "max": [hi[0] - cx, hi[1] - lo[1], hi[2] - cz],
+    }
+    return out, idx, stats
+
+
 def write_binary(out_path, baked):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
@@ -590,6 +691,16 @@ def main():
     for name, rel, scale in PROPS:
         if rel == "@procedural:boat":
             verts, indices, stats = build_boat()
+            baked.append((name, verts, indices, stats))
+            total_v += stats["verts"]
+            total_t += stats["tris"]
+            print("%-16s tris=%-5d verts=%-5d  size=(%.2f, %.2f, %.2f)  [procedural]" % (
+                name, stats["tris"], stats["verts"],
+                stats["max"][0] - stats["min"][0], stats["max"][1] - stats["min"][1],
+                stats["max"][2] - stats["min"][2]))
+            continue
+        if rel == "@procedural:hero":
+            verts, indices, stats = build_hero()
             baked.append((name, verts, indices, stats))
             total_v += stats["verts"]
             total_t += stats["tris"]

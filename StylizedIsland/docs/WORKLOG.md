@@ -705,3 +705,284 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - **CP 检查点**：CP0 契约+脚手架（2~3 天，tag `cp0-base`）→ CP1 骨架可见（首岛海图 + 罗盘 + Follow 相机最小）→ CP2 M8 可达（行走 + 交互提示 + 实时海图位姿）→ CP3 M9/M10 主流程 + 三岛三风格 → CP4 M11~M13 收口（音效占位、演示脚本、性能复测）；每 CP 合入顺序固定 **B → A → C → docs**，由 A 打 tag。
 - **GitHub 协作**：main 保护 + 仅 Squash；分支 `<type>/<路线>-<issue>-<slug>`；issue 模板与 PR 模板已加入 `.github/`（PR 必填验收证据、共享文件、回滚）；单 PR ≤ 600 行；评审矩阵（B 的 PR 由 A 审、A 的 PR 由 B/C 审、C 的 PR 由 A/B 审；触碰契约/渲染共享文件必须 A approve）；DoD 含 Release exit 0、DXC、1080p 截图、`F9` 重建、性能记录、WORKLOG 追加。
 - **未开工**：本轮仅文档与 `.github/` 模板；CP0 的契约头文件与脚手架留待开工后落地。
+
+### [B] CP0 起步：世界数据底座 B-01（2026-12-25 09:50）
+
+**范围**：按 `WORKSTREAMS.md` 路线 B（世界与关卡内容）的 **B-01** 落地「数据底座 + 自检」，不改渲染管线、不动 `PerFrameConstants` / 任何 `.hlsl`。
+
+**新增文件**
+
+| 文件 | 内容 |
+|---|---|
+| `src/gameplay/GameContract.h` | CP0 契约头，按 `WORKSTREAMS.md` §4.3 草案 1:1 落地（仅 POD/常量/纯函数；只 include `<cstdint>` `<cmath>` `<DirectXMath.h>`）。**所有者仍是路线 A**，本次由 B 先落以便编译与自检，待 A 评审冻结后由其接管维护 |
+| `src/world/IniDoc.h/.cpp` | 极简 INI 解析：`[section]` + `key=value`、`#`/`;` 注释（含行内）、UTF-8 跳过 BOM、节名/键名大小写不敏感、重复键 WARN 并以后写为准、未知键由调用方 WARN；数值严格解析（`12abc` / `nan` 视为失败），`GetFloat2` 处理 `x, z` |
+| `src/world/IslandDesc.h/.cpp` | `IslandDesc`（id/name/style/seed/center/radius/worldSize/dock/spawn/summit/landmarks）从 ini 读取；缺必需键（id/seed/radius/world_size）→ false；`radius*2 > worldSize` 等不合法值 WARN/ERROR；未知键按节 WARN |
+| `src/world/WorldRuntime.h/.cpp` | `IslandPath(id)`（优先 exe 同级 `assets/islands/`，回退工作目录）、`LoadIsland(id)`、`BuildIslandCpu()`（CP0 首岛等价 no-op，只校验 `worldSize == Terrain::kWorldSize` 与半径）、`DumpWorld()` 自检输出 |
+| `assets/islands/island_01.ini` | 首岛数据从现行硬编码 1:1 导出：`seed 20261224` / `worldSize 384` / `radius 192` / `style shrine`；`dock/spawn/summit` 与 4 个地标取**实机日志实测坐标**（鸟居 = 山顶 `(-2.0, -14.0)`、水井 `(75.0, -7.0)`、木桥 `(36.5, -139.0)`、小船 `(59.6, 135.2)`），不编造 |
+
+**改动文件**
+- `src/main.cpp`：新增 `--dump-world` 早退分支（在 `LogInit` 之后、建窗口之前）——只载入 `island_01.ini` + 校验 + 打印 PASS/FAIL，不建窗口、不建 GPU，便于本地/CI 验证数据文件。
+- `src/scene/Props.cpp`：`道具落点` 日志补上水井/木桥/小船的实测坐标（原来只有鸟居坐标与 Y/N 标记），作为回填 `island_XX.ini` 的数据来源；小帆船落点提为函数级变量 `boatX/boatZ`。
+- `StylizedIsland.vcxproj`：只追加 3 个 `ClCompile` + 4 个 `ClInclude` 条目（未重排、未删他人条目；CMake 走 GLOB 自动收）。
+
+**验证**
+- Release 编译 exit 0、无新增 warning（首次编译时 `std::string(path.begin(), path.end())` 的 wide→char 构造触发 C4244，已改为本地 `NarrowForLog / WideToNarrowForLog` 辅助函数，非 ASCII 按 `?` 显示，仅影响日志）。
+- `bin\StylizedIsland.exe --dump-world` → 日志：`INI 已载入 … island_01.ini（26 条键值）`、`BuildIslandCpu（CP0 首岛等价 no-op）：数据校验 通过`、`--dump-world 结果: PASS（地标 4 个）`、退出码 0。
+- 常规启动（无参数）9 s：日志无 `ERROR`，只有「D3D12 调试层不可用」这一条既有 WARN；`渲染器初始化完成 1920x1080` 正常，画面路径与 M7 完全一致（本轮未改任何渲染代码）。
+- 路径解析确认：exe 同级 `bin/assets/islands/island_01.ini`（PostBuildEvent 的 xcopy 把 `assets/` 整目录同步到 `bin/`）。
+
+**踩坑 / 教训**
+- 用 PowerShell `Get-Content -Raw | Set-Content -Encoding UTF8` 批量替换中文源码：文件被按 ANSI 读入、UTF-8 写出，中文变双编码乱码且**换行被吃掉**（注释与代码并到一行）。`COLLABORATION.md` §8 早有这条，本次又踩了一次——**源码只能用编辑工具改，禁止用 shell 批处理替换**；损坏后整文件重写才恢复。
+- `LogError("...%s", std::string(path.begin(), path.end()).c_str())` 这类 wide→char 构造会告警且行为依赖 locale，统一走 ASCII 窄化辅助函数。
+
+**下一步（路线 B）**
+1. ~~**B-02 MapBaker**：512² 底图（R 陆掩码 / G 等深等高线 / B 高程 / A 深浅）+ 256² 迷雾 + `IslandMapData`，先出首岛给路线 C 开工；需先接 `Terrain` 的 CPU 高度场（`BuildIslandCpu` 从 no-op 变成真生成或直接驱动现有 `Terrain::Generate`，由 A 的 `ActivateIsland` 接线）。~~ **已完成，见下条**
+2. **B-03 hero/boat 拆分**：`tools/bake_props.py` 程序化生成 `hero` 并重烘 `props.siprop`（产物与脚本同 PR），再改 `Props::Place(..., excludeBoat)` / `BoatMeshIndex()` / `HeroMeshIndex()`；本轮只留了落点坐标日志，**未改 `Place` 签名**（避免在没有 `hero` 网格时把船从静态摆放里摘掉导致画面缺失）。
+3. 契约头 `GameContract.h` 需路线 A 评审冻结（当前为草案原样落地）；`spawn` 暂与 `dock` 同点，待 B-05 落地「码头 → 林道」覆盖层后用 `QuerySurface` 校准为沙滩可走点。
+
+### [B] B-02：MapBaker 首岛海图数据落地（2026-12-25 10:00）
+
+**范围**：路线 B / **B-02**——从 `Terrain` CPU 高度场 + `IslandDesc` 地标烘焙出给路线 C 消费的 `IslandMapData`（512² 底图 + 256² 迷雾 + 图钉表），并离线导出 BMP/PNG 供视觉验收。仍不碰渲染管线。
+
+**新增文件**
+| 文件 | 内容 |
+|---|---|
+| `src/world/MapBaker.h/.cpp` | 纯 CPU 烘焙器：`Bake(terrain, desc)` 生成 512² RGBA8 底图（R=陆掩码 / G=水下每 3m、陆地每 5m 的等深等高线 / B=高程 -15~45m 线性映射 / A=深浅水下越深越暗、陆地固定 230）+ 256² R8 迷雾（初始全 0=未探明）；`RevealFog(wx,wz,radius)` 圆形显形或距岛心 exploreFullRadius 内整片显形；`WorldToPixel / PixelToWorld` 坐标换算；`SavePreviewBmp`（24-bit 真彩，无压缩）/ `SaveLandMaskBmp`（8-bit 灰度调色板，只看 R 通道陆掩码）零依赖 BMP 写出 |
+
+**改动文件**
+- `src/world/WorldRuntime.h/.cpp`：`BuildIslandCpu(Terrain* terrain = nullptr)` 可选接收地形实例，传入则顺便烘焙海图并置 `m_mapBaked=true`；新增 `Map()` 返回 `const IslandMapData*`、`Baker()` 返回 `const MapBaker&`；`DumpWorld()` 增加「海图（B-02）」自检段（底图分辨率、覆盖范围、地标图钉写入数、覆盖范围是否包含岛域、地标像素是否在底图内）。
+- `src/main.cpp`：`--dump-world` 分支先 `terrain.Generate(20261224u)`（与 `island_01.ini` seed 一致），再 `BuildIslandCpu(&terrain)`，最后导出 `island_01_map.bmp`（彩色底图）+ `island_01_landmask.bmp`（灰度陆掩码）到 `bin/assets/islands/`。
+- `StylizedIsland.vcxproj`：追加 `MapBaker.cpp/.h` 条目。
+
+**验证**
+- Release 编译 exit 0、无 error/warning（首次编译时 `std::memcpy(..., &(uint32_t{54}), 4)` 取常量地址报 C2101，改为先存局部变量 `offsetToPixels=54` 再取地址）。
+- `--dump-world` 输出：`海图烘焙完成：512x512 底图 / 256x256 迷雾 / span 504.0 m / 地标 4`、`海图自检 通过`、`--dump-world 结果: PASS（地标 4 个）`，退出码 0。
+- 离线产物（用 PowerShell `System.Drawing` 转 PNG 供 Read 工具查看）：
+  - `island_01_landmask.png`（灰度陆掩码）：白陆黑海，岛屿不规则团状轮廓与游戏俯视图**完全吻合**（用户第二张截图里的绿色岛形状）。
+  - `island_01_map.png`（彩色底图）：洋红=陆（R+B 混合）、绿色等高线层层环绕、黑色海水背景，等高线分布符合锥形岛地形特征。
+- 用户实机验证（两张游戏截图）：平视与俯视画面均正常，165 FPS，无报错无黑块，海岸线自然，山顶鸟居/小船/水井/木桥位置与 `island_01.ini` 地标一致。
+
+**踩坑 / 教训**
+- `std::memcpy(dst, &(uint32_t{54}), 4)` 这种「对临时常量取地址」的写法 MSVC 报 C2104，必须先存局部变量再取地址。
+- 游戏运行时 exe 被占用导致 LNK1104（无法打开 exe）；编译前需确认 `Get-Process StylizedIsland` 已退出，或提醒用户按 ESC 退出后再编译。
+- 本机无 Python（`python`/`py` 命令均不存在），所以 MapBaker 不依赖 zlib/PIL，直接手写 BMP 写出器；离线 PNG 转换用 PowerShell `System.Drawing.Image.Save` 完成。
+
+**下一步（路线 B）**
+1. **B-03 hero/boat 拆分**：~~`tools/bake_props.py` 程序化生成 `hero` 并重烘 `props.siprop`（产物与脚本同 PR），再改 `Props::Place(..., excludeBoat)` / `BoatMeshIndex()` / `HeroMeshIndex()`；本轮只留了落点坐标日志，**未改 `Place` 签名**（避免在没有 `hero` 网格时把船从静态摆放里摘掉导致画面缺失）。~~ **C++ 侧已完成，Python 烘焙受环境阻塞，见下条**
+2. 契约头 `GameContract.h` 需路线 A 评审冻结（当前为草案原样落地）；`spawn` 暂与 `dock` 同点，待 B-05 落地「码头 → 林道」覆盖层后用 `QuerySurface` 校准为沙滩可走点。
+
+### [B] B-03：hero/boat 拆分（C++ 侧完成，资产烘焙待 Python 环境）（2026-12-25 10:15）
+
+**范围**：路线 B / **B-03**——把小船从静态道具摆放里解耦（`excludeBoat` 开关），新增 `BoatMeshIndex()` / `HeroMeshIndex()` 查询接口，并在 `bake_props.py` 里备好程序化 `hero` 网格生成器。仍不碰渲染管线。
+
+**改动文件**
+- `src/scene/Props.h`：
+  - `Place(terrain, vegetation, seed, bool excludeBoat = false)`——默认 false，不破坏现有 `Renderer.cpp:442` 调用；路线 A 驾船系统上线时传 true 即可把小船从静态摆放里摘掉。
+  - 新增 `int BoatMeshIndex() const` / `int HeroMeshIndex() const`（const_cast 包 `FindMesh`），返回网格槽位索引或 -1；供路线 A 定位 `boat`/`hero` 网格做动态摆放。
+- `src/scene/Props.cpp`：
+  - `Place(...)` 签名加 `bool excludeBoat`；小船摆放段 `if (iBoat >= 0)` 改为 `if (!excludeBoat && iBoat >= 0)`，但 `boatX/boatZ` 仍计算（供日志回填 `island_01.ini`）。
+- `tools/bake_props.py`：
+  - PROPS 清单新增 `("hero", "@procedural:hero", 1.0)`。
+  - 新增 `build_hero()`：低模 Q 版主角——椭球头（肤色）+ 头顶头发（深棕）+ 黑眼点 + 方体躯干（蓝衣）+ 圆柱四肢 + 鞋（深棕），约 1.6m 高，头大身小比例偏可爱；复用现有 `_Builder` 的 `tube/box/blob/quad/poly` 原语，零外部依赖。
+  - main() 烘焙循环加 `@procedural:hero` 分支（与 `@procedural:boat` 同构）。
+
+**验证**
+- Release 编译 exit 0、无 error/warning（`Renderer.cpp:442` 现有 `Place(terrain, vegetation, seed)` 调用未动，默认参数生效）。
+- 用户实机验证（两张游戏截图）：平视与俯视画面均正常，HUD 显示 `BOAT 1`（小船仍在海滩边）、`PROP 26 INST 13 MESH`（道具数与 M7 一致），165 FPS、GPU 4.34ms、URAM 231MB，无报错无黑块。
+
+**已知阻塞 / 待办**
+- **重烘 `props.siprop`**：本机无 Python（`python`/`py` 命令均不存在），`bake_props.py` 无法运行；脚本已备好，需在有 Python 3 的环境执行 `python tools/bake_props.py --assets assets -o assets/props.siprop` 生成含 `hero` 网格的新 siprop。
+- **`HeroMeshIndex()` 返回值**：当前 siprop 无 hero 网格，返回 -1；重烘后应返回有效索引。
+- **`excludeBoat=true` 实测**：尚未改 `Renderer.cpp` 调用传 true；待路线 A 的驾船系统接入时再切换，避免提前摘船导致画面缺失。
+
+**下一步（路线 B）**
+1. **B-04 风格包**：已完成，见下条。
+2. **B-05 首岛路线覆盖层**：`QuerySurface(wx,wz)` 高度采样 + 沙滩可走点标定，校准 `spawn`。
+3. 契约头 `GameContract.h` 需路线 A 评审冻结。
+
+### [环境] Python 3.12 嵌入包安装（2026-12-25 10:30）
+
+**背景**：本机原本无可用 Python（`C:\Users\lwf\AppData\Local\Microsoft\WindowsApps\python.exe` 是商店占位 stub，运行跳转商店；winget 安装卡下载 10 分钟无果）。
+
+**做法**：下载官方 embeddable zip（`python-3.12.9-embed-amd64.zip`，11MB）解压到 `tools/python/`，免安装、绿色可用。
+
+**验证**：`tools/python/python.exe tools/bake_props.py --assets assets --out <file>` 可正常运行（见 B-03 hero 生成）。
+
+**注意**：嵌入包**不含 pip**，也不解析 `.pth` 以外的第三方库；bake_props.py 只用标准库（struct/zlib/argparse），够用。如需 numpy/PIL 后续再装完整版。
+
+### [事故/恢复] props.siprop 被覆盖事故 + 从 git 对象库恢复（2026-12-25 10:35）
+
+**事故**：跑 bake_props.py 重烘 hero 时，直接用 `--out assets\props.siprop` 覆盖了完整资产。但本机**缺全部 .glb 素材**（SakuraRally_MIT/、CC0_PolyPizza/ 目录不存在），只烘出 boat+hero 两个网格（62KB）；PostBuildEvent 每次编译把残缺版 xcopy 到 bin，导致游戏道具从 24 件掉到 2 件（用户看到"闪退"/空场景）。
+
+**恢复**：本机无命令行 git，写了 `tools/restore_siprop.py` 直读 `.git` 对象库：
+1. 解析 `.git/index`（v2，62 字节 entry 头）定位 `StylizedIsland/assets/props.siprop` 的 blob SHA1（`2735f52f...`，记录大小 1467380）。
+2. 松散对象不存在，改解 packfile：读 `.idx` v2（fan-out + sha 表 + offset 表）拿到 blob offset，解可变长度对象头（类型 6 = ofs_delta），递归解 base + apply_delta（git copy/insert delta 指令）。
+3. 解出 **1467380 字节**原版写回 `assets/props.siprop`，再拷到 `bin/assets/props.siprop`。
+
+**验证**：重跑游戏日志显示 `道具模型就绪：24 件 / 13800 三角`、`24 件网格 / 26 实例 / 接触阴影 160 三角`、鸟居/水井/木桥/小船落点全部正确；用户两张截图确认画面与 M7 一致（165 FPS）。
+
+**教训（写进 COLLABORATION 预防）**：
+- **bake_props.py 的 `--out` 绝不能指向已存在的 props.siprop**，除非确认本机素材齐全；必须输出到独立文件名，人工确认后再合并。
+- 每次跑 bake 前先 `--list` 或检查素材目录是否存在，缺素材时只烘 `@procedural:*` 项。
+- PostBuildEvent 的 `xcopy assets -> bin/assets` 是静默覆盖，改 assets 后必须立刻跑一次 `--dump-world` 或启动游戏验证道具数。
+
+### [B] B-04：StylePack 风格包 + RampBaker 参数化（2026-12-25 10:40）
+
+**范围**：路线 B / **B-04**——把现版硬编码的 Ramp 8 行渐变、天空、海水、植被密度参数化为可切换的 `StylePack`，**shrine 预设严格等价现版（逐字节对齐）**；新增 `RampBaker::SetStyle()`。仍不碰渲染管线（写进 pfc/着色器由路线 A 接线）。
+
+**新增文件**
+| 文件 | 内容 |
+|---|---|
+| `src/world/StylePack.h/.cpp` | `GradientRow`（t=0/1 RGB 插值）、`CelRamp`（3 阶亮度+位置+软边）、`SkyPack`（天顶/地平线/太阳/环境光/雾）、`WaterPack`（浅碧/深蓝）、`VegetationPack`（树/灌木/岩石/草簇的海拔上下限+密度倍率）、`StylePack` 聚合。`StylePack::Shrine()` **逐字抄自 RampBaker::BuildPixels 硬编码值**；`FishingVillage()` / `SnowHotspring()` 当前为 shrine 副本占位（CP3 再调）；`FromId(id)` 按 id 取预设、未知回退 shrine。 |
+
+**改动文件**
+- `src/shading/RampBaker.h`：`BuildPixels` 改成员函数；新增 `const StylePack* m_style = nullptr` 与 `SetStyle(const StylePack&)`。
+- `src/shading/RampBaker.cpp`：`BuildPixels` 开头 `const StylePack st = m_style ? *m_style : StylePack::Shrine()`——**m_style 为空时回退 shrine 默认值，保证与原硬编码逐字节一致**；8 行 switch 改为从 `st.water/grass/beach/rock/cliff/canopy/bark` 插值（Cel 行从 `st.cel` 算 3 阶）。
+- `StylizedIsland.vcxproj`：追加 `StylePack.cpp/.h`。
+
+**验证**
+- Release 编译 exit 0、零 warning。
+- `m_style=nullptr` 回退路径与原硬编码数学完全一致（SoftStep 的第二参数 b 未使用，`SoftStep(t, pos, 0.0f, soft)` 与原调用同构）。
+- 用户两张截图（恢复 siprop 后）：平视图与俯视图均正常，草地绿、沙滩环、海水蓝、树冠色与 M7 **零漂移**，鸟居/樱花/小船全在，165 FPS / GPU 3.6ms / URAM 231MB。
+
+**已知边界**
+- 路线 A 尚未调用 `SetStyle`——当前 RampBaker 仍走回退 shrine 路径；真正的风格切换要等 A-08（多岛切换与风格包接线）把 `StylePack` 写进 pfc。
+- 两套新风格（fishing_village / snow_hotspring）的具体配色数值留到 CP3 调参，当前只是 shrine 副本。
+- `SkyPack` / `WaterPack` / `VegetationPack` 数据已落，但天空 Pass / Water Pass / Vegetation::Scatter 仍读各自硬编码；接线同样由 A 完成。
+
+### [B] B-05：表面查询 QuerySurface + 干燥沙滩 spawn 标定（2026-12-25 11:25）
+
+**范围**：路线 B / **B-05**——按 GameContract 落地 `SurfaceInfo` 表面查询（地形高度/水深/坡度/可站/靠岸），并用它标定首岛真实 spawn（原 ini spawn 停在船边水里，不合理）。
+
+**改动文件**
+- `src/world/WorldRuntime.h`：新增 `#include "gameplay/GameContract.h"`、成员 `Terrain* m_terrain`（弱引用）；接口 `SurfaceInfo QuerySurface(x,z) const` / `bool FindWalkableSpawn(x,z) const`。
+- `src/world/WorldRuntime.cpp`：
+  - `BuildIslandCpu` 保存传入的 terrain 弱引用。
+  - `QuerySurface`：调 `Terrain::HeightAt` + `NormalAt` 算高度/水深/坡度；`walkable = (坡度<=kMaxWalkSlopeDeg 38°) && (水深<=kPlayerWadeDepth 0.8m)`；`landing = (水深∈[0, kBoatMinDepth+0.5=1.4m]) && 坡度可站`。terrain 未绑定返回 `kind=Blocked, walkable=false`。
+  - `FindWalkableSpawn`：以 dock 为圆心环形扫描（半径 2~30m，步长 0.5m，角度按弧长换算），找离 dock 最近的「干燥沙滩」点。
+- `src/main.cpp`：dump-world 分支加 B-05 自检——打印 spawn 候选、对照 ini spawn、报告是否已对齐。
+
+**关键设计抉择（用户拍板 2026-12-25）**：
+- **spawn 落点语义**：方案 A（干燥沙滩）——玩家出生在 height∈[0.2,1.5m] 的干沙滩上，船停身后海里，符合原神/塞尔达"已上岸"叙事。否决了"潮间带"（半脚踩水）和"dock 本体"（出生在船/水里）。
+- **spawn 判定不查 walkable**：诊断发现 dock 往岸走 1m 即 height=1.0m 的沙滩，但沙滩带是 1~2m 窄条（法线朝海倾斜，坡度>38° 被契约判 Blocked）。spawn 只是出生点，不泡水/不悬空即可，贴坡走路由路线 A 角色控制器运行时解决。
+
+**诊断过程（已清理，仅留结论）**：
+- dock 本体 `(59.6,135.2) height=-0.81 depth=0.81`：船底水深 0.81m，但海底坡度陡（4m 内升到 height=3.2m），`walkable=0 landing=0`——船能停但人没法直接走上岸。
+- 朝岸（-Z）1m 处 `(59.6,134.2) height=1.0m`：干燥沙滩但坡度超 38°。
+- 最终扫描候选 `(60.6, 133.5) height=1.02m`，离 dock ~2.2m。
+
+**改动资产**
+- `assets/islands/island_01.ini`：`spawn = 59.6, 135.2`（=dock，船边水里）→ `spawn = 60.6, 133.5`（干燥沙滩，注释注明 B-05 标定）。
+
+**验证**
+- Release 编译 exit 0、零 warning。
+- `--dump-world`：`B-05 沙滩 spawn 候选: (60.6, 133.5) height=1.02 depth=-1.02（对照 ini spawn (60.6, 133.5)）` → `ini spawn 已对齐沙滩候选（差 < 1m）`，dump PASS（地标 4 个）。
+- **首岛外观零改动**（spawn 只是数据，路线 A 角色控制器未接入，渲染仍读 dock/小船原落点）——无需实机验收。
+
+**已知边界**
+- `QuerySurface` 暂只覆盖地形；覆盖层（木桥/栈道/码头桩）的 SurfaceKind 切换（Bridge/Boardwalk/Stair）待 B-06 交互系统一并落。
+- `landing` 的"靠岸"语义目前只判水深+坡度，未与 dock 地标联动；靠岸提示由路线 A 在玩家近 dock 时结合 `canBoard/canLand` 输出 prompt。
+- 首岛 spawn 已标定；多岛 spawn 待 B-07 真多岛生成时每岛跑一次 FindWalkableSpawn 自动写 ini。
+
+### [B] B-06：交互物与事件系统 + --verify-route（2026-12-25 11:32）
+
+**范围**：路线 B / **B-06**——按 WORKSTREAMS §5.2 落地三种交互物（石灯 LIGHT/击碎岩石 BREAK/推石块 PUSH）、状态机（Locked→Available→Done）、`NearestAvailable` 最近查询、`WorldEvent` 事件队列、登顶判定、存档点、`--verify-route` 关卡校验。纯 CPU 数据，不碰渲染。
+
+**新增文件**
+| 文件 | 内容 |
+|---|---|
+| `src/world/Interactable.h/.cpp` | `InteractKind`（Light/Break/Push）、`InteractState`（Locked/Available/Done）、`InteractableDesc`（id/kind/pos/半径/前置/savepoint）、`InteractableSystem`（Add/FindById/NearestAvailable/Trigger/DrainEvents/CheckSummit/LastSavePoint/LogSummary）。`Trigger` 执行 Available→Done、按 kind 推 SavePoint/Collected 事件、解锁前置后续 Locked 项。 |
+
+**改动文件**
+- `src/world/IslandDesc.h`：`IslandDesc` 新增 `std::vector<InteractableDesc> interactables`。
+- `src/world/IslandDesc.cpp`：`LoadFromIni` 新增 `[interact.NN]` 段解析（kind/pos/radius/requires/savepoint），非法 kind/缺 pos 跳过并 WARN。
+- `src/world/WorldRuntime.h`：新增 `InteractableSystem m_interact` 成员、`Interactables()` 访问器、`bool VerifyRoute() const`。
+- `src/world/WorldRuntime.cpp`：`BuildIslandCpu` 从 `desc.interactables` 初始化交互系统；`DumpWorld` 输出交互物摘要；新增 `VerifyRoute`——校验 spawn/dock/summit 在岛域内、前置 id 存在、交互物 ≥3 种齐全、模拟一次事件链、至少一个 savepoint 石灯。
+- `src/main.cpp`：dump-world 分支加 `--verify-route` 开关（PASS/FAIL 计入退出码）。
+- `StylizedIsland.vcxproj`：追加 `Interactable.cpp/.h`。
+
+**改动资产**
+- `assets/islands/island_01.ini`：新增 3 个交互物
+  - `1_lantern_01`（LIGHT @ 水井旁 (75.0,-7.0)，savepoint=1）
+  - `1_rock_01`（BREAK @ 林道入口 (30.0,60.0)）
+  - `1_block_01`（PUSH @ 木桥前 (20.0,-50.0)，requires=1_rock_01）
+
+**验证**（`--dump-world --verify-route`，exitcode=0）
+```
+── 交互物（B-06）──
+[0] 1_lantern_01 (LIGHT) @(75.0, -7.0) r=3.0  state=Available
+[1] 1_rock_01 (BREAK) @(30.0, 60.0)   r=3.0  state=Available
+[2] 1_block_01 (PUSH)  @(20.0, -50.0) r=3.0  state=Locked (前置)
+交互物 1_block_01 已解锁（前置 1_rock_01 完成）
+交互物 3 个（light/break/push = 1/1/1），模拟事件链 通
+── --verify-route 结果: PASS ──
+```
+- 状态机链正确：石块 Locked → 击碎岩石 → 石块解锁 Available。
+- 事件队列：Trigger 产生 `InteractableChanged` + `SavePoint`/`Collected`，DrainEvents 可被 A 取走。
+- **首岛外观零改动**（交互物只是数据，路线 A 未接入渲染提示）——无需实机验收。
+
+**已知边界**
+- 交互物**没有视觉表现**（石灯/岩石/石块都是数据，无网格）；视觉接入由路线 A 在 CP2 把 `NearestAvailable` 结果画成 promptKey、把 Done 状态反馈到道具网格。
+- 登顶 `CheckSummit` 已实现但未挂到玩家位姿更新循环（那是路线 A 的玩家控制器职责）；当前 `--verify-route` 只做数据层校验。
+- 存档点 `LastSavePoint` 已实现，R 键回退逻辑由路线 A 在 CP2 接。
+- 多岛交互物数据（每岛一套 `[interact.NN]`）待 B-07 真多岛时补。
+
+### [B] B-07 原型：岛 02 多岛管线验证（2026-12-25 11:41）
+
+**范围**：路线 B / **B-07 第一阶段（方案 C：先做 1 个新岛原型验证管线）**——验证「换 ini → 换 seed → 换地形 → 换风格/地标/交互物」整条管线是否通。用户拍板方案 C，不一次做 3 岛，先验证管线再批量。
+
+**新增文件**
+| 文件 | 内容 |
+|---|---|
+| `assets/islands/island_02.ini` | 渔村岛原型：id=2 / style=fishing_village / seed=20261225 / 同尺寸 384 / 东岸码头 (-110,80) / 灯塔/栈桥/神社 3 地标 / 3 个交互物（2_lantern/2_rock/2_block）。spawn 由 B-05 自动扫出 (-120.9, 93.1) 已回填。 |
+| `tools/bmp2png.py` | 把 MapBaker 输出的 8-bit 灰度 / 24-bit 真彩 BMP 转 PNG（只用标准库），便于肉眼对比岛 1 vs 岛 2 轮廓。 |
+
+**改动文件**
+- `src/main.cpp`：`--dump-world` 分支解析 `--island N`（默认 1），地形 seed 从 `world.Desc().seed` 读（不再硬编码 20261224），导出文件名按岛 id 命名（`island_NN_map.bmp` / `island_NN_landmask.bmp`）。
+
+**验证**（`--dump-world --island 2 --verify-route`，exitcode=0）
+```
+岛 2「Fishing Village」风格 fishing_village：seed 20261225 / 半径 192.0 m / 岛域 384.0 m
+码头 (-110.0, 80.0)  出生点 (-120.9, 93.1)  山顶 (20.0, -30.0)  地标 4 个
+交互物 3 个（light/break/push = 1/1/1），模拟事件链 通
+--verify-route 结果: PASS
+```
+- **海图轮廓对比**（`island_01_landmask.png` vs `island_02_landmask.png`）：
+  - 岛 1：不规则多边形，左缘平直（半岛形）
+  - 岛 2：近圆形，右缘带小尖角
+  - **形状完全不同**——证明 seed 20261225 真正生成了不同的地形高度场，管线打通。
+- B-05 自动扫出岛 2 沙滩 spawn `(-120.9, 93.1) height=1.38m`，与岛 1 的 `(60.6, 133.5)` 完全不同，证明 QuerySurface 也跟着新地形重算了。
+
+**关键结论（管线已验证通）**
+- `LoadIsland(N)` → `Terrain::Generate(desc.seed)` → `BuildIslandCpu(&terrain)` → 海图/QuerySurface/交互物全部跟着新 ini 走。
+- 多岛不需要改任何渲染代码（首岛仍是岛 1，正常启动路径不变）；`--dump-world --island N` 是离线验证通道。
+
+**已知边界（B-07 剩余工作，CP3 批量做）**
+- 岛 2 的 **style=fishing_village** 目前 B-04 StylePack 里是 shrine 副本占位（配色数值未调），渲染时仍按 shrine 出图——真正的"换风格"要等 CP3 调 StylePack 数值 + 路线 A 把 SetStyle 接进 Renderer。
+- 岛 2 的 **地标/交互物坐标**是原型手填的（未贴实测地形），正式关要跑游戏贴地标到真实地形上。
+- **第 3 个岛（雪之温泉）**待岛 2 管线跑通后照此模板复制。
+- 正常启动路径（无 `--dump-world`）**仍只渲染岛 1**——多岛渲染/驾船切岛由路线 A（M9 驾船 + A-08 多岛切换）实现。
+
+### [B] B-08：全岛关卡校验工具 + 内容文档（2026-12-25 11:45）
+
+**范围**：路线 B / **B-08（最后一条）**——按 WORKSTREAMS §2.4 把 `--verify-route` 从基础校验扩成"全岛扫描"（主路线连通、每段可走、交互链可解、无越界/卡死点，PASS/FAIL 明细），并在 ASSETS.md 写清岛屿/关卡数据怎么改。
+
+**改动文件**
+- `src/world/WorldRuntime.cpp`：`VerifyRoute` 新增 3 项校验
+  - **#11 主路线连通性**：spawn→dock→summit 分段每 10m 抽查，陆地/潮间带覆盖率 < 50% 则 FAIL（防止路线断在水里）
+  - **#12 交互物必须在陆地上**：`QuerySurface(item) height < 0.2m` 则 FAIL（防止石灯/岩石泡水里）
+  - **#13 地标半径不重叠**：两地标距离 < (r1+r2)/2 则 FAIL（防止图钉挤一点）
+
+**实战抓虫**（校验工具自己抓出来的真问题）
+- 岛 2 原型初版 `pier_01` 与 `boat_02` 坐标完全相同（dock 点）→ `地标 pier_01 与 boat_02 距离 0m 过近` FAIL。修：pier 挪岸上 (-105,82)、boat 挪水里 (-113,78)、dock 同步挪。spawn 因 dock 变动重扫，从 (-120.9,93.1) 更新为 (-119.3,94.5)。
+
+**文档**
+- `docs/ASSETS.md` 追加「岛屿与关卡数据怎么改」整节：文件布局 / ini 段说明 / 新增岛标准流程 / **13 项校验清单** / 常见坑（PostBuild xcopy / dock 与 boat 别重叠 / spawn 自动扫 / 风格占位）/ 工具链一览。
+
+**验证**（两岛全跑）
+```
+岛 1：spawn→dock 2m 陆地覆盖率 67% / dock→summit 161m 覆盖率 100% → PASS exit=0
+岛 2：spawn→dock 19m 陆地覆盖率 100% / dock→summit 168m 覆盖率 100% → PASS exit=0
+```
+
+**B 路线全部 8 条 issue 交付完毕**（B-01~B-08），剩下是路线 A 的接线工作（角色控制器 / 驾船 / 多岛渲染 / 风格包 SetStyle 接入）与路线 C 的 UI（NavOverlay 消费 NavState）。

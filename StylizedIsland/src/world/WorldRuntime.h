@@ -1,0 +1,63 @@
+#pragma once
+// 世界运行时（B-01 骨架 + B-02 海图 + B-05 表面查询 + B-06 交互/事件）：
+//   加载 assets/islands/island_XX.ini，持有 IslandDesc，
+//   由 MapBaker 烘焙出给路线 C 消费的 IslandMapData；
+//   QuerySurface 表面查询；InteractableSystem 交互物与事件队列。
+// CP0 阶段只做「数据 + 自检」：不建 GPU、不碰 Renderer、不生成地形（首岛等价 no-op）。
+#include "gameplay/GameContract.h"
+#include <string>
+
+#include "world/Interactable.h"
+#include "world/IslandDesc.h"
+#include "world/MapBaker.h"
+
+namespace si {
+
+class Terrain;
+
+class WorldRuntime {
+public:
+    // 当前岛 ini 的绝对/相对路径：优先 exe 同级 assets/islands/，其次工作目录 assets/islands/
+    static std::wstring IslandPath(uint32_t islandId);
+
+    // 读 ini 并填充 desc（失败打 ERROR 并返回 false）
+    bool LoadIsland(uint32_t islandId);
+
+    // CPU 侧建岛：CP0 为首岛等价 no-op（沿用 Renderer 现有硬编码生成，seed/尺寸须与 desc 一致）
+    // B-02：若传入 terrain（首岛等价），顺便烘焙海图；B-05：保存 terrain 供 QuerySurface 使用
+    // B-06：从 desc.interactables 初始化交互系统
+    bool BuildIslandCpu(class Terrain* terrain = nullptr);
+
+    // B-05：表面查询（契约 GameContract.h）。terrain 未绑定返回 walkable=false、kind=Blocked。
+    SurfaceInfo QuerySurface(float x, float z) const;
+
+    // B-05：在 dock 附近扫描「干燥沙滩可走点」，返回最优 spawn 候选坐标。
+    bool FindWalkableSpawn(float& outX, float& outZ) const;
+
+    // B-06：交互系统访问（A 每帧调 NearestAvailable/Trigger；事件队列经 Events 取走）
+    InteractableSystem& Interactables() { return m_interact; }
+    const InteractableSystem& Interactables() const { return m_interact; }
+
+    // 数据自检输出（--dump-world）：字段、坐标范围、海图统计、QuerySurface 抽样、交互物
+    void DumpWorld() const;
+
+    // B-06：--verify-route 全岛关卡校验：交互链可解、前置完整、spawn/dock/summit 连通性；输出 PASS/FAIL
+    bool VerifyRoute() const;
+
+    const IslandDesc& Desc() const { return m_desc; }
+    bool IslandLoaded() const { return m_loaded; }
+
+    // B-02 海图视图：若未烘焙过则返回 nullptr；烘焙后一直有效
+    const IslandMapData* Map() const { return m_mapBaked ? &m_mapBaker.Data() : nullptr; }
+    const MapBaker& Baker() const { return m_mapBaker; }
+
+private:
+    IslandDesc m_desc;
+    bool m_loaded = false;
+    MapBaker m_mapBaker;
+    bool m_mapBaked = false;
+    Terrain* m_terrain = nullptr;   // B-05：BuildIslandCpu 传入时保存，QuerySurface 用（弱引用，不拥有）
+    InteractableSystem m_interact;  // B-06：交互物与事件
+};
+
+}  // namespace si

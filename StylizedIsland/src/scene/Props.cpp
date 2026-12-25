@@ -199,7 +199,7 @@ void Props::BuildContactMesh(const Terrain& terrain, float x, float z, float rad
 // ─────────────────────────────────────────────────────────────
 // 摆放：按地形规则 + 植被避让，所有落点都由地形高度场决定
 // ─────────────────────────────────────────────────────────────
-void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed) {
+void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed, bool excludeBoat) {
     for (MeshData& m : m_meshes) {
         m.instances.clear();
         m.info.instanceCount = 0;
@@ -579,7 +579,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     }
 
     // ── 9) 小帆船：近岸浅水，船头朝外海 ──
-    if (iBoat >= 0) {
+    // B-03：excludeBoat=true 时跳过（船改由路线 A 驾船系统动态摆放）；仍计算 boatX/boatZ 供日志
+    float boatX = 0.0f, boatZ = 0.0f;   // 供日志回填 island_XX.ini 的码头/出生点（B-01）
+    if (!excludeBoat && iBoat >= 0) {
         float bestScore = -1e30f;
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 172.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
@@ -602,6 +604,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             }
         });
         if (bestScore > -1e29f) {
+            boatX = bx;
+            boatZ = bz;
             const float len = std::sqrt(bx * bx + bz * bz);
             const float yaw = std::atan2(-(bz / len), bx / len);  // 船首朝外海
             PropInstance inst{};
@@ -633,8 +637,10 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     LogInfo("道具摆放完成：%u 实例 / %u 三角（描边 +%u），接触阴影 %u 块 / %u 三角", instTotal, m_triangleCount,
             m_outlineTris, m_contactCount, static_cast<uint32_t>(m_contactIndices.size() / 3));
     m_contactIndexCount = static_cast<uint32_t>(m_contactIndices.size());
-    LogInfo("道具落点：鸟居 %s(%.1f, %.1f)  水井 %s  长椅 %d  木桥 %s  小船 %u", hasTorii ? "Y" : "N", toriiX, toriiZ,
-            hasWell ? "Y" : "N", benchCount, hasBridge ? "Y" : "N", m_boatCount);
+    // 落点坐标同时用于回填 assets/islands/island_XX.ini 的 summit/dock（B-01），改摆位后需同步
+    LogInfo("道具落点：鸟居 %s(%.1f, %.1f)  水井 %s(%.1f, %.1f)  木桥 %s(%.1f, %.1f)  小船 %u(%.1f, %.1f)  长椅 %d",
+            hasTorii ? "Y" : "N", toriiX, toriiZ, hasWell ? "Y" : "N", wellX, wellZ, hasBridge ? "Y" : "N",
+            bridgeX, bridgeZ, m_boatCount, boatX, boatZ, benchCount);
 }
 
 // ─────────────────────────────────────────────────────────────

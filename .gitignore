@@ -6,3 +6,16 @@ build/
 *.user
 *.log
 *.VC.db
+
+# 运行期日志（island.log 由 main.cpp 写出）
+island.log
+
+# MapBaker 离线调试图（--dump-world 导出，调试用，不入库）
+*.bmp
+*.png.tmp
+
+# Python 嵌入包（tools/python/，本地烘资产用，21MB 不入库）
+tools/python/
+
+# 旧课程项目归档（未纳入本仓库）
+_resources/

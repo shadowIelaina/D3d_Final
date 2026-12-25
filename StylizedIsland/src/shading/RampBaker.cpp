@@ -6,6 +6,7 @@
 #include "core/DescriptorHeap.h"
 #include "core/Log.h"
 #include "core/Uploader.h"
+#include "world/StylePack.h"
 
 namespace si {
 namespace {
@@ -37,6 +38,15 @@ float Lerp(float a, float b, float t) { return a + (b - a) * t; }
 }  // namespace
 
 void RampBaker::BuildPixels(uint8_t* rgba) {
+    // B-04：风格包为空时回退 shrine 默认值（保证与原硬编码逐字节一致）
+    const StylePack st = m_style != nullptr ? *m_style : StylePack::Shrine();
+    const auto grad = [&](uint8_t* p, const GradientRow& g, float t) {
+        WritePixel(p,
+                   Lerp(g.rgbBottom[0], g.rgbTop[0], t),
+                   Lerp(g.rgbBottom[1], g.rgbTop[1], t),
+                   Lerp(g.rgbBottom[2], g.rgbTop[2], t));
+    };
+
     for (uint32_t x = 0; x < kWidth; ++x) {
         const float t = static_cast<float>(x) / static_cast<float>(kWidth - 1);
 
@@ -44,53 +54,29 @@ void RampBaker::BuildPixels(uint8_t* rgba) {
             uint8_t* p = rgba + (static_cast<size_t>(row) * kWidth + x) * 4;
 
             switch (row) {
-                case 0: {  // Cel 色阶：3 阶，暗部 0.34 起步（配合环境光抬升）
-                    float v = 0.34f;
-                    v += 0.30f * SoftStep(t, 0.36f, 0.0f, 0.035f);
-                    v += 0.28f * SoftStep(t, 0.66f, 0.0f, 0.030f);
-                    v += 0.08f * SoftStep(t, 0.93f, 0.0f, 0.020f);
+                case 0: {  // Cel 色阶：3 阶（参数来自 st.cel，默认 = 原硬编码）
+                    const CelRamp& c = st.cel;
+                    float v = c.baseLuminance;
+                    v += c.step1Amp * SoftStep(t, c.step1Pos, 0.0f, c.step1Soft);
+                    v += c.step2Amp * SoftStep(t, c.step2Pos, 0.0f, c.step2Soft);
+                    v += c.step3Amp * SoftStep(t, c.step3Pos, 0.0f, c.step3Soft);
                     WritePixel(p, v, v, v);
                     break;
                 }
-                case 1: {  // 海水深度：浅碧 → 深蓝
-                    float r = Lerp(0.46f, 0.03f, t);
-                    float g = Lerp(0.86f, 0.20f, t);
-                    float b = Lerp(0.82f, 0.56f, t);
-                    WritePixel(p, r, g, b);
-                    break;
-                }
-                case 2: {  // 草地纵向：底部青绿 → 顶部亮黄绿（顶部不过亮，远看是草地纹理而非一粒粒亮点）
-                    float r = Lerp(0.16f, 0.58f, t);
-                    float g = Lerp(0.44f, 0.78f, t);
-                    float b = Lerp(0.24f, 0.30f, t);
-                    WritePixel(p, r, g, b);
-                    break;
-                }
-                case 3: {  // 沙滩
-                    WritePixel(p, Lerp(0.74f, 0.97f, t), Lerp(0.66f, 0.90f, t), Lerp(0.48f, 0.74f, t));
-                    break;
-                }
-                case 4: {  // 岩石（暖浅灰，越亮越白；与 Terrain.hlsl 的岩崖色同一色系，不再发蓝发紫）
-                    float v = Lerp(0.42f, 0.80f, t);
-                    WritePixel(p, v * 0.99f, v * 0.97f, v * 0.95f);
-                    break;
-                }
-                case 5: {  // 岩崖（略深一点的暖灰）
-                    float v = Lerp(0.34f, 0.70f, t);
-                    WritePixel(p, v * 0.98f, v * 0.95f, v * 0.93f);
-                    break;
-                }
-                case 6: {  // 树冠：底部青绿 → 顶部亮黄绿
-                    WritePixel(p, Lerp(0.20f, 0.82f, t), Lerp(0.55f, 0.92f, t), Lerp(0.26f, 0.38f, t));
-                    break;
-                }
-                default: {  // 树皮：根部深、梢部浅
-                    WritePixel(p, Lerp(0.28f, 0.58f, t), Lerp(0.20f, 0.46f, t), Lerp(0.15f, 0.36f, t));
-                    break;
-                }
+                case 1: grad(p, st.water, t); break;    // 海水深度
+                case 2: grad(p, st.grass, t); break;   // 草地纵向
+                case 3: grad(p, st.beach, t); break;   // 沙滩
+                case 4: grad(p, st.rock, t); break;    // 岩石
+                case 5: grad(p, st.cliff, t); break;   // 岩崖
+                case 6: grad(p, st.canopy, t); break;  // 树冠
+                default: grad(p, st.bark, t); break;   // 树皮
             }
         }
     }
+}
+
+void RampBaker::SetStyle(const StylePack& style) {
+    m_style = &style;   // 调用方保证 style 生命周期覆盖后续 Create（通常存在 WorldRuntime/Renderer 里）
 }
 
 void RampBaker::Create(ID3D12Device* device, Uploader& uploader, DescriptorHeap& srvHeap, uint32_t srvIndex) {

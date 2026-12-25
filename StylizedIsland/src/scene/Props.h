@@ -76,7 +76,8 @@ public:
     bool Load(const std::wstring& path);
 
     // 一次性摆放：按地形高度/法线/splat 与植被位置避让，生成实例与接触阴影网格
-    void Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed);
+    // excludeBoat=true 时跳过小帆船（B-03：船改由路线 A 的驾船系统动态摆放）
+    void Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed, bool excludeBoat = false);
 
     void CreateGpu(ID3D12Device* device, Uploader& uploader);
     void DestroyGpu();
@@ -96,6 +97,10 @@ public:
     uint32_t OutlineTriangleCount() const { return m_outlineTris; }   // 描边额外三角
     uint32_t ContactTriangleCount() const { return m_contactIndexCount / 3; }
     uint32_t BoatCount() const { return m_boatCount; }
+
+    // B-03：网格索引查询（供路线 A 的驾船/主角系统定位网格）
+    int BoatMeshIndex() const { return const_cast<Props*>(this)->FindMesh("boat"); }
+    int HeroMeshIndex() const { return const_cast<Props*>(this)->FindMesh("hero"); }
 
     const D3D12_VERTEX_BUFFER_VIEW& ContactVb() const { return m_contactVbView; }
     const D3D12_INDEX_BUFFER_VIEW& ContactIb() const { return m_contactIbView; }
