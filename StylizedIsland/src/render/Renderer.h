@@ -84,7 +84,11 @@ public:
 
     // 路线 C（导航叠层）数据源开关：--demo-ui 时由 NavOverlay 自产假位姿/假事件驱动罗盘/提示/海图；
     // 关闭时（默认）不调用叠层、画面与 M7 完全一致（真实位姿/事件由 A 在 GameSession 落地后填入 m_navState）
-    void SetDemoUi(bool on) { m_demoUi = on; }
+    // 开启时默认把左上角调试面板收起（正常游戏画面，罗盘贴顶居中）；F1 仍可随时展开调试面板（罗盘自动下移让位）
+    void SetDemoUi(bool on) {
+        m_demoUi = on;
+        if (on) m_hudVisible = false;
+    }
     bool DemoUi() const { return m_demoUi; }
     // Esc 分层返回：海图打开时先关图并返回 true（不退出游戏）；否则返回 false（主循环退出）
     // [A 接线点] main.cpp 里：if (input.WasPressed(VK_ESCAPE) && !renderer.HandleBack()) window.RequestQuit();

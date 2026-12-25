@@ -565,13 +565,18 @@ void Renderer::Frame(const FrameContext& ctx) {
         if (m_hud.HasContent()) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
-        // 路线 C：导航叠层画在调试面板之后（同一开关：F1 隐藏 HUD 时叠层一起隐藏）
-        if (m_demoUi && m_hudVisible) {
-            // 调试面板可见时把罗盘 / 横幅让到面板下方（面板高度随行数变化，这里按 Hud::Build 的同一公式算）
-            const float lineH = (BitmapFont::kGlyphH + 3.0f) * m_hudData.scale;
-            const float panelBottom =
-                14.0f + (static_cast<float>(m_hudData.lines.size()) + 1.6f) * lineH + 20.0f;
-            m_navOverlay.SetTopInsetPx(panelBottom + 8.0f);
+        // 路线 C：导航叠层画在调试面板之后；与调试面板解耦——面板默认收起（F1 展开），
+        // 叠层始终显示并贴顶居中（罗盘 top=20*s）；面板展开时用顶部留白把罗盘 / 横幅让到面板下方
+        if (m_demoUi) {
+            float topInset = 0.0f;
+            if (m_hudVisible) {
+                // 面板高度随行数变化，这里按 Hud::Build 的同一公式算
+                const float lineH = (BitmapFont::kGlyphH + 3.0f) * m_hudData.scale;
+                const float panelBottom =
+                    14.0f + (static_cast<float>(m_hudData.lines.size()) + 1.6f) * lineH + 20.0f;
+                topInset = panelBottom + 8.0f;
+            }
+            m_navOverlay.SetTopInsetPx(topInset);
             m_navOverlay.Build(m_navState, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()));
             m_navOverlay.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
@@ -660,9 +665,10 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     }
     const uint32_t propMeshes = m_props.ActiveMeshCount();
     const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
+    const uint32_t hudDc = m_hudVisible ? 1u : 0u;   // 调试面板收起（--demo-ui 默认）时 HUD 不提交绘制
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
-                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc + 1u +
-                             m_navOverlay.LastFrameDrawCalls();
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc +
+                             hudDc + m_navOverlay.LastFrameDrawCalls();
     std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
                   terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
                   vegTris, propTris, dcCount);

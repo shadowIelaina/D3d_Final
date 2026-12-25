@@ -16,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 
 也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；默认带 `--demo-ui` 开路线 C 导航叠层，`/plain` 走 M7 基线不带叠层，`/buildonly` 只编译，`/help` 看选项）。
 注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
 
-启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。
+启动后按 `F1` 开关左上角调试面板（`--demo-ui` 下默认收起，走正常游戏画面），面板里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall；导航叠层（罗盘/提示/横幅/海图）不受 F1 影响。
 日志在进程启动目录的 `island.log`（一键启动脚本下是 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时是 `bin\island.log`；共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
 
 ---

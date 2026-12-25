@@ -50,7 +50,8 @@ public:
     void Render(ID3D12GraphicsCommandList* list, UploadArena& arena, DescriptorHeap& srvHeap, uint32_t screenW,
                 uint32_t screenH);
 
-    // --demo-ui 顶部留白（像素）：调试面板可见时把罗盘 / 横幅让到面板下方，避免互相遮挡；0 = 贴顶默认 30*s
+    // --demo-ui 顶部留白（像素）：调试面板展开时把罗盘 / 横幅让到面板下方，避免互相遮挡；
+    // 0（或未调用）= 置顶默认 20*s（调试面板默认收起 → 罗盘贴着屏幕顶部居中）
     void SetTopInsetPx(float topInsetPx) { m_topInsetPx = topInsetPx; }
 
     // 上一帧实际提交的绘制统计（给 HUD 的 TRI / DC 行用；无内容时为 0）
@@ -107,7 +108,7 @@ private:
     void DemoInit();
     void RevealFogCircle(float wx, float wz, float radius);
 
-    float CompassTop(float s) const { return m_topInsetPx > 0.0f ? m_topInsetPx : 30.0f * s; }
+    float CompassTop(float s) const { return m_topInsetPx > 0.0f ? m_topInsetPx : 20.0f * s; }
 
     // GPU 侧
     ComPtr<ID3D12RootSignature> m_rootSignature;

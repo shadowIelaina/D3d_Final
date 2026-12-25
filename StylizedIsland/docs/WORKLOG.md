@@ -764,3 +764,10 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
   - 修复：括号块内 `echo ...(route C ...)...` 的 `(` 未转义导致 cmd 报 `... was unexpected at this time`，已去掉括号（批处理块内 echo 不要出现裸括号）。
 - 验证：`/help` exit 0；`/plain` 输出 `Starting ... M7 baseline view, no overlay demo...`；无参数输出 `Starting ... with --demo-ui ...`；Release 构建 exit 0。沙箱内 exe 仍 exit 5（起不了 D3D12 窗口），**界面待实机双击确认**。
 - 文档同步：`README.md` §3、`docs/STATUS.md`（怎么跑 + 路线 C 演示模式）、`docs/COLLABORATION.md`、`docs/DEMO_SCRIPT.md`。
+### 路线 C 界面「正常状态」：调试面板默认收起 + 罗盘贴顶居中（2026-12-25 10:18）
+
+- 用户截图反馈：`--demo-ui` 下左上角调试面板太大挡画面、罗盘被顶到屏幕中部 → 要收起来、导航放顶部居中置顶。
+- `Renderer`：`SetDemoUi(true)` 时默认 `m_hudVisible=false`（非 demo / `/plain` 仍默认展开 = M7 基线不变）；Pass 12 叠层渲染与面板显隐解耦——`if (m_demoUi)` 恒画叠层，`SetTopInsetPx(m_hudVisible ? panelBottom+8 : 0)`；调试面板展开时罗盘/横幅仍自动下移让位。HUD DC 按 `m_hudVisible` 计入（收起时不虚报 1 DC）。
+- `NavOverlay`：`CompassTop` 无留白时默认 `20*s`（原 `30*s`）→ 罗盘带贴屏幕顶部居中；HDG 行在带下、目标菱形/OBJ 标签随其 x、横幅顶 = 罗盘区底下 12*s；`m_topInsetPx=0` 注释同步。
+- 离线预览脚本 `si_nav_sim.py` 同步（播放帧不再画面板、`compass_top` 默认 20*s）并复看 1080p/720p：罗盘贴顶、横幅与 `[E]` 提示不重叠。
+- 验证：Release exit 0 无 warning。文档同步：STATUS（按键表 F1、路线 C 演示模式说明+表、已知问题 1e）、DEMO_SCRIPT（F1 行、流程表）、COLLABORATION、README §4 操作表。
