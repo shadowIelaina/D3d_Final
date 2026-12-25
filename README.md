@@ -66,7 +66,9 @@
 
 ```powershell
 # 一键（编译 Release + 启动）：直接双击仓库根目录的 一键启动StylizedIsland.bat
-# 只编译不启动：命令行执行 一键启动StylizedIsland.bat /buildonly
+#   默认带 --demo-ui，直接进入路线 C 的导航叠层演示（罗盘 / [E] 提示 / 事件横幅 / M 键海图 / 迷雾与图钉）
+# 只看 M7 基线（不带 --demo-ui）：一键启动StylizedIsland.bat /plain
+# 只编译不启动：一键启动StylizedIsland.bat /buildonly；查看全部选项：/help
 
 # 或者在 StylizedIsland/ 目录内单独操作：
 # 一键编译（Debug），自动把 dxcompiler.dll / dxil.dll 拷到 bin\，并同步 shaders\

@@ -20,12 +20,12 @@
 |---|---|
 | 构建 | `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release`（或根目录 `一键启动StylizedIsland.bat`），确认 `exit 0` |
 | 启动（完整体验） | `bin\StylizedIsland.exe`（默认关闭导航叠层 = M7 基线画面；A/B 路线集成后 `GameSession` 会自动填 `NavState` / 世界事件） |
-| 启动（**当前可跑**） | `bin\StylizedIsland.exe --demo-ui`（假位姿 / 假事件驱动路线 C 全部界面） |
+| 启动（**当前可跑**） | **双击根目录 `一键启动StylizedIsland.bat`**（默认带 `--demo-ui`，编译 Release 并启动），或 `bin\StylizedIsland.exe --demo-ui`（假位姿 / 假事件驱动路线 C 全部界面）；要回 M7 基线用 `一键启动StylizedIsland.bat /plain` |
 | 录制 | 1080p 窗口或全屏，OBS 60 fps；关掉其它全屏应用；事先按一次 `F1` 确认调试面板可见（演示性能数据时用） |
 | 音量 | 系统音量 50%；若日志出现 `音频占位：…` 可确认后端（`xaudio2` / `winmm` / 静默） |
 | 日志 | 运行目录下 `island.log`：`--demo-ui 已启用`、`导航叠层：--demo-ui 假数据源就绪`、`音频占位：…` |
 
-> **现在能跑的 3 分钟版**（A/B 未合入前）：`bin\StylizedIsland.exe --demo-ui`，按下表 §3 的「UI 段」走 3 分钟即可覆盖路线 C 全部交付物；§2 的 10~15 分钟完整流程在 A/B 路线合入后的 CP4 走。
+> **现在能跑的 3 分钟版**（A/B 未合入前）：双击 `一键启动StylizedIsland.bat`（默认 `--demo-ui`），按下表 §3 的「UI 段」走 3 分钟即可覆盖路线 C 全部交付物；§2 的 10~15 分钟完整流程在 A/B 路线合入后的 CP4 走。
 
 ---
 
@@ -50,7 +50,7 @@
 
 ## 3. `--demo-ui` 三分钟版（现在就能跑，覆盖路线 C 全部交付物）
 
-启动：`bin\StylizedIsland.exe --demo-ui`。演示假数据每 48 s 一轮：玩家沿半径 68 m 的圆环绕岛行走并揭示迷雾（半径 104 m），6 个地标（`DOCK` 初始已发现）、假船在码头旁、目标在岛心北 26 m。
+启动：双击根目录 `一键启动StylizedIsland.bat`（默认带 `--demo-ui`；等价于 `bin\StylizedIsland.exe --demo-ui`）。演示假数据每 48 s 一轮：玩家沿半径 68 m 的圆环绕岛行走并揭示迷雾（半径 104 m），6 个地标（`DOCK` 初始已发现）、假船在码头旁、目标在岛心北 26 m。
 
 | 时间 | 看什么 | 验收点 |
 |---|---|---|

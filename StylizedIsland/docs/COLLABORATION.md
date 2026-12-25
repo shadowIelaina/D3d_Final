@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release   # 
 powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 启动
 ```
 
-也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；加 `/buildonly` 只编译）。
+也可以直接双击仓库根目录的 `一键启动StylizedIsland.bat`（= 编译 Release + 启动；默认带 `--demo-ui` 开路线 C 导航叠层，`/plain` 走 M7 基线不带叠层，`/buildonly` 只编译，`/help` 看选项）。
 注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
 
 启动后按 `F1` 开关 HUD，HUD 里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall。

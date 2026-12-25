@@ -14,8 +14,9 @@
 ## 二、怎么跑
 
 ```powershell
-# 最省事：双击仓库根目录 一键启动StylizedIsland.bat（编译 Release 并启动）
-# 只编译：StylizedIsland 目录内
+# 最省事：双击仓库根目录 一键启动StylizedIsland.bat（编译 Release 并启动，默认带 --demo-ui → 直接看到路线 C 导航叠层）
+# 只想看 M7 基线（不带 --demo-ui）：命令行 一键启动StylizedIsland.bat /plain
+# 只编译：一键启动StylizedIsland.bat /buildonly，或在 StylizedIsland 目录内
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 ```
 
@@ -36,10 +37,12 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 
 > 太阳/时段/雾/风/水等环境参数在代码里固定（`Renderer::RecomputeSun` 与各着色器常量），运行时没有调参入口；HUD 只显示性能数据（含 `VRAM … MB` 显存读数）+ 相机操作与上述开关提示。启动参数 `--test-device-lost` 会在运行中自动重建 GPU 资源 3 次（演练用）。
 
-### 路线 C 演示模式（`--demo-ui`，默认关闭）
+### 路线 C 演示模式（`--demo-ui`，一键启动脚本默认开启）
 
 ```powershell
-bin\StylizedIsland.exe --demo-ui      # 假位姿/假事件驱动罗盘、提示、事件横幅、M 键海图
+一键启动StylizedIsland.bat             # 双击/命令行：编译 Release + 带 --demo-ui 启动（新内容）
+一键启动StylizedIsland.bat /plain      # 不带 --demo-ui，M7 基线画面（别名 /base /no-demo）
+bin\StylizedIsland.exe --demo-ui       # 绕过脚本直接启动（假位姿/假事件驱动罗盘、提示、事件横幅、M 键海图）
 ```
 
 | 键 | 作用 |

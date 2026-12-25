@@ -754,3 +754,13 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
    - 验证：Release **exit 0**、无 warning/error（首次编译漏 `#include <mmsystem.h>` 导致 `PlaySoundW/SND_*` 未声明，已补）。
 2. **C-07 `docs/DEMO_SCRIPT.md`**（初稿）：§0 三句话目标；§1 准备（构建/两种启动/录制/音量/日志检查点）；§2 **10~15 分钟完整流程**时间轴表（启动基线 → 环绕 → 步行 → 上船出航 → 靠岸下船 → 登山解谜 → 登顶 → 海图+图钉 → 换岛 → 收尾），每行“操作 / 画面与 UI 反馈（验收点）”，并给出 P0/P1 零容忍判定；§3 **`--demo-ui` 三分钟可跑版**（逐秒对照 48 s 周期里的横幅/提示/海图/图钉/缩放/右键删钉/Esc 分层/F1/F9，标注当前即可验证）；§4 性能与 VRAM 回填表（默认基线 / 叠层游玩 / 海图 1× / 海图 3×+3 钉 / F9 重建后首秒）与路线 C 待实测项（叠层帧时增量、VRAM 增量 < 2 MiB）；§5 异常排查（M 无反应、海图全黑、右键锁鼠标、无声、叠层压面板）。截图归档命名 `docs/screenshots/C_demo_*.png`（罗盘+横幅 / 提示 / 海图 / 放大+图钉 / 登顶 / 720p）。
 3. 文档同步：`STATUS.md` 路线 C 表 C-06 / C-07 状态、头部日期与本文件链接；WORKLOG 本条。**待实机**（与 C-01~C-05 同批复核）：`--demo-ui` 下听到 13 条占位音（或日志显示回退/静默属正常）、字幕与横幅同拍、`F9` 后音频不受影响（后端不重建）。
+### 一键启动默认开新内容（2026-12-25 10:12）
+
+- 需求：「先把新内容也能用一键启动开启」→ 路线 C 的 `--demo-ui` 导航叠层要能从根目录一键启动进入。
+- `一键启动StylizedIsland.bat` 重写参数解析（`shift` 循环，保持纯 ASCII + CRLF）：
+  - 无参数（双击）= 编译 Release + 带 `--demo-ui` 启动（直接看到罗盘 / `[E]` 提示 / 事件横幅 / `M` 海图 / 迷雾与图钉）；
+  - `/plain`（别名 `/base`、`/no-demo`）= 不带 `--demo-ui`，M7 基线画面；`/demo` / `/demo-ui` 显式开启（同默认）；
+  - `/buildonly` = 只编译；`/help`（别名 `-h`、`/?`）= 打印用法。
+  - 修复：括号块内 `echo ...(route C ...)...` 的 `(` 未转义导致 cmd 报 `... was unexpected at this time`，已去掉括号（批处理块内 echo 不要出现裸括号）。
+- 验证：`/help` exit 0；`/plain` 输出 `Starting ... M7 baseline view, no overlay demo...`；无参数输出 `Starting ... with --demo-ui ...`；Release 构建 exit 0。沙箱内 exe 仍 exit 5（起不了 D3D12 窗口），**界面待实机双击确认**。
+- 文档同步：`README.md` §3、`docs/STATUS.md`（怎么跑 + 路线 C 演示模式）、`docs/COLLABORATION.md`、`docs/DEMO_SCRIPT.md`。
