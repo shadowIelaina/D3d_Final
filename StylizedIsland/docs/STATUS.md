@@ -3,7 +3,7 @@
 > 给组员看的速览：现在做到哪、哪些已完成、哪些没做、怎么跑起来、已知问题。
 > 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
 
-最后更新：2026-12-25 10:10（M7 性能收口待实机演练；**M8+ 三条并行路线已开工：路线 C（导航与界面）C-01~C-05 代码完成、编译通过，待实机 `--demo-ui` 复核**；A/B 路线未开工）
+最后更新：2026-12-25 10:40（M7 性能收口待实机演练；**M8+ 三条并行路线已开工：路线 C（导航与界面）C-01~C-07 全部落地——界面代码编译通过、音频占位编译通过、`DEMO_SCRIPT.md` 初稿，待实机 `--demo-ui` 复核**；A/B 路线未开工）
 
 ---
 
@@ -80,10 +80,10 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | C-03 | 屏中下 `[E]` 交互提示（淡入淡出）+ 事件横幅队列（6 种 `EventType`、去重、限流、滑入淡出） | ✅ 代码完成（离线预览通过） |
 | C-04 | `M` 实时海图（底图 + 迷雾着色、地标/船/目标/玩家箭头、指北框、比例尺、侧栏信息、无数据占位） | ✅ 代码完成（离线预览通过） |
 | C-05 | 海图交互与状态（缩放 0.5~3×、拖动平移、放钉上限 8、右键删最近钉、方向键平移、切岛重置、Esc 分层） | ✅ 代码完成；**待实机复核** |
-| C-06 | `src/audio/Audio.*` 音效占位（事件 → 占位音效映射，无外部依赖、无音频设备时静默降级） | ⬜ 未开工 |
-| C-07 | `docs/DEMO_SCRIPT.md` 演示脚本（按键序列 + 时间轴 + 录屏分镜） | ⬜ 未开工 |
+| C-06 | `src/audio/Audio.*` 音效占位：XAudio2（`xaudio2.lib`，SDK 自带）优先 → `winmm` `PlaySound(SND_MEMORY\|SND_ASYNC)` 回退 → 静默；占位音色代码合成（22.05 kHz 单声道 PCM16，13 条），事件 → 音效映射（交互/登顶/收集/发现/存档/目标 + 开合图 + 上下船），不阻塞主循环 | ✅ 代码完成、Release 编译通过（xaudio2.lib / winmm.lib 由 `#pragma comment` 引入，未改 vcxproj 链接项）；**待实机听感确认** |
+| C-07 | `docs/DEMO_SCRIPT.md`：10~15 分钟完整演示流程（启动→看岛→上船→出航→下船→登山解谜→登顶→海图/图钉→换岛→收尾）、`--demo-ui` 三分钟可跑版、截图归档清单、性能/VRAM 回填表、异常排查 | ✅ 初稿；完整流程待 A/B 路线合入后 CP4 走通 |
 
-> 分支 `feat/c-01-navoverlay-shell`，提交 `7042a8a`（尚未推远端，沙箱无外网）。叠层接入点已按 `WORKSTREAMS.md` 每帧调用顺序预留：A 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。
+> 分支 `feat/c-01-navoverlay-shell`，提交 `7042a8a`（尚未推远端，沙箱无外网）。叠层接入点已按 `WORKSTREAMS.md` 每帧调用顺序预留：A 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。音效占位由 `Renderer::Frame` 4.1b 消费 `m_navEvents` + `mapOpen`/`onBoat` 跳变（A 只需照常把 `WorldEvent` 推进 `m_navEvents`）；演示脚本见 **`docs/DEMO_SCRIPT.md`**。
 
 ## 四、未完成（渲染/性能线 M0~M7 已收口，以下为玩法线 PLAN §9，均未开工）
 

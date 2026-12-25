@@ -92,6 +92,9 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_navState = NavState{};
     m_navEvents.clear();
 
+    // 路线 C-06：音效占位（无声卡 / 后端不可用时静默降级，不影响初始化结果）
+    m_audio.Init();
+
     CreateDeviceSide();
     CreateSwapChainSide();
 
@@ -228,6 +231,7 @@ void Renderer::DestroyDepthTarget() {
 }
 
 void Renderer::Shutdown() {
+    m_audio.Shutdown();   // 路线 C-06：停掉占位音并释放音频后端（先于 GPU 销毁，无依赖顺序要求）
     if (m_queue.Get()) m_queue.Flush();
     DestroySwapChainSide(false);
     m_uploader.Destroy();
@@ -354,6 +358,12 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_navOverlay.AdvanceDemo(m_navState, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
         m_navOverlay.UpdateInput(*ctx.input, m_navState, ctx.deltaSeconds);
     }
+
+    // 4.1b) 路线 C-06 音效占位：本帧世界事件 → 占位音效；地图开合 / 上下船状态跳变 → UI 音
+    //        （事件由 A / 假数据源写入 m_navEvents；Audio 自己记住上一次 mapOpen/onBoat，同值不重复触发）
+    for (const WorldEvent& e : m_navEvents) m_audio.PlayEvent(e);
+    m_audio.OnMapOpenChanged(m_navState.mapOpen);
+    m_audio.OnOnBoatChanged(m_navState.onBoat);
 
     // 4.2) 相机：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动轨道相机）；关图恢复
     if (!(m_demoUi && m_navState.mapOpen)) {

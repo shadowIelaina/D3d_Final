@@ -120,6 +120,7 @@
     <ClCompile Include="src\ui\BitmapFont.cpp" />
     <ClCompile Include="src\ui\Hud.cpp" />
     <ClCompile Include="src\ui\NavOverlay.cpp" />
+    <ClCompile Include="src\audio\Audio.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\D3D12Common.h" />
@@ -155,6 +156,7 @@
     <ClInclude Include="src\ui\BitmapFont.h" />
     <ClInclude Include="src\ui\Hud.h" />
     <ClInclude Include="src\ui\NavOverlay.h" />
+    <ClInclude Include="src\audio\Audio.h" />
     <ClInclude Include="src\gameplay\GameContract.h" />
   </ItemGroup>
   <ItemGroup>

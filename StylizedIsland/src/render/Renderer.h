@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/Audio.h"
 #include "core/CommandQueue.h"
 #include "core/D3D12Common.h"
 #include "core/DescriptorHeap.h"
@@ -147,6 +148,8 @@ private:
     NavState m_navState{};                // 每帧给 NavOverlay 的输入（A 填真实数据 / --demo-ui 由假数据源填）
     std::vector<WorldEvent> m_navEvents;  // 本帧世界事件（A 从 WorldRuntime::Events 转交 / 假数据源产生）
     bool m_demoUi = false;
+    // 路线 C-06：音效占位（XAudio2 → winmm → 静默；与 GPU 资源无关，设备重建不需要重建它）
+    Audio m_audio;
 
     // 场景
     Camera m_camera;
