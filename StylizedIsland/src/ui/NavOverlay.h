@@ -7,7 +7,8 @@
 //   C-03 屏中下交互提示 [E] XXX、屏外目标边缘箭头、事件横幅队列（2.6 s 渐隐，不遮挡调试面板）
 //   C-04 M 键实时海图：底图 / 玩家·船位朝向 / 地标 / 目标 / 指北 / 图例；滚轮缩放 0.5~3×、
 //        左键拖动或方向键平移、M/Esc 关闭；开图即冻结操控（由调用方读 mapOpen）
-//   C-05 迷雾叠加、左键放钉 / 右键删钉（上限 8）、发现状态、YOU ARE HERE / OBJECTIVE 标注
+//   C-05 迷雾叠加、左键放钉 / 右键删钉（上限 8）、发现状态（地标已发现标记 + 侧栏「收集 / 地标」进度）、
+//        YOU ARE HERE / OBJECTIVE 标注。收集数由 Collected 事件自计（契约暂无 collected 字段），按岛重置、单调不回退。
 //
 // 边界：只依赖 core / GameContract.h / shaders/NavMap.hlsl（新增）；不 include scene/world/gameplay 实现。
 // 每帧调用顺序（见 docs/WORKSTREAMS.md §4.4）：
@@ -155,6 +156,9 @@ private:
     float m_panX = 0.0f;   // 视野中心相对底图中心的世界 X 偏移（米）
     float m_panZ = 0.0f;   // 世界 Z 偏移（米；海图上 = 屏幕 Y）
     uint32_t m_pinIsland = 0;
+    // C-05 收集进度（无契约字段：由 Collected 事件 param 自计；切岛清零）
+    uint32_t m_collectIsland = 0;
+    uint32_t m_collectedCount = 0;
     bool m_pressValid = false;
     bool m_dragging = false;
     float m_pressX = 0.0f;

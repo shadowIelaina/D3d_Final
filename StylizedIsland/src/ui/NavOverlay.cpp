@@ -45,6 +45,7 @@ constexpr float kDemoWalkRadius   = 68.0f;    // 假玩家绕岛心的圆环半�
 constexpr float kDemoRevealRadius = 104.0f;   // 演示用探索揭示半径（绕环行走最远揭示到 68+104=172 m，岛岸外圈与远海留迷雾；正式规则由 B 的 RevealFog 负责）
 constexpr float kDemoCycle        = 48.0f;    // 假事件 / 假提示周期（秒）
 constexpr float kDemoEventLife    = 2.6f;     // 横幅时长：0.22 s 滑入 + 2.0 s 停留 + 0.38 s 淡出
+constexpr uint32_t kCollectedTotal = 8;       // 每岛收集总数（与横幅「收集 n / 8」一致；收集进度按 Collected 事件自计）
 
 // 文案全部来自 UiText.h（中文 UTF-8；新增字自动进字体图集）
 const char* kLandmarkTags[8] = {UiText::TagSummit, UiText::TagDock, UiText::TagLantern, UiText::TagBridge,
@@ -443,6 +444,9 @@ void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt) {
         m_panX = 0.0f;
         m_panZ = 0.0f;
         st.pinCount = 0;
+        // C-05：切岛同时清空本岛收集进度（新岛的 Collected 事件从 0 重新累计）
+        m_collectIsland = st.map->islandId;
+        m_collectedCount = 0;
         m_pressValid = false;
         m_dragging = false;
     }
@@ -599,6 +603,17 @@ void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint3
                 col = kColGold;
                 break;
             case EventType::Collected: {
+                // C-05 收集进度自计（契约 NavState 暂无 collected 字段）：param = 收集后的总数（>=1），
+                // 0 视为「+1」；同岛单调不回退（演示周期重放同一 param 不会把进度打回去）；事件所属岛变化则换岛清零。
+                const uint32_t island = e.islandId ? e.islandId : m_collectIsland;
+                if (island != 0 && island != m_collectIsland) {
+                    m_collectIsland = island;
+                    m_collectedCount = 0;
+                }
+                if (island == 0 || island == m_collectIsland) {
+                    const uint32_t next = e.param >= 1.0f ? static_cast<uint32_t>(e.param + 0.5f) : m_collectedCount + 1u;
+                    m_collectedCount = std::min(std::max(m_collectedCount, next), kCollectedTotal);
+                }
                 if (e.param >= 1.0f) {
                     std::snprintf(buf, sizeof(buf), UiText::BannerCollected, static_cast<int>(e.param + 0.5f));
                 } else {
@@ -1040,6 +1055,22 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
     y += 36.0f * s;
     std::snprintf(buf, sizeof(buf), UiText::ChartIslandRow, islandId, st.onBoat ? UiText::ChartSailing : UiText::ChartOnFoot);
     AddText(m_fg, x, y, 1.4f * s, kColTextDim, buf);
+    y += 22.0f * s;
+    // C-05 探索进度：收集（Collected 事件自计）/ 已发现地标（读当前岛地图数据）
+    {
+        uint32_t lmFound = 0, lmTotal = 0;
+        if (m && m->baseRGBA) {
+            lmTotal = std::min(m->landmarkCount, IslandMapData::kMaxLandmarks);
+            for (uint32_t i = 0; i < lmTotal; ++i) {
+                if (m->landmarks[i].discovered) ++lmFound;
+            }
+        }
+        std::snprintf(buf, sizeof(buf), UiText::ChartProgressCollect, m_collectedCount, kCollectedTotal);
+        AddText(m_fg, x, y, 1.4f * s, kColMint, buf);
+        const float wCollect = TextWidth(1.4f * s, buf);
+        std::snprintf(buf, sizeof(buf), UiText::ChartProgressLandmark, lmFound, lmTotal);
+        AddText(m_fg, x + wCollect + 28.0f * s, y, 1.4f * s, kColGold, buf);
+    }
     y += 22.0f * s;
     AddRect(m_fg, x, y, L.sw, 1.5f * s, kColEdgeSoft);
     y += 16.0f * s;

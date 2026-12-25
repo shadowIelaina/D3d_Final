@@ -90,6 +90,8 @@
     X(ChartSailing, "航行中")                                                                         \
     X(ChartOnFoot, "步行中")                                                                          \
     X(ChartZoomRow, "缩放  %.2fX    幅宽  %.0f 米")                                                   \
+    X(ChartProgressCollect, "收集  %u / %u")                                                          \
+    X(ChartProgressLandmark, "地标  %u / %u")                                                         \
     X(ChartObjective, "目标")                                                                         \
     X(ChartDistance, "距离  %5.0f 米")                                                                \
     X(ChartBearing, "方位  %03d  %s")                                                                 \
