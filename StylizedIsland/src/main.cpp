@@ -12,6 +12,8 @@
 #include "core/Timer.h"
 #include "core/Window.h"
 #include "render/Renderer.h"
+#include "scene/Terrain.h"
+#include "world/WorldRuntime.h"
 
 namespace {
 
@@ -43,6 +45,61 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDPIAware();
     si::LogInit();
     si::LogInfo("=== StylizedIsland 启动（M5）===");
+
+    // CP0（路线 B / B-01/B-02）：--dump-world 只做世界数据与海图自检，不建窗口、不建 GPU
+    if (std::wcsstr(GetCommandLineW(), L"--dump-world") != nullptr) {
+        // B-07：解析 --island N（默认 1），多岛原型验证
+        uint32_t islandId = 1;
+        {
+            const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--island");
+            if (p != nullptr) {
+                islandId = (uint32_t)std::wcstoul(p + 8, nullptr, 10);
+                if (islandId == 0) islandId = 1;
+            }
+        }
+
+        si::WorldRuntime world;
+        // 先加载岛 ini 拿 seed，再用该 seed 建 CPU 地形（多岛不同 seed → 不同地形）
+        const bool loadedIni = world.LoadIsland(islandId);
+        const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
+        si::Terrain terrain;
+        terrain.Generate(seed);
+        const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
+        bool routeOk = true;
+        if (ok) {
+            world.DumpWorld();
+
+            // B-05 自检：用 FindWalkableSpawn 扫描 dock 附近的干燥沙滩 spawn 候选
+            float sx = 0.0f, sz = 0.0f;
+            if (world.FindWalkableSpawn(sx, sz)) {
+                const si::SurfaceInfo s = world.QuerySurface(sx, sz);
+                si::LogInfo("B-05 沙滩 spawn 候选: (%.1f, %.1f)  height=%.2f  depth=%.2f（对照 ini spawn (%.1f, %.1f)）",
+                            sx, sz, s.height, s.depth, world.Desc().spawn.x, world.Desc().spawn.z);
+                // 校验 ini spawn 是否已被沙滩候选更新
+                const auto& d = world.Desc();
+                const bool matchesIni = (std::fabs(d.spawn.x - sx) < 1.0f && std::fabs(d.spawn.z - sz) < 1.0f);
+                si::LogInfo("B-05 ini spawn %s沙滩候选（差 < 1m）", matchesIni ? "已对齐" : "未对齐，需要手改 island_XX.ini");
+            } else {
+                si::LogWarn("B-05 未找到 dock 附近的干燥沙滩 spawn");
+            }
+
+            // B-06：--verify-route 关卡校验（若命令行带此开关）
+            if (std::wcsstr(GetCommandLineW(), L"--verify-route") != nullptr) {
+                routeOk = world.VerifyRoute();
+            }
+
+            // B-02 离线验收：把底图导出为 BMP（按岛 id 命名）
+            wchar_t baseName[32];
+            swprintf(baseName, 32, L"island_%02u", islandId);
+            const std::wstring dir = si::WorldRuntime::IslandPath(islandId).substr(0, si::WorldRuntime::IslandPath(islandId).find_last_of(L"\\/") + 1);
+            world.Baker().SavePreviewBmp(dir + baseName + std::wstring(L"_map.bmp"));
+            world.Baker().SaveLandMaskBmp(dir + baseName + std::wstring(L"_landmask.bmp"));   // 灰度陆掩码（白=陆）
+        }
+        const int code = (ok && routeOk) ? 0 : 1;
+        si::LogInfo("--dump-world 结束，code=%d", code);
+        si::LogShutdown();
+        return code;
+    }
 
     int exitCode = 0;
     try {

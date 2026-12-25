@@ -9,6 +9,7 @@ namespace si {
 
 class DescriptorHeap;
 class Uploader;
+struct StylePack;   // 前置声明（路线 B / B-04）
 
 class RampBaker {
 public:
@@ -19,11 +20,17 @@ public:
     void Create(ID3D12Device* device, Uploader& uploader, DescriptorHeap& srvHeap, uint32_t srvIndex);
     void Destroy();
 
+    // B-04：设置风格包并重建 LUT 像素（需重新 Create 才上传 GPU）；默认用 StylePack::Shrine()
+    // 注意：shrine 预设必须与原硬编码 BuildPixels 逐字节一致
+    void SetStyle(const StylePack& style);
+
     uint32_t SrvIndex() const { return m_srvIndex; }
     bool Valid() const { return m_texture != nullptr; }
 
 private:
-    static void BuildPixels(uint8_t* rgba);
+    void BuildPixels(uint8_t* rgba);
+
+    const StylePack* m_style = nullptr;   // 为空时回退硬编码 shrine（兼容旧路径）
 
     ComPtr<ID3D12Resource> m_texture;
     uint32_t m_srvIndex = 0;

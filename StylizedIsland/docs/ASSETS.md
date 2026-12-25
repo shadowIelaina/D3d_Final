@@ -88,3 +88,85 @@ glb ──tools/bake_props.py（纯 Python 标准库）──▶ assets/props.si
 python tools/bake_props.py            # 按 PROPS 清单重新烘焙 assets/props.siprop
 python tools/bake_props.py --list     # 检查清单里的源文件是否存在
 ```
+
+---
+
+## 岛屿与关卡数据怎么改（B-01 ~ B-08 路线 B 交付）
+
+> 本节给后续组员讲清：**要新增/修改一个岛、一条关卡路线、一套交互物，改哪个文件、怎么验证**。
+> 所有岛屿数据都是 **IN 文本文件**（`assets/islands/island_NN.ini`），改完不需要重新编译 C++。
+
+### 1. 文件布局
+
+```
+assets/islands/
+├── island_01.ini          # 首岛（日式神社 shrine）——M7 已上线，坐标实测贴过
+├── island_02.ini          # 岛 2（渔村 fishing_village）——B-07 原型，坐标手填待实测
+├── island_01_map.bmp     # 512×512 底图（R=陆掩码 / G=等高线 / B=高程 / A=深浅）
+├── island_01_landmask.bmp # 256 灰度陆掩码（白=陆黑=海）
+└── ...（每个岛一对）
+```
+
+### 2. ini 段说明
+
+| 段 | 作用 | 关键字段 |
+|---|---|---|
+| `[island]` | 岛元数据 | `id` / `name` / `style`（StylePack 名）/ `seed`（地形种子）/ `radius` / `world_size`（须 384，与 Terrain 对齐） |
+| `[route]` | 三个关键点 | `dock`（码头）/ `spawn`（出生点，B-05 自动扫）/ `summit`（山顶） |
+| `[landmark.NN]` | 海图图钉 | `id` / `kind`（torii/well/dock/bridge/boat/lighthouse/pier/shrine...）/ `pos` / `radius` |
+| `[interact.NN]` | B-06 交互物 | `id`（格式 `<岛id>_<kind>_<序号>`）/ `kind`（light/break/push）/ `pos` / `radius` / `requires`（前置交互物 id）/ `savepoint=1`（石灯=存档点） |
+
+**未知键只打 WARN 不崩**——手改时拼错变量名会在日志里看到警告，方便自查。
+
+### 3. 新增一个岛的标准流程（已验证 island_02 走通）
+
+```bash
+# 1) 复制 island_01.ini 改 id/name/seed/坐标
+copy assets\islands\island_01.ini assets\islands\island_03.ini
+
+# 2) 改完跑离线校验（不建窗口、不建 GPU）
+bin\StylizedIsland.exe --dump-world --island 3 --verify-route
+
+# 3) 工具自动：
+#    - 加载 ini / 烘焙地形高度场 / 生成 512² 海图 BMP
+#    - B-05 扫描 dock 附近干燥沙滩 spawn，打印候选坐标
+#    - B-06 模拟交互链（Locked→Available→Done）
+#    - B-08 全岛校验（见下表），FAIL 时打具体错误
+```
+
+### 4. `--verify-route` 校验项清单（B-08）
+
+| # | 校验项 | 失败示例 |
+|---|---|---|
+| 1 | id / seed / radius / world_size 非空且正 | `id 不能为 0` |
+| 2 | spawn / dock / summit 在岛域内（±192m） | `spawn 超出岛域` |
+| 3 | spawn / summit 在岛半径内 | `summit 落在岛半径外` |
+| 4 | 地标 pos 在岛域内 | `地标 torii_01 超出岛域` |
+| 5 | 地标像素在底图范围内 | `地标 0 像素超出底图范围` |
+| 6 | 海图覆盖完全包含岛域 | `海图覆盖范围未完全包含岛域` |
+| 7 | 交互物前置 id 存在 | `交互物 1_block_01 的前置 1_rock_01 不存在` |
+| 8 | 交互物 ≥3 种（light/break/push 齐全） | `交互物种类 < 3` |
+| 9 | 模拟交互产生事件链 | `模拟交互未产生任何事件` |
+| 10 | 至少一个 savepoint 石灯 | `缺少 savepoint=1 的石灯` |
+| 11 | **主路线 spawn→dock→summit 陆地覆盖率 ≥50%**（每 10m 抽查） | `路线段 dock→summit 陆地覆盖率 23% < 50%（路线断在水里）` |
+| 12 | **交互物在陆地上**（height ≥ 0.2m） | `交互物 2_rock_01 泡在水里（height=-0.5）` |
+| 13 | **地标半径不重叠** | `地标 pier_01 与 boat_02 距离 0m 过近` |
+
+**任何一条 FAIL 都返回 exitcode=1**，可直接接 CI / 脚本。
+
+### 5. 已发现的常见坑（B-08 实战记录）
+
+1. **改了 `assets/islands/*.ini` 但运行时读的是 `bin/assets/islands/*.ini`**——PostBuildEvent 编译时才 xcopy；手改源 ini 后要么重新编译，要么手动 Copy-Item 到 bin。
+2. **dock 和 boat 地标别写同一点**——船在水里、码头在岸上，距离至少差 5~8m，否则地标半径重叠 FAIL。
+3. **spawn 不要手写**——B-05 会自动扫 dock 附近干燥沙滩（height ∈ [0.2, 1.5m]），跑一次 `--dump-world` 看日志里的候选坐标抄回 ini 即可。
+4. **风格 `style=fishing_village` / `snow_hotspring` 目前是 shrine 副本**——B-04 StylePack 已留接口，但具体配色数值等 CP3 调；渲染时暂时还是按 shrine 出图。
+
+### 6. 工具链一览
+
+| 工具 | 用途 |
+|---|---|
+| `bin\StylizedIsland.exe --dump-world --island N` | 离线数据自检（不建 GPU） |
+| `bin\StylizedIsland.exe --dump-world --island N --verify-route` | 加跑全岛关卡校验 |
+| `tools/python/python.exe tools/bmp2png.py <bmp>` | BMP 海图转 PNG 肉眼对比（8-bit 灰度 / 24-bit 真彩都支持） |
+| `tools/python/python.exe tools/bake_props.py` | 重烘 props.siprop（**--out 绝不能覆盖已有 siprop，除非素材齐全**） |
+| `tools/restore_siprop.py` | 万一 siprop 被覆盖，从 .git 对象库恢复（无命令行 git 时用） |

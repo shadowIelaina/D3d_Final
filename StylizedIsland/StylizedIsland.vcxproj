@@ -108,6 +108,12 @@
     <ClCompile Include="src\scene\Terrain.cpp" />
     <ClCompile Include="src\scene\Vegetation.cpp" />
     <ClCompile Include="src\scene\Props.cpp" />
+    <ClCompile Include="src\world\IniDoc.cpp" />
+    <ClCompile Include="src\world\IslandDesc.cpp" />
+    <ClCompile Include="src\world\WorldRuntime.cpp" />
+    <ClCompile Include="src\world\MapBaker.cpp" />
+    <ClCompile Include="src\world\StylePack.cpp" />
+    <ClCompile Include="src\world\Interactable.cpp" />
     <ClCompile Include="src\shading\RampBaker.cpp" />
     <ClCompile Include="src\passes\ShadowPass.cpp" />
     <ClCompile Include="src\passes\SkyPass.cpp" />
@@ -144,6 +150,13 @@
     <ClInclude Include="src\scene\Terrain.h" />
     <ClInclude Include="src\scene\Vegetation.h" />
     <ClInclude Include="src\scene\Props.h" />
+    <ClInclude Include="src\gameplay\GameContract.h" />
+    <ClInclude Include="src\world\IniDoc.h" />
+    <ClInclude Include="src\world\IslandDesc.h" />
+    <ClInclude Include="src\world\WorldRuntime.h" />
+    <ClInclude Include="src\world\MapBaker.h" />
+    <ClInclude Include="src\world\StylePack.h" />
+    <ClInclude Include="src\world\Interactable.h" />
     <ClInclude Include="src\shading\RampBaker.h" />
     <ClInclude Include="src\passes\ShadowPass.h" />
     <ClInclude Include="src\passes\SkyPass.h" />
