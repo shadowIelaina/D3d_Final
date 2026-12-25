@@ -6,6 +6,7 @@
 //          → TAA(Halton 抖动+重投影+邻域 clamp) → SSAO(半分辨率)
 //          → Bloom(4 级金字塔，读 TAA 结果) → 合成 + ACES 色调映射 → HUD
 #include <string>
+#include <vector>
 
 #include "core/CommandQueue.h"
 #include "core/D3D12Common.h"
@@ -31,6 +32,7 @@
 #include "scene/Vegetation.h"
 #include "shading/RampBaker.h"
 #include "ui/Hud.h"
+#include "ui/NavOverlay.h"
 
 namespace si {
 
@@ -78,6 +80,18 @@ public:
         m_taaHistoryValid = false;   // 重新开启时丢掉旧历史，避免残影
     }
     bool TaaEnabled() const { return m_taaEnabled; }
+
+    // 路线 C（导航叠层）数据源开关：--demo-ui 时由 NavOverlay 自产假位姿/假事件驱动罗盘/提示/海图；
+    // 关闭时（默认）不调用叠层、画面与 M7 完全一致（真实位姿/事件由 A 在 GameSession 落地后填入 m_navState）
+    void SetDemoUi(bool on) { m_demoUi = on; }
+    bool DemoUi() const { return m_demoUi; }
+    // Esc 分层返回：海图打开时先关图并返回 true（不退出游戏）；否则返回 false（主循环退出）
+    // [A 接线点] main.cpp 里：if (input.WasPressed(VK_ESCAPE) && !renderer.HandleBack()) window.RequestQuit();
+    bool HandleBack();
+
+    // 路线 C：海图打开时要求自由光标（main.cpp 每帧 window.SetCaptureEnabled(!renderer.WantsFreeCursor())），
+    // 否则右键（海图里是"删除最近图钉"）会被相机捕获成鼠标锁定、坐标被强制居中
+    bool WantsFreeCursor() const { return m_demoUi && m_navState.mapOpen; }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -128,6 +142,11 @@ private:
     Uploader m_uploader;
     GpuProfiler m_profiler;
     Hud m_hud;
+    // 路线 C：导航叠层（罗盘 / 提示 / 海图 / 迷雾）。随 Renderer 一起创建与设备重建销毁
+    NavOverlay m_navOverlay;
+    NavState m_navState{};                // 每帧给 NavOverlay 的输入（A 填真实数据 / --demo-ui 由假数据源填）
+    std::vector<WorldEvent> m_navEvents;  // 本帧世界事件（A 从 WorldRuntime::Events 转交 / 假数据源产生）
+    bool m_demoUi = false;
 
     // 场景
     Camera m_camera;

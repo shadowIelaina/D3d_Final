@@ -48,6 +48,9 @@ public:
     uint32_t VertexCount() const { return static_cast<uint32_t>(m_vertices.size()); }
     bool HasContent() const { return !m_vertices.empty(); }
 
+    // 导出字体图集 SRV 索引（路线 C：NavOverlay 复用同一张字体图集，不再另建）
+    uint32_t FontSrvIndex() const { return m_fontSrvIndex; }
+
 private:
     struct Vertex {
         float pos[2];

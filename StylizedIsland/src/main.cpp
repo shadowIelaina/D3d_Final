@@ -52,7 +52,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
 
         si::Renderer renderer;
+        // 路线 C：--demo-ui 假数据模式（罗盘 / 提示 / 事件横幅 / M 键海图；默认关闭、画面与 M7 一致）
+        const bool demoUi = std::wcsstr(GetCommandLineW(), L"--demo-ui") != nullptr;
+        renderer.SetDemoUi(demoUi);
         renderer.Init(window.Handle(), window.ClientWidth(), window.ClientHeight());
+        if (demoUi) si::LogInfo("路线 C：--demo-ui 已启用（假位姿 / 假事件驱动导航叠层；M 开关海图，Esc 关图）");
 
         si::Timer timer;
         timer.Start();
@@ -72,7 +76,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             input.NewFrame();
 
             // ── 全局热键 ──
-            if (input.WasPressed(VK_ESCAPE)) window.RequestQuit();
+            // Esc 分层：海图打开时先关图（HandleBack 返回 true 不退出），否则退出游戏
+            if (input.WasPressed(VK_ESCAPE) && !renderer.HandleBack()) window.RequestQuit();
             if (input.WasPressed(VK_F1)) renderer.ToggleHud();
             if (input.WasPressed('V')) renderer.ToggleVsync();
             if (input.WasPressed('O')) renderer.ToggleOutline();
@@ -104,6 +109,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 ctx.deltaSeconds = static_cast<float>(timer.DeltaSeconds());
                 ctx.input = &input;
                 renderer.Frame(ctx);
+                // 路线 C：开图期间关闭相机右键捕获，保证海图内右键删钉/左键点击拿到的是真实光标坐标
+                window.SetCaptureEnabled(!renderer.WantsFreeCursor());
             } catch (const si::DeviceLostError& e) {
                 si::LogWarn("设备丢失: %s，尝试恢复", e.what());
                 renderer.HandleDeviceLost();
