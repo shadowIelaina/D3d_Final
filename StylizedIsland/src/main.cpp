@@ -17,6 +17,33 @@
 
 namespace {
 
+// 解析 M8+ 启动开关（A-01）：--demo-nav / --demo-ui / --island=N / --style=N / --start=boat
+// 未带这些参数时全部走默认值，画面与 M7 一致。
+si::GameLaunchConfig ParseLaunchConfig() {
+    si::GameLaunchConfig cfg;
+    const std::wstring cmd = GetCommandLineW();
+    auto has = [&](const wchar_t* flag) { return cmd.find(flag) != std::wstring::npos; };
+
+    if (has(L"--demo-nav")) cfg.demoNav = true;
+    if (has(L"--demo-ui")) cfg.demoUi = true;
+    if (has(L"--start=boat")) cfg.startOnBoat = true;
+
+    // --island=N / --style=N：取 N（简单宽字符解析，不引命令行库）
+    auto parseIntAfter = [&](const wchar_t* flag) -> int {
+        const size_t pos = cmd.find(flag);
+        if (pos == std::wstring::npos) return -1;
+        const wchar_t* p = cmd.c_str() + pos + wcslen(flag);
+        int v = 0;
+        while (*p >= L'0' && *p <= L'9') { v = v * 10 + (*p - L'0'); ++p; }
+        return v;
+    };
+    const int island = parseIntAfter(L"--island=");
+    if (island >= 1) cfg.island = island;
+    const int style = parseIntAfter(L"--style=");
+    if (style >= 0) cfg.style = style;
+    return cfg;
+}
+
 // QPC 计时器：只用于测量 CPU 帧提交耗时
 struct Stopwatch {
     LARGE_INTEGER freq{};
@@ -112,6 +139,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         // 路线 C：--demo-ui 假数据模式（罗盘 / 提示 / 事件横幅 / M 键海图；默认关闭、画面与 M7 一致）
         const bool demoUi = std::wcsstr(GetCommandLineW(), L"--demo-ui") != nullptr;
         renderer.SetDemoUi(demoUi);
+        // A-01：注入 M8+ 启动开关（默认值下画面与 M7 一致）
+        renderer.SetLaunchConfig(ParseLaunchConfig());
         renderer.Init(window.Handle(), window.ClientWidth(), window.ClientHeight());
         if (demoUi) si::LogInfo("路线 C：--demo-ui 已启用（假位姿 / 假事件驱动导航叠层；M 开关海图，Esc 关图）");
 

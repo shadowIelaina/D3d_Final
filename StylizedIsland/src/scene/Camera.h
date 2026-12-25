@@ -1,5 +1,6 @@
 #pragma once
-// 相机：默认斜俯视 45° 全景；支持键盘环绕平移、鼠标拖拽旋转、滚轮推拉。
+// 相机：默认斜俯视 45° 全景（Orbit）；支持键盘环绕平移、鼠标拖拽旋转、滚轮推拉。
+// A-03 新增 Follow 模式：跟随一个动态目标点（假位姿/后续角色/船），RMB 环绕、滚轮推拉、松手 1.2 s 回正。
 // 约定 LH（左手坐标系），矩阵行主序，与 HLSL 的 row_major + mul(v, M) 一致。
 #include <DirectXMath.h>
 
@@ -9,10 +10,31 @@ class Input;
 
 class Camera {
 public:
+    enum class Mode : uint8_t { Orbit = 0, Follow = 1 };
+
     void Reset();
 
     // 每帧调用：处理输入并更新内部状态
     void Update(const Input& input, float deltaSeconds, float aspect);
+
+    // A-03：Follow 模式下每帧外部注入目标点（世界坐标）
+    void SetFollowTarget(const DirectX::XMFLOAT3& worldPos) { m_followTarget = worldPos; }
+    // A-03 航行拉远：外部注入"当前目标朝向 yaw"（角色/船 yaw），用于松手回正到目标背后
+    void SetFollowHeading(float worldYaw) { m_headingYaw = worldYaw; }
+    // A-03 航行拉远：true = 航行模式（拉远 + 高俯视），false = 步行模式
+    void SetFollowBoating(bool boating) {
+        // boating 状态切换时，强制重新初始化 Follow 距离/pitch/yaw（不依赖 SetMode）
+        if (m_boating != boating) {
+            m_boating = boating;
+            if (m_mode == Mode::Follow) {
+                m_followPitch = boating ? 0.30f : 0.27f;
+                m_followDistance = boating ? 15.0f : 6.0f;
+                m_followYaw = m_headingYaw + 3.14159265f;  // 直接对准目标背后
+            }
+        }
+    }
+    void SetMode(Mode mode);
+    Mode GetMode() const { return m_mode; }
 
     DirectX::XMMATRIX View() const;
     DirectX::XMMATRIX Proj() const;          // 含 TAA 亚像素抖动
@@ -32,10 +54,15 @@ public:
     float Distance() const { return m_distance; }
     float Yaw() const { return m_yaw; }
     float Pitch() const { return m_pitch; }
+    // 调试 getter
+    bool Boating() const { return m_boating; }
+    float HeadingYaw() const { return m_headingYaw; }
     const DirectX::XMFLOAT3& Target() const { return m_target; }
 
 private:
     DirectX::XMFLOAT3 EyePosition() const;
+    void UpdateOrbit(const Input& input, float deltaSeconds);
+    void UpdateFollow(const Input& input, float deltaSeconds);
 
     DirectX::XMFLOAT3 m_target{0.0f, 8.0f, 0.0f};
     float m_yaw = 0.62f;
@@ -53,6 +80,17 @@ private:
     bool m_dragging = false;
     float m_lastMouseX = 0.0f;
     float m_lastMouseY = 0.0f;
+
+    // ── A-03 Follow 模式状态 ──
+    Mode m_mode = Mode::Orbit;
+    DirectX::XMFLOAT3 m_followTarget{0.0f, 1.6f, 0.0f};  // 假位姿点（身高 1.6 m）
+    float m_followYaw = 0.0f;       // 跟随用的环绕角（独立于 Orbit 的 m_yaw）
+    float m_followPitch = 0.35f;    // 跟随俯仰（略高于 Orbit）
+    float m_followDistance = 8.0f;   // 跟随吊臂长度
+    float m_returnTimer = 0.0f;     // 松手后距上次 RMB 的时间（>1.2 s 回正）
+    bool m_wasRMBHeld = false;
+    float m_headingYaw = 0.0f;      // 目标朝向 yaw（角色/船），回正目标
+    bool m_boating = false;         // 航行模式标志（拉远 + 高俯视）
 };
 
 }  // namespace si

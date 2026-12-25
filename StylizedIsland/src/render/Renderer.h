@@ -35,9 +35,20 @@
 #include "ui/Hud.h"
 #include "ui/NavOverlay.h"
 
+#include "gameplay/GameSession.h"  // A-01：GameSession 空壳（成员值类型，需完整定义）
+
 namespace si {
 
 class Input;
+
+// M8+ 启动开关（A-01 预留；main.cpp 解析命令行后注入）
+struct GameLaunchConfig {
+    bool demoNav = false;    // --demo-nav：假位姿驱动 Follow 相机（A-03）
+    bool demoUi = false;     // --demo-ui：C 用假数据画导航层
+    int island = 1;          // --island=N：目标岛 id（A-08 接线）
+    int style = 0;          // --style=N：风格包索引（B-04 / A-08 接线）
+    bool startOnBoat = false;// --start=boat：出生在船上（A-07 接线）
+};
 
 // 每帧由主循环填充
 struct FrameContext {
@@ -61,10 +72,21 @@ public:
     // 每帧调用
     void Frame(const FrameContext& ctx);
 
+    // M8+ 启动开关注入（A-01；默认仍走 Orbit，画面与 M7 一致）
+    void SetLaunchConfig(const GameLaunchConfig& cfg) { m_launch = cfg; }
+
     // 设备丢失：重建全部 GPU 侧对象（CPU 侧地形数据 / 着色器编译器保留）
     void HandleDeviceLost();
     // M7 演练：直接走与真实设备丢失相同的 GPU 重建路径（不依赖真的把设备弄丢）；F9 / --test-device-lost 调用
     void DrillDeviceLost();
+
+    // ── M8+ 预留调用点（A-01 空壳声明，当前不生效） ──
+    // 后续 CP 由 A 在 main.cpp/Frame 内接线：
+    //   GameSession m_game;            // 玩法状态机（A-04/A-05/A-07）
+    //   WorldRuntime* m_world = null;  // B 的世界数据（B-01/B-07）
+    //   NavOverlay* m_navOverlay = null;// C 的导航层（C-01）
+    //   void ActivateIsland(uint32_t id);  // A-08 多岛切换
+    const GameLaunchConfig& LaunchConfig() const { return m_launch; }
 
     void ToggleHud() { m_hudVisible = !m_hudVisible; }
     bool HudVisible() const { return m_hudVisible; }
@@ -190,6 +212,12 @@ private:
     DirectX::XMFLOAT4 m_skyTop{0.16f, 0.52f, 0.92f, 1.0f};
     DirectX::XMFLOAT4 m_skyHorizon{0.72f, 0.90f, 0.98f, 1.0f};
     DirectX::XMFLOAT4 m_ambientTint{0.40f, 0.47f, 0.72f, 0.6f};
+
+    // M8+ 启动开关（A-01 预留；默认仍走 Orbit）
+    GameLaunchConfig m_launch{};
+
+    // 玩法状态机空壳（A-01；后续 A-04/A-05/A-07 在此接角色/船/上下船）
+    GameSession m_gameSession;
 
     // CPU 侧对象（设备丢失后仍可复用）
     ShaderCompiler m_compiler;

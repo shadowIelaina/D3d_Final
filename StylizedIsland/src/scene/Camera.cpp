@@ -14,13 +14,35 @@ constexpr float kMinPitch = 0.06f;   // 贴近水平
 constexpr float kMaxPitch = 1.50f;   // 近乎垂直俯视
 constexpr float kMinDistance = 45.0f;
 constexpr float kMaxDistance = 1400.0f;
+constexpr float kFollowReturnDelay = 1.2f;  // 松手 1.2 s 后回正到目标朝向
+constexpr float kFollowMinDistance = 3.0f;
+constexpr float kFollowMaxDistance = 20.0f;
 }  // namespace
 
 void Camera::Reset() {
-    m_target = XMFLOAT3(0.0f, 8.0f, 0.0f);
+    // A-07：R 重置视角 = 场景上方俯视角（岛心正上方高俯视，整岛尽收眼底）
+    m_target = XMFLOAT3(0.0f, 0.0f, 0.0f);
     m_yaw = 0.62f;
-    m_pitch = 0.27f;      // ≈ 15.5°：地平线上方露出天空带（云穹与云团可见）
-    m_distance = 400.0f;
+    m_pitch = 1.25f;      // ≈ 71.6°：近顶视俯瞰
+    m_distance = 420.0f;
+}
+
+void Camera::SetMode(Mode mode) {
+    if (m_mode == mode) return;
+    m_mode = mode;
+    if (mode == Mode::Follow) {
+        // 切到 Follow：航行模式直接对准船尾背后（headingYaw + 180°），不渐变避免停错角度；
+        // 步行模式从当前 Orbit yaw 渐变，避免跳变。
+        if (m_boating) {
+            m_followYaw = m_headingYaw + 3.14159265f;
+        } else {
+            m_followYaw = m_yaw;
+        }
+        m_followPitch = m_boating ? 0.30f : 0.27f;  // 航行 ≈17° 平视船头航线；步行 ≈15°
+        m_followDistance = m_boating ? 15.0f : 6.0f; // 航行拉远看船头；步行贴身
+        m_returnTimer = kFollowReturnDelay;  // 不立即回正
+        m_wasRMBHeld = false;
+    }
 }
 
 XMFLOAT3 Camera::EyePosition() const {
@@ -33,7 +55,14 @@ XMFLOAT3 Camera::EyePosition() const {
 
 void Camera::Update(const Input& input, float deltaSeconds, float aspect) {
     m_aspect = std::max(aspect, 0.05f);
+    if (m_mode == Mode::Follow) {
+        UpdateFollow(input, deltaSeconds);
+    } else {
+        UpdateOrbit(input, deltaSeconds);
+    }
+}
 
+void Camera::UpdateOrbit(const Input& input, float deltaSeconds) {
     // ── 旋转：左键拖拽（绝对坐标差分）或右键捕获（增量） ──
     float dx = 0.0f;
     float dy = 0.0f;
@@ -85,6 +114,58 @@ void Camera::Update(const Input& input, float deltaSeconds, float aspect) {
     if (input.IsDown('Q')) m_target.y -= step;
 
     if (input.WasPressed('R')) Reset();
+}
+
+void Camera::UpdateFollow(const Input& input, float deltaSeconds) {
+    // ── RMB 环绕（增量） ──
+    const bool rmbHeld = input.MouseDown(1);
+    if (rmbHeld) {
+        float dx = std::clamp(input.MouseDeltaX(), -80.0f, 80.0f);
+        float dy = std::clamp(input.MouseDeltaY(), -80.0f, 80.0f);
+        m_followYaw -= dx * 0.0055f;
+        m_followPitch = std::clamp(m_followPitch + dy * 0.0045f, kMinPitch, kMaxPitch);
+        m_returnTimer = 0.0f;  // 按住时不回正
+    } else {
+        m_returnTimer += deltaSeconds;
+
+        // 风之杖标准：相机刚性跟随目标（船）背后。
+        // EyePosition：eye = target + dist*(cos(pitch)*sin(m_yaw), sin(pitch), cos(pitch)*cos(m_yaw))
+        // 相机要在船尾背后（-forward 方向）→ m_yaw = headingYaw + π。
+        // 注：模型本地船头轴为 +X（实测两次对拍确认，与 ±Z 相差 90°），
+        //     渲染时由 BOAT_MODEL_YAW_OFFSET 校正，headingYaw 始终表示"船头世界朝向"。
+        const float targetYaw = m_headingYaw + 3.14159265f;
+        float delta = targetYaw - m_followYaw;
+        while (delta > 3.14159265f) delta -= 6.2831853f;
+        while (delta < -3.14159265f) delta += 6.2831853f;
+
+        if (m_boating) {
+            m_followYaw += delta * std::min(deltaSeconds * 8.0f, 1.0f);
+        } else {
+            if (m_returnTimer >= kFollowReturnDelay) {
+                m_followYaw += delta * std::min(deltaSeconds * 4.0f, 1.0f);
+            }
+        }
+    }
+    m_wasRMBHeld = rmbHeld;
+
+    // ── 滚轮推拉 ──
+    const float wheel = input.Wheel();
+    if (wheel != 0.0f) {
+        m_followDistance = std::clamp(m_followDistance * std::exp(-wheel * 0.13f),
+                                      kFollowMinDistance, kFollowMaxDistance);
+    }
+
+    // ── 航行/步行切换时平滑过渡到预设距离与俯视角 ──
+    const float desiredPitch = m_boating ? 0.30f : 0.27f;  // 航行 ≈17°；步行 ≈15°
+    const float desiredDist  = m_boating ? 15.0f : 6.0f;
+    m_followPitch += (desiredPitch - m_followPitch) * std::min(deltaSeconds * 3.0f, 1.0f);
+    m_followDistance += (desiredDist - m_followDistance) * std::min(deltaSeconds * 3.0f, 1.0f);
+
+    // ── 把 follow 状态同步到 Orbit 状态（EyePosition 用 m_yaw/m_pitch/m_distance/m_target） ──
+    m_target = m_followTarget;
+    m_yaw = m_followYaw;
+    m_pitch = m_followPitch;
+    m_distance = m_followDistance;
 }
 
 XMMATRIX Camera::View() const {
