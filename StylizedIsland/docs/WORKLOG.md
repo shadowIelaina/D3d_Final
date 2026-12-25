@@ -781,3 +781,13 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
   （相机 WASD / 右键拖动走的是 `IsDown` 与 delta，所以一直正常，问题才没被早发现）。
 - 修复：主循环改为 `for (;;) { input.NewFrame(); if (!window.PumpMessages()) break; ... }` —— 先清边沿，再派发消息，本帧逻辑读到的事件才不会被清掉。`continue` 路径（最小化 / 设备丢失）同样回到循环头重新 NewFrame + Pump。
 - 验证：Release 构建 exit 0 无 warning；沙箱无法起窗，**按键行为待用户实机复测**（M 开/关图、图内滚轮/左键/右键/方向键、Esc 关图再退出、F1 展开调试面板）。
+### 实机确认：`--demo-ui` 罗盘/`M` 键海图正常 + 路线 C 剩余项盘点（2026-12-25 10:25）
+
+- 用户实机：`M` 可正常开图（截图归档 `docs/screenshots/C_demo_map_1080p.png`，1080p：`SEA CHART / SHRINE ISLE`、迷雾圆、6 地标、`YOU ARE HERE` / `OBJECTIVE`、`BOAT`、侧栏读数、100 M 比例尺）。
+- 对照 `WORKSTREAMS.md` §3.4/§3.5 盘点 C-01~C-07 剩余：
+  1. C-03「目标在屏外时屏幕边缘箭头」未做 —— 契约 `NavState` 目前没有目标屏幕坐标 / 相机视角字段，只有 `objectiveX/Z/Dist/Bearing`，罗盘 `OBJ` 菱形已覆盖方位；要做需 A 追加字段（RFC）或在联调时由 Renderer 传 view-proj。
+  2. C-05「收集状态」海图未展示 —— 仅横幅 `COLLECTED n / 8`；`NavState`/`IslandMapData` 无 collected 字段，同样需要契约追加（或在 C 侧按 `Collected` 事件自计）。
+  3. C-07 截图归档只起了第一张（`C_demo_map_1080p.png`），还需罗盘+横幅 / 提示 / 海图 3×+图钉 / 登顶横幅；`PERFORMANCE.md` UI 帧时与 VRAM 增量待按 F1 实测回填；2560×1440 档未验。
+  4. 待实机逐项复核：海图滚轮 0.5~3× / 左键放钉 / 拖动平移 / 右键删最近钉 / 方向键平移 / 8 上限 / `Esc` 分层 / `F9` 重建后底图+迷雾恢复 / `O/B/N/T` 开关 / 音频占位听感。
+  5. 协作：分支 `feat/c-01-navoverlay-shell` 6 个提交未推远端；Draft PR、C-01~C-07 issues、`GameContract.h` 三方评审冻结（CP0）未做（需用户本机操作 / A 参与）。
+- STATUS 路线 C 表与「最后更新」同步（C-03/C-04/C-05 状态更新）。
