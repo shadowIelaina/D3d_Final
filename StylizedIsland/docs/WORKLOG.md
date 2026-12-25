@@ -694,3 +694,14 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 ### 下一步（M8+）
 渲染 / 性能线 M0~M7 收尾后，按 `PLAN.md` §9 进入玩法：M8 玩法骨架（角色 + 风之杖 HD 式跟拍相机 + 行走碰撞）。
+
+### M8+ 三条并行工作路线与 GitHub 协作协议（规划，2026-12-25）
+
+按三人并行推进 M8~M13，新增 **`docs/WORKSTREAMS.md`**（只规划，不改代码）。要点：
+
+- **路线划分**：**A 操控与相机内核（我 / 主线 + 集成 owner）**＝ `GameSession`、Follow 相机、角色控制器、船驾驶与航迹、上下船状态机、多岛切换接线、`Renderer` 与全部 `.hlsl` / 共享常量；**B 世界与关卡内容（组员 A）**＝ `src/world/`、`src/scene/*`、`RampBaker`、`assets/islands`、`props.siprop`（`hero` 占位模型、`boat` 移出静态摆放）、首岛「海→山」路线与交互物、3 岛 3 风格、海图底图烘焙 `MapBaker`；**C 导航与界面（组员 B）**＝ `src/ui/NavOverlay.*`（罗盘 / 交互提示 / 事件横幅 / `M` 实时海图 / 迷雾与图钉）、`src/audio/Audio.*` 音效占位、`docs/DEMO_SCRIPT.md`。
+- **契约**：`src/gameplay/GameContract.h`（A 所有、CP0 冻结，三方只读）——坐标系约定（LH、Y 上、北=-Z、`yaw→forward=(sin,0,cos)`、`BearingFromDir`）、共享阈值（行走/坡度/台阶/涉水/吃水/交互半径）、`PlayerPose/BoatPose`、`SurfaceInfo/InteractInfo`、`WorldEvent`、`IslandMapData`（512² 底图 + 256² 迷雾 + 地标）、`NavState`（A 每帧填、C 消费并回写地图 UI 状态）；每帧固定调用顺序（A 调 `NavOverlay::UpdateInput` → 角色/船 → `WorldRuntime::Update` → 相机 → HUD 末尾 `NavOverlay::Build/Render`）；键位表（Follow 步行/航行、海图打开冻结操控、Orbit 保留 M7 全部旧键位保证可复现展示截图）。
+- **文件边界**：A 拥有 core/render/passes/Camera/shaders/main/gameplay；B 拥有 world/scene(Terrain|Vegetation|Props)/shading/assets/tools；C 拥有 ui/audio；`vcxproj` 各路线只追加条目、合并由 A 取并集；跨路线改动走 handoff issue（owner 先落 main）；契约变更走 `contract` RFC（三方 LGTM、只增不改序）。
+- **CP 检查点**：CP0 契约+脚手架（2~3 天，tag `cp0-base`）→ CP1 骨架可见（首岛海图 + 罗盘 + Follow 相机最小）→ CP2 M8 可达（行走 + 交互提示 + 实时海图位姿）→ CP3 M9/M10 主流程 + 三岛三风格 → CP4 M11~M13 收口（音效占位、演示脚本、性能复测）；每 CP 合入顺序固定 **B → A → C → docs**，由 A 打 tag。
+- **GitHub 协作**：main 保护 + 仅 Squash；分支 `<type>/<路线>-<issue>-<slug>`；issue 模板与 PR 模板已加入 `.github/`（PR 必填验收证据、共享文件、回滚）；单 PR ≤ 600 行；评审矩阵（B 的 PR 由 A 审、A 的 PR 由 B/C 审、C 的 PR 由 A/B 审；触碰契约/渲染共享文件必须 A approve）；DoD 含 Release exit 0、DXC、1080p 截图、`F9` 重建、性能记录、WORKLOG 追加。
+- **未开工**：本轮仅文档与 `.github/` 模板；CP0 的契约头文件与脚手架留待开工后落地。

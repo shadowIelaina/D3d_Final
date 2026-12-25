@@ -46,9 +46,10 @@
 | M5 | 后处理：**M5a** HDR 场景缓冲（RGBA16F）+ SSAO + Bloom 4 级金字塔 + ACES 色调映射 + 开阔海域多尺度涌浪/白浪/海雾补蓝；**M5b** TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 clamp）+ 全屏深度/法线描边（Roberts Cross，`O` 开关）+ 地形细节法线（`T` 开关 TAA） | ✅ M5a 实机确认（19:26）；**M5b 实机确认（23:08，四张复测图 `M5b_final_*.png`）** |
 | ~~M6~~ | ~~HUD 环境调参面板~~ | ❌ 已取消并回退（2026-12-25）：后续按游戏做、场景固定，不做运行时环境调参（太阳/时段/雾/风/水参数写死）；动态天气后续再议。HUD 只保留相机操作与 O/B/N/T 开关提示 |
 | M7 | 性能收口（预算实测、设备丢失演练、文档） | ⬜ |
-| M8+ | **玩法路线（规划中，渲染收口后开工）**：风之杖 HD 式第三人称跟拍相机与操控 → 驾驶小船航行 / 靠岸 → 登岛「海 → 山」通关 → 一岛一风格（首座日式）→ 多岛与实时海图 / 罗盘；详见 [docs/PLAN.md](docs/PLAN.md) §9 | ⬜ 规划 |
+| M8+ | **玩法路线（已拆分为三条并行路线，尚未开工）**：风之杖 HD 式第三人称跟拍相机与操控（A）→ 世界/关卡/多岛风格（B）→ 导航罗盘与实时海图（C）；设计见 [docs/PLAN.md](docs/PLAN.md) §9，**并行拆分、文件边界、接口契约与 GitHub 协作规范见 [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md)** | ⬜ 规划（已拆 A/B/C 三路） |
 
 技术方案见 [docs/PLAN.md](docs/PLAN.md)，逐轮实现记录与踩坑见 [docs/WORKLOG.md](docs/WORKLOG.md)，
+**M8+ 并行协作请看 [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md)（三条路线 / 接口契约 / 检查点 / issue-PR 流程）**，
 **接手/协作请看 [docs/COLLABORATION.md](docs/COLLABORATION.md)**。
 
 ## 2. 环境要求
@@ -122,6 +123,7 @@ StylizedIsland/
 │  ├─ WORKLOG.md                             # 逐里程碑工作记录 + 踩坑
 │  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
 │  ├─ PERFORMANCE.md                         # M7 性能预算：目标 vs 实测 / Pass 耗时 / 显存拆解 / 设备丢失演练
+│  ├─ WORKSTREAMS.md                         # M8+ 三条并行路线（A/B/C）、接口契约、CP 检查点、GitHub 协作规范
 │  ├─ ASSETS.md                              # 素材调研结论、烘焙清单、授权
 │  ├─ assets/                                # 素材预览图（preview_*.png）
 │  └─ screenshots/                           # 里程碑截图
