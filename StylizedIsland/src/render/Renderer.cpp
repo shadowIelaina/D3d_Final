@@ -121,6 +121,8 @@ void Renderer::CreateSwapChainSide() {
     m_taaHistoryValid = false;
     m_prevJitterX = 0.0f;
     m_prevJitterY = 0.0f;
+    m_taaPhase = 0;
+    m_vramQuerySeconds = -1e9;   // 重建后立即刷新显存读数
 }
 
 void Renderer::CreateSceneResources() {
@@ -249,9 +251,11 @@ void Renderer::Resize(uint32_t width, uint32_t height) {
     LogInfo("Renderer::Resize -> %ux%u", width, height);
 }
 
-void Renderer::HandleDeviceLost() {
-    LogWarn("检测到设备丢失，开始重建 GPU 资源...");
+// 设备丢失 / 演练共用的重建流程：丢弃全部 GPU 资源 → 重新创建设备、队列、交换链与场景资源。
+// CPU 侧数据（地形/植被/道具网格与摆放、太阳色板）保留不动，CreateGpu 会从这些数据重新上传。
+void Renderer::RebuildGpuResources(bool waitForGpu) {
     try {
+        if (waitForGpu && m_queue.Get()) m_queue.Flush();  // 演练：先等 GPU 把 in-flight 命令跑完
         DestroySwapChainSide(false);  // 设备已丢失，不能再等 GPU
         m_uploader.Destroy();
         m_queue.Destroy();
@@ -262,12 +266,22 @@ void Renderer::HandleDeviceLost() {
         m_queue.Create(m_device.Get());
         m_uploader.Create(m_device, m_queue);
         CreateSwapChainSide();
-
-        LogInfo("设备重建完成，已恢复渲染");
     } catch (const std::exception& e) {
         LogError("设备重建失败: %s", e.what());
         throw;
     }
+}
+
+void Renderer::HandleDeviceLost() {
+    LogWarn("检测到设备丢失，开始重建 GPU 资源...");
+    RebuildGpuResources(false);
+    LogInfo("设备重建完成，已恢复渲染");
+}
+
+void Renderer::DrillDeviceLost() {
+    LogInfo("=== [演练] 模拟设备丢失：开始重建全部 GPU 资源 ===");
+    RebuildGpuResources(true);
+    LogInfo("=== [演练] GPU 重建完成，继续渲染 ===");
 }
 
 std::string Renderer::Narrow(const std::wstring& text) {
@@ -561,7 +575,16 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     std::snprintf(buf, sizeof(buf), "FPS  : %.1f   CPU %.2f MS", fps, cpuMs);
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
-    std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS", m_profiler.TotalMs(frameIndex));
+    // M7：显存读数每 0.5 s 刷新一次（DXGI QueryVideoMemoryInfo 是进程本地显存用量，不是单资源精确值）
+    if (totalSeconds - m_vramQuerySeconds > 0.5) {
+        m_vramMB = m_device.LocalVideoMemoryUsedMB();
+        m_vramQuerySeconds = totalSeconds;
+    }
+    if (m_vramMB >= 0) {
+        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS   VRAM %d MB", m_profiler.TotalMs(frameIndex), m_vramMB);
+    } else {
+        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS", m_profiler.TotalMs(frameIndex));
+    }
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     const uint32_t passCount = m_profiler.PassCount(frameIndex);

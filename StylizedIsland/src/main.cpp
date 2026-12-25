@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <cwchar>
 #include <string>
 
 #include "core/Log.h"
@@ -60,6 +61,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         Stopwatch stopwatch;
         double lastCpuMs = 0.0;
 
+        // M7 设备丢失恢复演练：F9 随时手动重建一次 GPU 资源；命令行带 --test-device-lost 时
+        // 启动后自动重建 3 次（每 90 帧一次），用于验证重建路径不崩溃、不泄漏、画面不残留。
+        const bool autoDrill = std::wcsstr(GetCommandLineW(), L"--test-device-lost") != nullptr;
+        uint64_t drillTicks = 0;
+        int drillRemaining = autoDrill ? 3 : 0;
+        if (autoDrill) si::LogInfo("M7 演练：--test-device-lost 已启用，将自动重建 GPU 资源 3 次");
+
         while (window.PumpMessages()) {
             input.NewFrame();
 
@@ -71,6 +79,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (input.WasPressed('B')) renderer.ToggleBloom();
             if (input.WasPressed('N')) renderer.ToggleSsao();
             if (input.WasPressed('T')) renderer.ToggleTaa();
+            if (input.WasPressed(VK_F9)) renderer.DrillDeviceLost();   // 演练：手动重建一次 GPU 资源
 
             // ── 尺寸变化（最小化时暂停渲染，恢复后重建交换链） ──
             uint32_t newWidth = 0;
@@ -101,6 +110,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 continue;
             }
             lastCpuMs = stopwatch.NowMs() - submitStart;
+
+            // 自动演练：每 90 帧触发一次 GPU 重建（共 3 次）
+            if (drillRemaining > 0 && (++drillTicks % 90ull) == 30ull) {
+                --drillRemaining;
+                si::LogInfo("M7 演练：自动触发 GPU 重建（剩余 %d 次）", drillRemaining);
+                renderer.DrillDeviceLost();
+            }
         }
 
         renderer.Shutdown();

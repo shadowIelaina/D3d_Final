@@ -60,6 +60,8 @@ public:
 
     // 设备丢失：重建全部 GPU 侧对象（CPU 侧地形数据 / 着色器编译器保留）
     void HandleDeviceLost();
+    // M7 演练：直接走与真实设备丢失相同的 GPU 重建路径（不依赖真的把设备弄丢）；F9 / --test-device-lost 调用
+    void DrillDeviceLost();
 
     void ToggleHud() { m_hudVisible = !m_hudVisible; }
     bool HudVisible() const { return m_hudVisible; }
@@ -93,6 +95,9 @@ private:
 
     // 初始化时按固定太阳方位/高度算一次太阳方向与天空色板（场景固定，运行时不再调太阳）
     void RecomputeSun();
+    // 设备丢失 / 演练共用的 GPU 重建流程（Destroy → Create 设备、队列、交换链、全部场景资源）
+    // waitForGpu：真实设备丢失时为 false（不能等已死的 GPU）；演练时设备还活着 → true（先等 GPU 用完资源再销毁）
+    void RebuildGpuResources(bool waitForGpu);
 
     void ComposeHudData(double cpuMs, double fps, double totalSeconds);
     static std::string Narrow(const std::wstring& text);
@@ -146,6 +151,10 @@ private:
     float m_prevJitterX = 0.0f;
     float m_prevJitterY = 0.0f;
     uint32_t m_taaPhase = 0;   // Halton 相位：仅在相机运动时推进，静止时冻结（否则静止画面会 ±0.5 px 微抖）
+
+    // M7：HUD 显示的显存读数（MB，每 0.5 s 查一次 DXGI QueryVideoMemoryInfo；-1 = 不可用）
+    int m_vramMB = -1;
+    double m_vramQuerySeconds = -1e9;
 
     // 太阳 / 天空（显示色，非物理单位）
     float m_sunAzimuth = 0.72f;    // 弧度

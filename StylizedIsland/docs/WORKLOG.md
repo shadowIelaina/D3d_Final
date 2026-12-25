@@ -682,5 +682,15 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **验证**：DXC（`Post.hlsl` 的 `PSTaa/PSOutline/PSTonemap`、`Water.hlsl` PSMain @ ps_6_5）无错误；Release exit 0、无新增 warning；`bin/StylizedIsland.exe` 09:18 与 `bin/shaders/*` 同步。
 
-### 下一步（M7）
-性能收口：预算实测表、设备丢失恢复演练、文档定稿。~~M6 HUD 调参~~ 已取消（固定场景；动态天气后续再议）。
+### M7 性能收口（2026-12-25 09:35）
+
+**用户 09:20 截图确认 TAA 不晃并进入 M7**（TRI 311,589 / DC 98 / GPU 2.60 ms / CPU 6.78 ms / FPS 142.1，VSync ON 144 Hz 内屏；分项 SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.00 / OUTLINE 0.03 / VEG 0.19 / WATER 0.69 / CLOUD 0.04 / TAA 0.10 / SSAO 0.11 / BLOOM 0.07 / POST 0.06 / HUD 0.01）。本轮做三件事：
+
+1. **性能预算文档 `docs/PERFORMANCE.md`**：目标 vs 实测总览（三角 <600k → 311,589；DC <150 → 98；GPU 2.60 ms 对 16.7 ms 预算 ≈ 6%；显存静态拆解 ≈ 147 MiB 对 1.5 GB ≈ 10%）；M5a → M5b → M7 三组 Pass 耗时对照；三角/DC 构成（HUD 计数口径）；GB 级资源表（后台缓冲 23 / 主深度 8 / HDR 15 / TAA 31 / Bloom 5 / SSAO 1 / CSM 48 / 地形 6.5 / 植被 1.2 / 道具 2 / 上传 6 MiB）；`O/B/N/T` 开关实际行为与可省耗时；瓶颈与后续建议（草不裁剪、阴影固定、4K 放大约 4 倍、CPU 提交）。
+2. **HUD 显存读数**：`Device::LocalVideoMemoryUsedMB()` 用 `IDXGIAdapter3::QueryVideoMemoryInfo(0, LOCAL)` 读进程本地段用量，`Renderer::ComposeHudData` 每 0.5 s 刷新一次，`GPU` 行变成 `GPU  : 2.60 MS   VRAM xxx MB`（接口不可用时退回原格式）；重建/Resize 后立即刷新。
+3. **设备丢失恢复演练**：把 `Renderer::HandleDeviceLost()` 拆成 `RebuildGpuResources(bool waitForGpu)` + 两个入口——`HandleDeviceLost()`（真实丢失，`waitForGpu=false`，不能等已死的 GPU）与新增 `DrillDeviceLost()`（演练，`waitForGpu=true`，先 `Flush` 等 GPU 跑完 in-flight 命令再销毁，避免重置仍在使用的 allocator）。重建流程不变：`DestroySwapChainSide` → 销毁全部场景资源 → 重建 Device/Queue/Uploader → `CreateSwapChainSide`（重编着色器、重传 splat/Ramp/字体、重建 9 张后处理 RT）→ 复位 `m_frameCounter / m_taaHistoryValid / m_prevJitter / m_taaPhase`，CPU 侧数据全部保留。触发方式：运行中 **`F9`** 手动重建一次；命令行 `bin\StylizedIsland.exe --test-device-lost` 在第 30 / 120 / 210 帧自动重建 3 次（main 自己的 tick 计数，不受 `m_frameCounter` 复位影响）。演练清单见 `PERFORMANCE.md` §6（日志 3 次、画面一致、TAA 无残留、VRAM 不逐次上涨、Resize 与开关正常）。
+
+**验证**：Release exit 0、无新增 warning；`bin/StylizedIsland.exe` 09:22 已同步（未改着色器）。用户 09:20 截图归档为 `docs/screenshots/M7_baseline_default.png`。**待实机**：F9 三次 / `--test-device-lost` 跑一遍并把 `VRAM` 实测值回填 `PERFORMANCE.md` §8 与 `STATUS.md`；确认后 M7 收尾。
+
+### 下一步（M8+）
+渲染 / 性能线 M0~M7 收尾后，按 `PLAN.md` §9 进入玩法：M8 玩法骨架（角色 + 风之杖 HD 式跟拍相机 + 行走碰撞）。

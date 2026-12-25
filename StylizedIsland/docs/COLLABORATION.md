@@ -212,7 +212,7 @@ core  ←─ render ←─ passes
 4. ~~**M4.5**：风之杖 HD 方向融合——卡通动态海水（Voronoi 泡沫格网 + 深蓝暗环 / Cel 涌浪色带 / 顺风白浪 / 岸线同心泡沫环 / 小船泡沫环）、岩石水密修复（80 面块面）、道具整体放大 ~1.5× 与木桥提亮。~~ ✅ 已完成（见 WORKLOG「M4 复核 + 风之杖 HD 海水」、PLAN §8）
 5. ~~**M5**：M5a HDR 中间缓冲 + SSAO + Bloom + ACES；M5b TAA（抖动投影 + 历史重投影 + 邻域 clamp）+ 全屏深度/法线描边（Roberts Cross）+ 地形细节法线。~~ ✅ 已完成并实机确认（见 WORKLOG「M5a 后处理」「M5b」各节）。
 6. ~~**M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子 + 后处理参数 Bloom/曝光/SSAO 强度）+ 预设对比图。~~ ❌ 已取消并回退（2026-12-25）：后续按游戏做、场景固定，不做运行时环境调参；`Renderer::RecomputeSun` 只在 `Init` 按固定太阳角算一次，`1/2/3` 与方向键调太阳已移除（`R` 只复位相机）。
-7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。
+7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。~~已完成~~ 🚧 代码与文档：`docs/PERFORMANCE.md`；设备丢失重建收敛为 `Renderer::RebuildGpuResources(bool waitForGpu)`（`HandleDeviceLost()` 传 `false`，演练 `DrillDeviceLost()` 传 `true` 先 `Flush`），`F9` 手动 / `--test-device-lost` 自动触发；HUD 的 `VRAM … MB` 来自 `Device::LocalVideoMemoryUsedMB()`（`IDXGIAdapter3::QueryVideoMemoryInfo`，每 0.5 s 一次）。**新增 GPU 资源时务必同时补进 `Destroy*`**，否则 F9 演练会暴露泄漏（看 HUD `VRAM` 是否逐次上涨）。
 
 ---
 

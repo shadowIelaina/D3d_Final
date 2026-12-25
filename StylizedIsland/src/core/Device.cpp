@@ -135,4 +135,13 @@ void Device::CheckDeviceRemoved() const {
     if (FAILED(reason)) throw DeviceLostError(reason);
 }
 
+int Device::LocalVideoMemoryUsedMB() const {
+    if (!m_adapter) return -1;
+    ComPtr<IDXGIAdapter3> adapter3;
+    if (FAILED(m_adapter.As(&adapter3)) || !adapter3) return -1;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return -1;
+    return static_cast<int>(info.CurrentUsage / (1024ull * 1024ull));
+}
+
 }  // namespace si

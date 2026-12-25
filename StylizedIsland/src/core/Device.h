@@ -31,6 +31,9 @@ public:
     // 设备是否已丢失（每个 Present / Execute 后检查）
     void CheckDeviceRemoved() const;
 
+    // M7：进程本地显存用量（MB，DXGI 1.4 QueryVideoMemoryInfo，LOCAL 段）；适配器或接口不支持时返回 -1
+    int LocalVideoMemoryUsedMB() const;
+
 private:
     void CreateFactory();
     void PickAdapter();
