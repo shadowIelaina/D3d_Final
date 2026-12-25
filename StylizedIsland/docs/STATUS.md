@@ -3,7 +3,7 @@
 > 给组员看的速览：现在做到哪、哪些已完成、哪些没做、怎么跑起来、已知问题。
 > 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
 
-最后更新：2026-12-25 10:50（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部完成，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图（截图 `docs/screenshots/C_demo_map_1080p.png`），10:32 补上 C-03 屏外目标边缘箭头，10:45 界面文案全中文化 + `BitmapFont` 中文点阵，10:50 补上 C-05 海图「收集 / 地标」进度展示并完成路线 C 收尾（离线预览 1080p / 720p / 2560×1440 / 2.4× 图钉全部通过，预览图归档 `docs/assets/preview_c_*.png`）；仅剩实机复测与截图/性能回填（见下表与 `docs/DEMO_SCRIPT.md` §4），详见路线 C 表**；A/B 路线未开工）
+最后更新：2026-12-25 11:22（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部完成，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图（截图 `docs/screenshots/C_demo_map_1080p.png`），10:32 补上 C-03 屏外目标边缘箭头，10:45 界面文案全中文化 + `BitmapFont` 中文点阵，10:50 补上 C-05 海图「收集 / 地标」进度展示并完成路线 C 收尾，11:18 用户实机截图确认中文游玩态/海图正常，11:22 修复罗盘读数八方位字负航向错档（`headingDeg` 未归一化）；仅剩实机复测余项与截图/性能回填（见下表与 `docs/DEMO_SCRIPT.md` §4），详见路线 C 表**；A/B 路线未开工）
 
 ---
 

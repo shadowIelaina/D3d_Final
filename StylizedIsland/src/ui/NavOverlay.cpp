@@ -762,8 +762,12 @@ void NavOverlay::BuildCompass(const NavState& st, float W, float H, float s) {
 
     // 当前朝向读数（罗盘下方第一行）
     char buf[96];
-    const int hdg = ((static_cast<int>(headingDeg + 0.5f) % 360) + 360) % 360;
-    const int octant = static_cast<int>((headingDeg + 22.5f) / 45.0f) & 7;
+    // headingDeg 来自 atan2，范围 [-180,180]；先归一化到 [0,360) 再算读数与八方位字，
+    // 否则朝向南偏西（方位 180~360）时负数除法向零取整会让方位字偏一档（如 201° 显示成「西南」）。
+    float hdgF = std::fmod(headingDeg, 360.0f);
+    if (hdgF < 0.0f) hdgF += 360.0f;
+    const int hdg = static_cast<int>(hdgF + 0.5f) % 360;
+    const int octant = static_cast<int>((hdgF + 22.5f) / 45.0f) & 7;
     std::snprintf(buf, sizeof(buf), UiText::Hdg, hdg, CardinalLabel(octant * 45));
     const float row1 = top + bandH + 7.0f * s;
     AddTextCentered(m_fg, cx, row1, 1.5f * s, kColCream, buf);

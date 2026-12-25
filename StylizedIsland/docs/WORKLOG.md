@@ -817,3 +817,9 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - **代码走查（C 侧交互，待实机确认）**：滚轮 `pow(1.15, wheel)` 每格 15%、钳制 0.5~3×；左键按下记录起点、移动 > 6·s px 视为拖动平移、原地抬起放钉（上限 8）；右键删光标 26·s px 内最近钉；方向键 420·s px/s 平移；平移钳制 ±`span·(1−1/zoom)/2`（≤1× 固定居中）；Esc 由 `main.cpp` 的 `HandleBack()` 先关图（再按才退出）；开图时 `WantsFreeCursor()` 禁用鼠标捕获（光标可见，`WM_RBUTTONDOWN` 的 `SetMouseCapture` 被闸门拒绝，不锁鼠标）；`F9` 重建后 `CreateGpu` 复位上传标记，底图 / 迷雾在 `SyncMapTextures` 重新上传（CPU 侧演示数据、时钟、图钉保留）。
 - **收尾清单（需用户本机 / A 参与，沙箱无外网不能 push）**：① `git push -u origin feat/c-01-navoverlay-shell` 并开 Draft PR（PR 正文见 `.workbuddy/C_wrapup_PR_body.md`）；② 实机复测中文界面 + 海图缩放 / 放钉 / 删钉 / 平移 / 切岛 / `F9` / `O B N T` / 音频；③ 补拍 `C_demo_*.png`（中文版，替换旧英文版 `C_demo_map_1080p.png`）并把实测 TRI/DC/GPU/CPU/FPS/VRAM 回填 `DEMO_SCRIPT.md` §4 与 `PERFORMANCE.md`；④ 与 A 过一遍 `GameContract.h` 冻结（C 侧无新增字段需求：`viewYaw` 语义提醒 + `Collected.param` 语义 + 可选 RFC：`NavState.collectedMask/collectedCount`）。
 - 验证：Release 构建 exit 0 无 warning（`NavOverlay.cpp` 重编 + 链接）；文档 STATUS / DEMO_SCRIPT / WORKLOG 同步。
+
+### [C] 实机截图复核：修复罗盘读数方位字错档（2026-12-25 11:22）
+
+- 用户发来两张实机截图（游玩态 1080p + 海图 2.66× 8 图钉）：中文点阵、侧栏「收集 1 / 8  地标 4 / 6」、图例、地标标签、指北「北」、比例尺、`[E] 上船`、屏外箭头「目标 91 米」均正常。
+- **发现并修复 bug**：`BearingFromDir` 返回 `atan2` ∈ [-180°, 180°]，`headingDeg` 未归一化。读数 `hdg` 经 `%360+360` 修正显示正确，但八方位字 `octant = int((headingDeg+22.5)/45) & 7` 对负数向零取整后 `&7` 偏一档——朝向南偏西（方位 180~360）时读数「航向 201」旁显示「西南」（应为「南」），与带内「南」不一致。修复：先 `fmod(headingDeg,360)` 并补正到 [0,360) 再算 `hdg` 与 `octant`；海图侧栏 `obDeg` 原本已 `+360` 归一化，无此问题。
+- 离线镜像 `si_nav_sim.py` 同步修复；穷举 0~359° 验证分档全对；重跑预览确认「航向 235 西南」与带中心一致。Release 构建 exit 0 无 warning。
