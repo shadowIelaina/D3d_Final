@@ -72,8 +72,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         int drillRemaining = autoDrill ? 3 : 0;
         if (autoDrill) si::LogInfo("M7 演练：--test-device-lost 已启用，将自动重建 GPU 资源 3 次");
 
-        while (window.PumpMessages()) {
+        // 输入边沿（pressed / released / wheel）必须在消息派发【之前】清空：
+        // PumpMessages 里的 WM_KEYDOWN 会写入 m_pressed，若之后才 NewFrame 会把本帧按键清掉
+        // （症状：M / F1 / O / B / N / T / V / Esc 全部无反应）。所以先 NewFrame，再 PumpMessages。
+        for (;;) {
             input.NewFrame();
+            if (!window.PumpMessages()) break;
 
             // ── 全局热键 ──
             // Esc 分层：海图打开时先关图（HandleBack 返回 true 不退出），否则退出游戏

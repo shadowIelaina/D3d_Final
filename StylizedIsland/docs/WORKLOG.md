@@ -771,3 +771,13 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - `NavOverlay`：`CompassTop` 无留白时默认 `20*s`（原 `30*s`）→ 罗盘带贴屏幕顶部居中；HDG 行在带下、目标菱形/OBJ 标签随其 x、横幅顶 = 罗盘区底下 12*s；`m_topInsetPx=0` 注释同步。
 - 离线预览脚本 `si_nav_sim.py` 同步（播放帧不再画面板、`compass_top` 默认 20*s）并复看 1080p/720p：罗盘贴顶、横幅与 `[E]` 提示不重叠。
 - 验证：Release exit 0 无 warning。文档同步：STATUS（按键表 F1、路线 C 演示模式说明+表、已知问题 1e）、DEMO_SCRIPT（F1 行、流程表）、COLLABORATION、README §4 操作表。
+### 修复：按 `M` 打不开海图（`main.cpp` 输入边沿被提前清空）（2026-12-25 10:22）
+
+- 用户实机反馈：`--demo-ui` 下按 `M` 没反应，地图打不开。
+- 根因（既有 bug，非路线 C 新增）：`main.cpp` 主循环顺序为 `while (window.PumpMessages()) { input.NewFrame(); ... }`。
+  `PumpMessages()` 内部派发 `WM_KEYDOWN` → `Input::OnKeyDown` 写入 `m_pressed[vk]`，紧接着循环体第一行 `input.NewFrame()` 把
+  `m_pressed / m_released / m_mousePressed / m_wheel` 全部清零 → 所有 `WasPressed(...)` 恒为 false。
+  受影响的不止 `M`：`F1`（调试面板）、`O/B/N/T/V`、`Esc`（含海图关图与退出）、`F9` 演练、海图里的左键放钉 / 右键删钉 / 滚轮缩放全都无反应
+  （相机 WASD / 右键拖动走的是 `IsDown` 与 delta，所以一直正常，问题才没被早发现）。
+- 修复：主循环改为 `for (;;) { input.NewFrame(); if (!window.PumpMessages()) break; ... }` —— 先清边沿，再派发消息，本帧逻辑读到的事件才不会被清掉。`continue` 路径（最小化 / 设备丢失）同样回到循环头重新 NewFrame + Pump。
+- 验证：Release 构建 exit 0 无 warning；沙箱无法起窗，**按键行为待用户实机复测**（M 开/关图、图内滚轮/左键/右键/方向键、Esc 关图再退出、F1 展开调试面板）。
