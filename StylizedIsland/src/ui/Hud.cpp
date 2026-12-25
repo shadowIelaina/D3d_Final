@@ -7,6 +7,7 @@
 #include "core/ShaderCompiler.h"
 #include "core/Uploader.h"
 #include "ui/BitmapFont.h"
+#include "ui/UiText.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -27,7 +28,8 @@ void UnpackColor(uint32_t argb, float* out) {
 void Hud::Create(ID3D12Device* device, ShaderCompiler& compiler, const wchar_t* vsProfile, const wchar_t* psProfile,
                  DescriptorHeap& srvHeap, Uploader& uploader, DXGI_FORMAT rtvFormat) {
     m_fontSrvIndex = srvHeap.Allocate(1);
-    m_font.Create(device, uploader, srvHeap, m_fontSrvIndex);
+    // 图集 = ASCII 5×7 + 中文点阵（按 UiText::Vocabulary() 收集汉字，全部界面文案都在 UiText.h）
+    m_font.Create(device, uploader, srvHeap, m_fontSrvIndex, UiText::Vocabulary());
 
     // 根签名：只有一张 SRV 表（字体图集）+ 静态线性采样器
     RootSignatureBuilder builder;
@@ -126,16 +128,13 @@ void Hud::AppendGradientQuad(float x, float y, float w, float h, uint32_t topArg
 }
 
 void Hud::AppendText(float x, float y, float scale, uint32_t argb, const char* text) {
+    // HUD 直接用屏幕像素（resScale = 1）：ASCII 走 5×7 点阵，汉字走中文点阵（12/16/24 px 自动选档、按 ASCII 字高居中）
     float cursor = x;
-    for (const char* p = text; *p; ++p) {
-        if (*p == ' ') {
-            cursor += BitmapFont::kAdvance * scale;
-            continue;
-        }
-        float uv[4];
-        BitmapFont::GlyphUV(*p, uv);
-        AppendQuad(cursor, y, BitmapFont::kGlyphW * scale, BitmapFont::kGlyphH * scale, uv, argb);
-        cursor += BitmapFont::kAdvance * scale;
+    const char* p = text;
+    BitmapFont::GlyphQuad g;
+    while (BitmapFont::NextGlyph(p, scale, 1.0f, g)) {
+        if (!g.space) AppendQuad(cursor, y + g.yOff, g.w, g.h, g.uv, argb);
+        cursor += g.advance;
     }
 }
 
@@ -151,14 +150,13 @@ void Hud::Build(const HudData& data) {
     const float scale = data.scale;
     const float lineHeight = (BitmapFont::kGlyphH + 3.0f) * scale;
     const float padding = 10.0f;
-    const float charAdvance = BitmapFont::kAdvance * scale;
 
-    // 计算版心宽度
-    float maxChars = static_cast<float>(data.title.size());
+    // 计算版心宽度：按实际排版宽度量（UTF-8 混排：ASCII 5×7 + 汉字点阵；不能用字节数）
+    float maxWidth = BitmapFont::TextWidth(data.title.c_str(), scale * 1.15f, 1.0f);
     for (const HudLine& line : data.lines) {
-        maxChars = std::max(maxChars, static_cast<float>(line.text.size()));
+        maxWidth = std::max(maxWidth, BitmapFont::TextWidth(line.text.c_str(), scale, 1.0f));
     }
-    const float panelW = maxChars * charAdvance + padding * 2.0f;
+    const float panelW = maxWidth + padding * 2.0f;
     const float panelH = lineHeight * (static_cast<float>(data.lines.size()) + 1.6f) + padding * 2.0f;
     const float originX = 14.0f;
     const float originY = 14.0f;

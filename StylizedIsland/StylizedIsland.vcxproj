@@ -156,6 +156,7 @@
     <ClInclude Include="src\ui\BitmapFont.h" />
     <ClInclude Include="src\ui\Hud.h" />
     <ClInclude Include="src\ui\NavOverlay.h" />
+    <ClInclude Include="src\ui\UiText.h" />
     <ClInclude Include="src\audio\Audio.h" />
     <ClInclude Include="src\gameplay\GameContract.h" />
   </ItemGroup>

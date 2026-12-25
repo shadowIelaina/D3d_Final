@@ -8,6 +8,7 @@
 
 #include "core/Input.h"
 #include "core/Log.h"
+#include "ui/UiText.h"
 
 using namespace DirectX;
 
@@ -603,7 +604,8 @@ void Renderer::Frame(const FrameContext& ctx) {
 }
 
 void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
-    m_hudData.title = "STYLIZED ISLAND  /  M5b POST FX (TAA + OUTLINE + SSAO + BLOOM + ACES)";
+    // 面板文案全部来自 UiText.h（中文 UTF-8；汉字用 BitmapFont 中文点阵，ASCII 仍走 5×7）
+    m_hudData.title = UiText::HudTitle;
     m_hudData.showPanel = m_hudVisible;
     m_hudData.gradientBackground = false;
     m_hudData.screenW = m_width;
@@ -614,13 +616,13 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     char buf[256];
     const uint32_t frameIndex = m_frameCounter % kFrameCount;
 
-    m_hudData.lines.push_back({std::string("GPU  : ") + Narrow(m_device.AdapterName()), 0xFFBFF0FFu});
+    m_hudData.lines.push_back({std::string(UiText::HudAdapter) + Narrow(m_device.AdapterName()), 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "RES  : %ux%u  VSYNC %s  T %.1fS", m_width, m_height, m_vsync ? "ON" : "OFF",
+    std::snprintf(buf, sizeof(buf), UiText::HudRes, m_width, m_height, m_vsync ? UiText::On : UiText::Off,
                   totalSeconds);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "FPS  : %.1f   CPU %.2f MS", fps, cpuMs);
+    std::snprintf(buf, sizeof(buf), UiText::HudFps, fps, cpuMs);
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     // M7：显存读数每 0.5 s 刷新一次（DXGI QueryVideoMemoryInfo 是进程本地显存用量，不是单资源精确值）
@@ -629,15 +631,15 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
         m_vramQuerySeconds = totalSeconds;
     }
     if (m_vramMB >= 0) {
-        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS   VRAM %d MB", m_profiler.TotalMs(frameIndex), m_vramMB);
+        std::snprintf(buf, sizeof(buf), UiText::HudGpu, m_profiler.TotalMs(frameIndex), m_vramMB);
     } else {
-        std::snprintf(buf, sizeof(buf), "GPU  : %.2f MS", m_profiler.TotalMs(frameIndex));
+        std::snprintf(buf, sizeof(buf), UiText::HudGpuOnly, m_profiler.TotalMs(frameIndex));
     }
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     const uint32_t passCount = m_profiler.PassCount(frameIndex);
     for (uint32_t i = 0; i < passCount; ++i) {
-        std::snprintf(buf, sizeof(buf), "  - %-7s %5.2f MS", m_profiler.PassName(frameIndex, i),
+        std::snprintf(buf, sizeof(buf), UiText::HudPass, UiText::PassLabel(m_profiler.PassName(frameIndex, i)),
                       m_profiler.PassMs(frameIndex, i));
         m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
     }
@@ -669,33 +671,33 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
                              (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc +
                              hudDc + m_navOverlay.LastFrameDrawCalls();
-    std::snprintf(buf, sizeof(buf), "TRI  : %u  (TERR %u VEG %u PROP %u)  DC : %u",
+    std::snprintf(buf, sizeof(buf), UiText::HudTris,
                   terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
                   vegTris, propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
-    std::snprintf(buf, sizeof(buf), "POST : TAA %s  SSAO %s  BLOOM %s  ACES  HDR16F", m_taaEnabled ? "ON" : "OFF",
-                  m_ssaoEnabled ? "ON" : "OFF", m_bloomEnabled ? "ON" : "OFF");
+    std::snprintf(buf, sizeof(buf), UiText::HudPost, m_taaEnabled ? UiText::On : UiText::Off,
+                  m_ssaoEnabled ? UiText::On : UiText::Off, m_bloomEnabled ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
-    std::snprintf(buf, sizeof(buf), "VEG  : TREE %u BUSH %u ROCK %u GRASS %u",
-                  m_vegetation.InstanceCount(VegKind::Tree), m_vegetation.InstanceCount(VegKind::Bush),
-                  m_vegetation.InstanceCount(VegKind::Rock), m_vegetation.InstanceCount(VegKind::Grass));
+    std::snprintf(buf, sizeof(buf), UiText::HudVeg, m_vegetation.InstanceCount(VegKind::Tree),
+                  m_vegetation.InstanceCount(VegKind::Bush), m_vegetation.InstanceCount(VegKind::Rock),
+                  m_vegetation.InstanceCount(VegKind::Grass));
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
-    std::snprintf(buf, sizeof(buf), "PROP : %u INST  %u MESH  BOAT %u  OUTLINE %s", m_props.InstanceTotal(),
-                  propMeshes, m_props.BoatCount(), m_outlineVisible ? "ON" : "OFF");
+    std::snprintf(buf, sizeof(buf), UiText::HudProp, m_props.InstanceTotal(), propMeshes, m_props.BoatCount(),
+                  m_outlineVisible ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
-    std::snprintf(buf, sizeof(buf), "CAM  : DIST %.0fM  YAW %.0f  PITCH %.0f", m_camera.Distance(),
-                  m_camera.Yaw() * 57.29578f, m_camera.Pitch() * 57.29578f);
+    std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), m_camera.Yaw() * 57.29578f,
+                  m_camera.Pitch() * 57.29578f);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
     if (m_demoUi) {
-        m_hudData.lines.push_back({"NAV  : DEMO-UI  (M MAP / ESC CLOSE)", 0xFFFFC24Du});
+        m_hudData.lines.push_back({UiText::HudDemoNav, 0xFFFFC24Du});
     }
-    m_hudData.lines.push_back({"CAMERA: RMB LOOK / LMB DRAG / WHEEL / WASD PAN / QE UP / R RESET", 0xFF8FA8C0u});
-    m_hudData.lines.push_back({"F1 HUD / V VSYNC / O OUTLINE / B BLOOM / N SSAO / T TAA / ESC", 0xFF8FA8C0u});
+    m_hudData.lines.push_back({UiText::HudKeyCam, 0xFF8FA8C0u});
+    m_hudData.lines.push_back({UiText::HudKeyMisc, 0xFF8FA8C0u});
 }
 
 // 路线 C：Esc 分层返回 —— 海图打开时先关图（返回 true），否则交由主循环退出（返回 false）

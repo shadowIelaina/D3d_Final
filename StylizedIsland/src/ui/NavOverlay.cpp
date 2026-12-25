@@ -13,6 +13,7 @@
 #include "core/ShaderCompiler.h"
 #include "core/Uploader.h"
 #include "ui/BitmapFont.h"
+#include "ui/UiText.h"
 
 namespace si {
 namespace {
@@ -45,8 +46,11 @@ constexpr float kDemoRevealRadius = 104.0f;   // 演示用探索揭示半径（�
 constexpr float kDemoCycle        = 48.0f;    // 假事件 / 假提示周期（秒）
 constexpr float kDemoEventLife    = 2.6f;     // 横幅时长：0.22 s 滑入 + 2.0 s 停留 + 0.38 s 淡出
 
-const char* kLandmarkTags[8] = {"SUMMIT", "DOCK", "LANTERN", "BRIDGE", "SPRING", "LOOKOUT", "CAVE", "SHRINE"};
-const char* kCardinal8[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+// 文案全部来自 UiText.h（中文 UTF-8；新增字自动进字体图集）
+const char* kLandmarkTags[8] = {UiText::TagSummit, UiText::TagDock, UiText::TagLantern, UiText::TagBridge,
+                                UiText::TagSpring, UiText::TagLookout, UiText::TagCave,    UiText::TagShrine};
+const char* kCardinal8[8] = {UiText::DirN, UiText::DirNE, UiText::DirE,  UiText::DirSE,
+                             UiText::DirS, UiText::DirSW, UiText::DirW,  UiText::DirNW};
 
 inline float Sat(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
@@ -76,11 +80,22 @@ inline void Unpack(uint32_t argb, float* out) {
 
 inline const char* IslandName(uint32_t id) {
     switch (id) {
-        case 1: return "SHRINE ISLE";
-        case 2: return "FISHING VILLAGE";
-        case 3: return "SNOW SPRING";
-        default: return "UNKNOWN ISLE";
+        case 1: return UiText::Isle1;
+        case 2: return UiText::Isle2;
+        case 3: return UiText::Isle3;
+        default: return UiText::IsleUnknown;
     }
+}
+
+// 交互键（契约值 BOARD / LAND / LIGHT / BREAK / PUSH，英文大写）→ 上屏中文；未知键原样显示
+inline const char* PromptLabel(const char* key) {
+    if (!key) return UiText::PromptUse;
+    if (std::strcmp(key, "BOARD") == 0) return UiText::PromptBoard;
+    if (std::strcmp(key, "LAND") == 0) return UiText::PromptLand;
+    if (std::strcmp(key, "LIGHT") == 0) return UiText::PromptLight;
+    if (std::strcmp(key, "BREAK") == 0) return UiText::PromptBreak;
+    if (std::strcmp(key, "PUSH") == 0) return UiText::PromptPush;
+    return key;
 }
 
 inline const char* CardinalLabel(int deg) {   // deg 为 45 的倍数（0 = 北）
@@ -353,26 +368,24 @@ void NavOverlay::AddDiamond(std::vector<Vertex>& b, float cx, float cy, float r,
     AddTri(b, cx, cy + r, cx + r, cy, cx - r, cy, fill);
 }
 
-float NavOverlay::TextWidth(float scale, const char* text) {
-    const size_t n = text ? std::strlen(text) : 0;
-    if (n == 0) return 0.0f;
-    return (static_cast<float>(n) * BitmapFont::kAdvance - 1.0f) * scale;
+float NavOverlay::TextWidth(float scale, const char* text) const {
+    if (!text || !*text) return 0.0f;
+    const float rs = m_uiScale > 0.0f ? m_uiScale : 1.0f;
+    return BitmapFont::TextWidth(text, scale, rs);
 }
 
 void NavOverlay::AddTextRaw(std::vector<Vertex>& b, float x, float y, float scale, uint32_t col, const char* text) {
+    // UTF-8 混排：ASCII 走 5×7 点阵，汉字走中文点阵（12/16/24 px 自动选档，按 ASCII 字高居中）
+    const float rs = m_uiScale > 0.0f ? m_uiScale : 1.0f;
     float cursor = x;
-    const float gw = BitmapFont::kGlyphW * scale;
-    const float gh = BitmapFont::kGlyphH * scale;
-    const float adv = BitmapFont::kAdvance * scale;
-    for (const char* p = text; *p; ++p) {
-        if (*p == ' ') {
-            cursor += adv;
-            continue;
+    const char* p = text;
+    BitmapFont::GlyphQuad g;
+    while (BitmapFont::NextGlyph(p, scale, rs, g)) {
+        if (!g.space) {
+            PushQuad(b, cursor, y + g.yOff, cursor + g.w, y + g.yOff + g.h, g.uv[0], g.uv[1], g.uv[2], g.uv[3], col,
+                    col, col, col);
         }
-        float uv[4];
-        BitmapFont::GlyphUV(*p, uv);
-        PushQuad(b, cursor, y, cursor + gw, y + gh, uv[0], uv[1], uv[2], uv[3], col, col, col, col);
-        cursor += adv;
+        cursor += g.advance;
     }
 }
 
@@ -573,45 +586,46 @@ void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint3
     for (uint32_t i = 0; i < eventCount; ++i) {
         const WorldEvent& e = events[i];
         std::string text;
+        char buf[128];
         uint32_t col = kColCream;
         switch (e.type) {
             case EventType::IslandDiscovered:
-                text = std::string("NEW ISLAND  -  ") + IslandName(e.islandId ? e.islandId : 1u);
+                std::snprintf(buf, sizeof(buf), UiText::BannerNewIsland, IslandName(e.islandId ? e.islandId : 1u));
+                text = buf;
                 col = kColCyan;
                 break;
             case EventType::SummitReached:
-                text = "SUMMIT REACHED";
+                text = UiText::BannerSummit;
                 col = kColGold;
                 break;
             case EventType::Collected: {
-                char buf[64];
                 if (e.param >= 1.0f) {
-                    std::snprintf(buf, sizeof(buf), "COLLECTED  %d / 8", static_cast<int>(e.param + 0.5f));
+                    std::snprintf(buf, sizeof(buf), UiText::BannerCollected, static_cast<int>(e.param + 0.5f));
                 } else {
-                    std::snprintf(buf, sizeof(buf), "COLLECTED");
+                    std::snprintf(buf, sizeof(buf), "%s", UiText::BannerCollectedOne);
                 }
                 text = buf;
                 col = kColMint;
                 break;
             }
             case EventType::SavePoint:
-                text = "SAVED";
+                text = UiText::BannerSaved;
                 col = kColHudCyan;
                 break;
             case EventType::ObjectiveChanged:
-                text = "OBJECTIVE UPDATED";
+                text = UiText::BannerObjective;
                 col = kColCream;
                 break;
             case EventType::InteractableChanged:
                 // 演示约定：param 0 = 石灯点燃 / 1 = 岩石击碎 / 2 = 石块推动，其余给通用文案
                 if (e.param < 0.5f) {
-                    text = "LANTERN LIT";
+                    text = UiText::BannerLantern;
                 } else if (e.param < 1.5f) {
-                    text = "ROCK BROKEN";
+                    text = UiText::BannerRock;
                 } else if (e.param < 2.5f) {
-                    text = "BLOCK PUSHED";
+                    text = UiText::BannerBlock;
                 } else {
-                    text = "INTERACTED";
+                    text = UiText::BannerInteract;
                 }
                 col = kColCream;
                 break;
@@ -735,7 +749,7 @@ void NavOverlay::BuildCompass(const NavState& st, float W, float H, float s) {
     char buf[96];
     const int hdg = ((static_cast<int>(headingDeg + 0.5f) % 360) + 360) % 360;
     const int octant = static_cast<int>((headingDeg + 22.5f) / 45.0f) & 7;
-    std::snprintf(buf, sizeof(buf), "HDG %03d  %s", hdg, CardinalLabel(octant * 45));
+    std::snprintf(buf, sizeof(buf), UiText::Hdg, hdg, CardinalLabel(octant * 45));
     const float row1 = top + bandH + 7.0f * s;
     AddTextCentered(m_fg, cx, row1, 1.5f * s, kColCream, buf);
 
@@ -748,7 +762,7 @@ void NavOverlay::BuildCompass(const NavState& st, float W, float H, float s) {
         const float d = WrapPi(ob - heading) * kDeg;
         const float mx = cx + std::clamp(d, -65.0f, 65.0f) * pxPerDeg;
         AddDiamond(m_fg, mx, top - 10.0f * s, 6.0f * s, kColGoldBright, true);
-        std::snprintf(buf, sizeof(buf), "OBJ %.0fM", od);
+        std::snprintf(buf, sizeof(buf), UiText::ObjDist, od);
         const float row2 = row1 + 19.0f * s;
         AddLabel(m_fg, mx, row2, 1.35f * s, kColGold, buf);
     }
@@ -795,7 +809,7 @@ void NavOverlay::BuildObjectiveArrow(const NavState& st, float W, float H, float
 
     // 距离标签：深底小牌 + 金字，文案与罗盘上的 OBJ 行一致
     char buf[48];
-    std::snprintf(buf, sizeof(buf), "OBJ %.0fM", od);
+    std::snprintf(buf, sizeof(buf), UiText::ObjDist, od);
     const float sc = 1.35f * s;
     const float tw = TextWidth(sc, buf);
     const float k = std::max(1.0f, s);
@@ -811,10 +825,10 @@ void NavOverlay::BuildPrompt(const NavState& st, float W, float H, float s) {
     const float a = m_promptAlpha;
     if (a <= 0.01f) return;
 
-    char key[48];
-    std::snprintf(key, sizeof(key), "[E] %s", st.promptKey);
+    const char* label = PromptLabel(st.promptKey);   // 中文提示词（未知键原样）
     const float sc = 2.6f * s;
-    const float tw = TextWidth(sc, key);
+    const float wTag = TextWidth(sc, UiText::PromptKey) + BitmapFont::kAdvance * sc;   // "[E]" 宽 + 一个空格
+    const float tw = wTag + TextWidth(sc, label);
     const float pw = tw + 64.0f * s;
     const float ph = 54.0f * s;
     const float x = W * 0.5f - pw * 0.5f;
@@ -828,9 +842,8 @@ void NavOverlay::BuildPrompt(const NavState& st, float W, float H, float s) {
 
     const float tx = x + (pw - tw) * 0.5f;
     const float ty = y + (ph - BitmapFont::kGlyphH * sc) * 0.5f;
-    const float wTag = TextWidth(sc, "[E] ");
-    AddText(m_fg, tx, ty, sc, WithAlpha(kColGold, a), "[E] ");
-    AddText(m_fg, tx + wTag, ty, sc, WithAlpha(0xFFFFFFFFu, a), st.promptKey);
+    AddText(m_fg, tx, ty, sc, WithAlpha(kColGold, a), UiText::PromptKey);
+    AddText(m_fg, tx + wTag, ty, sc, WithAlpha(0xFFFFFFFFu, a), label);
 }
 
 // ── C-03 事件横幅（队列渲染；开图时不画） ──
@@ -909,11 +922,10 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
     }
 
     // ── 3) 头部 / 页脚文字 ──
-    std::snprintf(buf, sizeof(buf), "SEA CHART  /  %s", IslandName(islandId));
+    std::snprintf(buf, sizeof(buf), UiText::ChartTitle, IslandName(islandId));
     AddText(m_fg, L.px + 24.0f * s, L.py + 17.0f * s, 2.4f * s, kColGold, buf);
-    AddTextRight(m_fg, L.px + L.pw - 24.0f * s, L.py + 21.0f * s, 1.5f * s, kColTextDim, "M / ESC  CLOSE");
-    AddText(m_fg, L.px + 24.0f * s, L.py + L.ph - L.footer + 12.0f * s, 1.3f * s, kColTextDim,
-            "NORTH UP  -  CONTOURS = ELEVATION  /  DEPTH LINES = SEA");
+    AddTextRight(m_fg, L.px + L.pw - 24.0f * s, L.py + 21.0f * s, 1.5f * s, kColTextDim, UiText::ChartClose);
+    AddText(m_fg, L.px + 24.0f * s, L.py + L.ph - L.footer + 12.0f * s, 1.3f * s, kColTextDim, UiText::ChartFooter);
 
     // ── 4) 视口边框 ──
     const float vx = L.vx, vy = L.vy, side = L.side;
@@ -930,7 +942,7 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
             float px = 0.0f, py = 0.0f;
             WorldToMapScreen(v, lm.x, lm.z, px, py);
             if (!InsideViewport(L, px, py, 2.0f * s)) continue;
-            const char* tag = (lm.kind < 8) ? kLandmarkTags[lm.kind] : "MARK";
+            const char* tag = (lm.kind < 8) ? kLandmarkTags[lm.kind] : UiText::TagMark;
             if (lm.discovered) {
                 AddDiamond(m_fg, px, py, 6.0f * s, kColGold, true);
                 AddLabel(m_fg, px, py + 10.0f * s, 1.25f * s, 0xFFF2E6C8u, tag);
@@ -957,7 +969,7 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
             WorldToMapScreen(v, st.boat.x, st.boat.z, px, py);
             if (InsideViewport(L, px, py, 2.0f * s)) {
                 AddDiamond(m_fg, px, py, 6.0f * s, kColWood, true);
-                AddLabel(m_fg, px, py + 10.0f * s, 1.25f * s, 0xFFDCEBFFu, "BOAT");
+                AddLabel(m_fg, px, py + 10.0f * s, 1.25f * s, 0xFFDCEBFFu, UiText::MapBoat);
             }
         }
 
@@ -968,7 +980,7 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
             if (InsideViewport(L, px, py, 2.0f * s)) {
                 AddDiamond(m_fg, px, py, 8.5f * s, kColRed, true);
                 AddDiamond(m_fg, px, py, 3.6f * s, 0xFFFFE8B0u, false);
-                AddLabel(m_fg, px, py - 27.0f * s, 1.3f * s, kColGold, "OBJECTIVE");
+                AddLabel(m_fg, px, py - 27.0f * s, 1.3f * s, kColGold, UiText::MapObjective);
             }
         }
 
@@ -989,14 +1001,14 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
                 arrow(15.0f * s, 11.0f * s, 9.0f * s, 0xD0080C14u);
                 arrow(12.0f * s, 8.2f * s, 7.5f * s, 0xFFFFFFFFu);
                 arrow(6.5f * s, 4.2f * s, 4.0f * s, 0xFF2FB7FFu);
-                AddLabel(m_fg, px, py - 44.0f * s, 1.35f * s, kColHudCyan, "YOU ARE HERE");
+                AddLabel(m_fg, px, py - 44.0f * s, 1.35f * s, kColHudCyan, UiText::MapYou);
             }
         }
     } else {
         AddTextCentered(m_fg, vx + side * 0.5f, vy + side * 0.5f - 12.0f * s, 2.2f * s, kColText,
-                        "CHART DATA LOADING ...");
+                        UiText::ChartLoading);
         AddTextCentered(m_fg, vx + side * 0.5f, vy + side * 0.5f + 16.0f * s, 1.4f * s, kColTextDim,
-                        "PLACEHOLDER  -  ISLAND MAP NOT READY");
+                        UiText::ChartPlaceholder);
     }
 
     // ── 6) 指北（视口右上角） + 比例尺（左下角） ──
@@ -1005,19 +1017,19 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
         const float ny = vy + 32.0f * s;
         AddRect(m_fg, nx - 16.0f * s, ny - 26.0f * s, 32.0f * s, 52.0f * s, 0xB00B1220u);
         AddTri(m_fg, nx, ny - 20.0f * s, nx - 8.0f * s, ny - 6.0f * s, nx + 8.0f * s, ny - 6.0f * s, kColGoldBright);
-        AddTextCentered(m_fg, nx, ny, 1.8f * s, kColGold, "N");
+        AddTextCentered(m_fg, nx, ny, 1.8f * s, kColGold, UiText::ChartNorth);
     }
     if (hasMap) {
         const float barPx = 100.0f / v.spanX * v.mapPx;
         if (barPx > 24.0f * s && barPx < side * 0.55f) {
             const float bx = vx + 18.0f * s;
             const float by = vy + side - 28.0f * s;
-            const float pw = barPx + 26.0f * s + TextWidth(1.3f * s, "100 M");
+            const float pw = barPx + 26.0f * s + TextWidth(1.3f * s, UiText::ChartScale);
             AddRect(m_fg, bx - 8.0f * s, by - 9.0f * s, pw, 28.0f * s, 0x990B1220u);
             AddRect(m_fg, bx, by + 8.0f * s, barPx, 2.0f * s, kColCream);
             AddRect(m_fg, bx, by + 3.0f * s, 2.0f * s, 8.0f * s, kColCream);
             AddRect(m_fg, bx + barPx - 2.0f * s, by + 3.0f * s, 2.0f * s, 8.0f * s, kColCream);
-            AddText(m_fg, bx + barPx + 8.0f * s, by, 1.3f * s, kColCream, "100 M");
+            AddText(m_fg, bx + barPx + 8.0f * s, by, 1.3f * s, kColCream, UiText::ChartScale);
         }
     }
 
@@ -1026,13 +1038,13 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
     float y = L.vy;
     AddText(m_fg, x, y, 3.0f * s, kColGold, IslandName(islandId));
     y += 36.0f * s;
-    std::snprintf(buf, sizeof(buf), "ISLAND #%u   %s", islandId, st.onBoat ? "SAILING" : "ON FOOT");
+    std::snprintf(buf, sizeof(buf), UiText::ChartIslandRow, islandId, st.onBoat ? UiText::ChartSailing : UiText::ChartOnFoot);
     AddText(m_fg, x, y, 1.4f * s, kColTextDim, buf);
     y += 22.0f * s;
     AddRect(m_fg, x, y, L.sw, 1.5f * s, kColEdgeSoft);
     y += 16.0f * s;
 
-    std::snprintf(buf, sizeof(buf), "ZOOM  %.2fX    SPAN  %.0f M", m_zoom, v.spanX);
+    std::snprintf(buf, sizeof(buf), UiText::ChartZoomRow, m_zoom, v.spanX);
     AddText(m_fg, x, y, 1.4f * s, kColTextDim, buf);
     y += 30.0f * s;
 
@@ -1042,32 +1054,32 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
     const float od = std::hypot(st.objectiveX - refX, st.objectiveZ - refZ);
     const float obDeg = std::fmod(BearingFromDir(st.objectiveX - refX, st.objectiveZ - refZ) * kDeg + 360.0f, 360.0f);
     const int obOct = static_cast<int>((obDeg + 22.5f) / 45.0f) & 7;
-    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, "OBJECTIVE");
+    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, UiText::ChartObjective);
     y += 25.0f * s;
-    std::snprintf(buf, sizeof(buf), "DISTANCE  %5.0f M", od);
+    std::snprintf(buf, sizeof(buf), UiText::ChartDistance, od);
     AddText(m_fg, x, y, 1.8f * s, kColText, buf);
     y += 23.0f * s;
-    std::snprintf(buf, sizeof(buf), "BEARING   %03d  %s", static_cast<int>(obDeg + 0.5f) % 360,
+    std::snprintf(buf, sizeof(buf), UiText::ChartBearing, static_cast<int>(obDeg + 0.5f) % 360,
                   CardinalLabel(obOct * 45));
     AddText(m_fg, x, y, 1.8f * s, kColText, buf);
     y += 23.0f * s;
-    std::snprintf(buf, sizeof(buf), "TARGET ISLAND  #%d", st.objectiveIsland);
+    std::snprintf(buf, sizeof(buf), UiText::ChartTargetIsland, st.objectiveIsland);
     AddText(m_fg, x, y, 1.8f * s, kColText, buf);
     y += 28.0f * s;
 
     // 当前位置
     AddRect(m_fg, x, y, L.sw, 1.5f * s, kColEdgeSoft);
     y += 14.0f * s;
-    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, "YOUR POSITION");
+    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, UiText::ChartYourPos);
     y += 25.0f * s;
-    std::snprintf(buf, sizeof(buf), "X %+6.0f M    Z %+6.0f M", refX, refZ);
+    std::snprintf(buf, sizeof(buf), UiText::ChartPosRow, refX, refZ);
     AddText(m_fg, x, y, 1.8f * s, kColText, buf);
     y += 28.0f * s;
 
     // 图例
     AddRect(m_fg, x, y, L.sw, 1.5f * s, kColEdgeSoft);
     y += 14.0f * s;
-    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, "LEGEND");
+    AddText(m_fg, x, y, 1.7f * s, kColGoldBright, UiText::ChartLegend);
     y += 25.0f * s;
     const float rowH = 24.0f * s;
     auto legendLabel = [&](uint32_t col, const char* text) {
@@ -1075,47 +1087,47 @@ void NavOverlay::BuildMap(const NavState& st, float W, float H, float s) {
     };
     // 陆地
     AddRect(m_fg, x, y + 2.0f * s, 16.0f * s, 12.0f * s, 0xFFD3E4B4u);
-    legendLabel(kColText, "LAND");
+    legendLabel(kColText, UiText::LegendLand);
     y += rowH;
     // 等高线
     AddRect(m_fg, x, y + 2.0f * s, 16.0f * s, 12.0f * s, 0xFF9FBE86u);
     AddRect(m_fg, x, y + 6.0f * s, 16.0f * s, 2.0f * s, 0xFF2A3A34u);
     AddRect(m_fg, x, y + 11.0f * s, 16.0f * s, 2.0f * s, 0xFF2A3A34u);
-    legendLabel(kColText, "CONTOUR / DEPTH LINE");
+    legendLabel(kColText, UiText::LegendContour);
     y += rowH;
     // 迷雾
     AddRect(m_fg, x, y + 2.0f * s, 16.0f * s, 12.0f * s, 0xFF0A1220u);
     AddRect(m_fg, x, y + 2.0f * s, 16.0f * s, 1.5f * s, 0x80AAB8C8u);
-    legendLabel(kColText, "FOG  -  UNEXPLORED");
+    legendLabel(kColText, UiText::LegendFog);
     y += rowH;
     // 玩家
     AddTri(m_fg, x + 8.0f * s, y + 1.0f * s, x + 1.0f * s, y + 14.0f * s, x + 15.0f * s, y + 14.0f * s, 0xFFFFFFFFu);
     AddTri(m_fg, x + 8.0f * s, y + 5.0f * s, x + 4.5f * s, y + 12.0f * s, x + 11.5f * s, y + 12.0f * s, 0xFF2FB7FFu);
-    legendLabel(kColHudCyan, "YOU ARE HERE");
+    legendLabel(kColHudCyan, UiText::LegendYou);
     y += rowH;
     // 船
     AddDiamond(m_fg, x + 8.0f * s, y + 8.0f * s, 6.0f * s, kColWood, true);
-    legendLabel(kColText, "BOAT");
+    legendLabel(kColText, UiText::LegendBoat);
     y += rowH;
     // 目标
     AddDiamond(m_fg, x + 8.0f * s, y + 8.0f * s, 7.0f * s, kColRed, true);
-    legendLabel(kColText, "OBJECTIVE");
+    legendLabel(kColText, UiText::LegendObjective);
     y += rowH;
     // 图钉
     AddRect(m_fg, x + 6.8f * s, y + 6.0f * s, 2.4f * s, 10.0f * s, 0xD0000000u);
     AddDiamond(m_fg, x + 8.0f * s, y + 4.5f * s, 5.2f * s, kColPink, true);
-    legendLabel(kColText, "PIN  (MAX 8)");
+    legendLabel(kColText, UiText::LegendPin);
     y += 30.0f * s;
 
     // 图钉与操作提示
     AddRect(m_fg, x, y, L.sw, 1.5f * s, kColEdgeSoft);
     y += 14.0f * s;
-    std::snprintf(buf, sizeof(buf), "PINS   %u / 8", static_cast<uint32_t>(st.pinCount));
+    std::snprintf(buf, sizeof(buf), UiText::ChartPins, static_cast<uint32_t>(st.pinCount));
     AddText(m_fg, x, y, 1.7f * s, kColGoldBright, buf);
     y += 25.0f * s;
-    AddText(m_fg, x, y, 1.4f * s, kColTextDim, "LMB PLACE  /  DRAG PAN  /  RMB REMOVE");
+    AddText(m_fg, x, y, 1.4f * s, kColTextDim, UiText::ChartHint1);
     y += 21.0f * s;
-    AddText(m_fg, x, y, 1.4f * s, kColTextDim, "WHEEL ZOOM 0.5 - 3X  /  ARROWS PAN");
+    AddText(m_fg, x, y, 1.4f * s, kColTextDim, UiText::ChartHint2);
 }
 
 // ─────────────────────────────────────────────────────────────

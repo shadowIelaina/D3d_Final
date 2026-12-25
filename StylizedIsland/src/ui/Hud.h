@@ -1,5 +1,5 @@
 #pragma once
-// HUD：自绘 5×7 位图文字 + 半透明底板，正交像素坐标（左上原点，y 向下）
+// HUD：自绘位图文字（ASCII 5×7 点阵 + 中文点阵，UTF-8 混排）+ 半透明底板，正交像素坐标（左上原点，y 向下）
 #include <string>
 #include <vector>
 

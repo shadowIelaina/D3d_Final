@@ -94,7 +94,7 @@ private:
     void AddTextCentered(std::vector<Vertex>& b, float cx, float y, float scale, uint32_t col, const char* text);
     void AddTextRight(std::vector<Vertex>& b, float xRight, float y, float scale, uint32_t col, const char* text);
     void AddLabel(std::vector<Vertex>& b, float cx, float y, float scale, uint32_t col, const char* text);
-    static float TextWidth(float scale, const char* text);
+    float TextWidth(float scale, const char* text) const;   // UTF-8 混排宽度（ASCII 5×7 + 中文点阵）
 
     // ── 各区块排版 ──
     void QueueEvents(const NavState& state, const WorldEvent* events, uint32_t eventCount);
