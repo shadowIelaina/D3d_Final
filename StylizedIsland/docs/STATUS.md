@@ -1,7 +1,7 @@
 # 项目进度交接（StylizedIsland / 风之屿）
 
 > 给组员看的速览：现在做到哪、哪些已完成、哪些没做、怎么跑起来、已知问题。
-> 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、**[docs/ROADMAP_V2.md](ROADMAP_V2.md)（2026-12-27 起的新计划：第一关可玩化 + 赛璐璐阴影方向）**、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
+> 详细内容见 [README.md](../README.md)（总览与实机数据）、[docs/PLAN.md](PLAN.md)（技术方案 + §9 玩法路线）、[docs/WORKLOG.md](WORKLOG.md)（逐轮记录与踩坑）、**[docs/ROADMAP_V2.md](ROADMAP_V2.md)（2026-12-27 起的新计划：第一关可玩化 + 赛璐璐阴影方向）**、**[docs/PLAN_HERO.md](PLAN_HERO.md)（主角换 KayKit Knight 的模型/动画接入详案，阶段 P1.5；已定模型未开工）**、[docs/COLLABORATION.md](COLLABORATION.md)（接手必读：Pass 布局 / 常量偏移 / 根签名）、[docs/PERFORMANCE.md](PERFORMANCE.md)（M7 性能预算 / 显存 / 设备丢失演练）、**[docs/WORKSTREAMS.md](WORKSTREAMS.md)（M8+ 三条并行工作路线 A/B/C、接口契约与 GitHub 协作规范）**。
 
 最后更新：2026-12-25 11:25（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部完成并收尾，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图，10:32 补上 C-03 屏外目标边缘箭头，10:45 界面文案全中文化 + `BitmapFont` 中文点阵，10:50 补上 C-05 海图「收集 / 地标」进度展示，11:18/11:41 用户实机截图确认中文游玩态（`[E] 上船` + 右侧箭头 + 罗盘）与海图 2.66× + 8 图钉 + 侧栏进度正常（截图 `C_demo_prompt.png`、`C_demo_chart_pins_zoom.png`），11:22 修复罗盘读数八方位字负航向错档并复测正常；仅剩：本机 push 分支 + Draft PR、补拍 4 张实机截图、实测性能回填（见下表与 `docs/DEMO_SCRIPT.md` §4），详见路线 C 表**；A/B 路线未开工）
 

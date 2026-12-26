@@ -1068,3 +1068,12 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
   - 画面：Tier 1 = Poisson Disk 软阴影（半影区判定）+ 级联混合 + 可选 PCSS + **三级阴影色阶** + 阴影色相/明暗交界线偏色 + 水面接收阴影 + 可选云影 + bias 调优；Tier 2 = 石灯发光 + 克制的点光（≤2 个低强度，避开「多光源打架」）+ 太阳时段随流程推进 + 可选 god rays + 接触阴影 + 描边距离衰减/透明穿帮检查。不做 SSR / 改脸法线 / 手绘内线 / 抽帧。
   - 排期 P0 止血（V-01~06）→ P1 世界运行时接线（V-07~11）→ P2 第一关流程（V-12~18）→ P3 阴影 Tier1（V-20~27）→ P4 氛围 Tier2（V-28~32）→ P5 打磨文档（V-33~37），约 6~7 人日；7 个决策点；风险与兜底。
 - `docs/NEXT_PLAN.md` 顶部加指针指向 ROADMAP_V2，旧 S0~S3 映射在其 §七。本次只写文档，未改源码。
+
+### [C] 主角模型与动画接入详案（KayKit Knight，2026-12-27 01:15）
+
+- 用户确认：**主角就用 KayKit Knight，不改模型**（"不用改就用这个模型"），但**先不开工，先把完整计划写好**。
+- 解析 `Knight.glb` 补全事实：15 个 mesh 节点 / 7024 顶点 / 6952 三角 / 41 骨 / 76 段动画（全部 LINEAR）/ 1024² 调色板 PNG；6 个蒙皮件（Body/Head/ArmLeft/ArmRight/LegLeft/LegRight）+ 刚体挂件（Helmet←head、Cape←chest、1H_Sword←handslot.r、Spike_Shield/其余 3 盾 + 1H_Sword_Offhand←handslot.l）。默认原版外观 = 保留头盔/披风/1H_Sword/Spike_Shield，隐藏 5 个重复备选件 → **5227 顶点 / 5432 三角**；`--variant casual` 再隐藏 4 件（对应预览右半）。
+- 6 段动画选定（12 fps）：`Idle` 13 帧 / `Walking_A` 13 / `Running_A` 10（循环）；`Interact` 17 / `1H_Melee_Attack_Chop` 14 / `Cheer` 21（一次性）；合计 88 帧，`hero.sihero` ≈16.6 MB。方案对比后定 **离线逐帧烘焙顶点动画**（位置/着色法线/描边平滑法线三通道），3 个 VS 共读 `StructuredBuffer<float3> gHeroAnim(t3)`，A/B 双姿态双帧混合；不改 `PropVertex` 48 B 布局，`PropInstance.pad0` 改名 `anim` 当标记。
+- **静态核对发现现存 bug**：`Props::Load()` 末尾 `AppendHeroMesh()` 放进 1 个隐藏实例，紧接的 `Props::Place()` 对全部 mesh 做 `m.instances.clear()`（`Props.cpp:427-431`）→ hero 无实例 → `CreateGpu` 跳过、`UpdateHeroInstance` 直接 `return false`，**合并后的 main 里主角大概率不渲染**（待实机确认）；列入 H-04 第一步修（`Place()` 保护 `"hero"` 网格并重补隐藏实例）。
+- 产出 **`docs/PLAN_HERO.md`**（12 节）：现状与 bug、选型对比、资产事实/筛选/动画表、`sihero` 字节级格式、`tools/bake_hero.py` 流程（含 `x=-x` 镜像 + 翻转绕序保左右手、归一化到 1.60 m/脚底 y=0、调色板最近邻取顶点色、逐帧焊接平滑法线、`--sheet` 独立回读拼图）、引擎改动逐文件表（`RootSignatureBuilder::AddRootSrv`、`PropPass` 主/描边/阴影根签名加根 SRV + `b1` 根常量、`PerFrameConstants` 624→656 B 加 `heroAnim0/1`、`HeroAnim.h/.cpp`、`GameSession` 接线、`Renderer` 加载顺序与 scale 1.0/outline 0.6、`--hero-check`/`--anim-sim`）、动画状态机与默认参数、7 项离线+实机验证清单、H-01~H-09 排期（2.5~3 人日）、风险兜底、默认项。
+- 同步 `ROADMAP_V2.md`：顶部目标加第 ④ 条并指向 PLAN_HERO；现状阻塞行补 hero 占位与 Place bug；新增「阶段 P1.5 主角模型与动画（2.5~3 天）」入排期（总工期改 9~10 人日）；决策点 8 记「模型已定」；风险表加角色兜底行。`STATUS.md` 顶部加 PLAN_HERO 链接。本次只写文档，未改任何源码/资产。

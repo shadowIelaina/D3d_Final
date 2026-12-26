@@ -1,7 +1,7 @@
 # 后续计划 V2：第一关可玩化 + 画面提升（赛璐璐阴影方向）
 
 > 编写时间：2026-12-27 00:30 ｜ 基线：`main`（合并 A/B/C 后的现状，`docs/NEXT_PLAN.md` 的 P0/P1 结论仍有效）
-> 目标：① 把当前「神社之岛（island_01）」从「能走能开船的沙盒」改造成**有开场、目标链、反馈、通关结算的第一关**；② 画面做一次聚焦提升——按用户提供的文章方向，把**赛璐璐渲染（三渲二）的阴影**做「对」；③ 顺带清掉阻塞体验的接线债。
+> 目标：① 把当前「神社之岛（island_01）」从「能走能开船的沙盒」改造成**有开场、目标链、反馈、通关结算的第一关**；② 画面做一次聚焦提升——按用户提供的文章方向，把**赛璐璐渲染（三渲二）的阴影**做「对」；③ 顺带清掉阻塞体验的接线债；④ **主角换成 KayKit Knight（原版外观）并接上动画**——模型已选定，详案见 **`docs/PLAN_HERO.md`**，对应下文阶段 **P1.5（H-01~H-09）**。
 >
 > **参考文章**：《游戏开发黑话 #02 · 赛璐璐渲染（Cel-Shading / 三渲二）》（SleepingMass，小黑盒，用户截图提供，`xiaoheihe.cn/app/bbs/link/200749731`）。要点：
 > - 赛璐璐来自手绘动画「平涂色块 + 黑线 + 一两层硬边阴影色块」；3D 里叫 Toon Shading / NPR，代表作《街头涂鸦》(2000)、《风之杖》(2002)。
@@ -24,7 +24,7 @@
 | 交互逻辑 | `InteractableSystem`（`src/world/Interactable.*`）已有状态机 `Locked→Available→Done`、前置解锁、`CheckSummit`、事件队列；`--verify-route` 可离线做数据校验 |
 | **没接上的** | ① `WorldRuntime` 只在 `main.cpp --dump-world` 用，游戏里**没有加载岛 ini、没有交互物实体、没有 `WorldRuntime` 成员**；② `GameSession::Nav()` 只有位姿/onBoat/canLand/mapOpen，**`viewYaw` / `promptKey` / `objective*` / `map` 全空**，`Renderer` 不读它；③ 没有「关卡目标 / 阶段」概念：`NavState.objectiveX/Z` 无来源，`EventType::IslandDiscovered / ObjectiveChanged` **B 从来没发过**；④ 收集物 8 个只有 UI 侧自计，**数据里没有 `collect` 项**；⑤ 没有开场、没有通关结算、没有存档落盘；⑥ 交互物在地图上**没有对应实体模型**（场景里的 `stone_lantern`、`small_bridge` 等只是静态布景，位置与 ini 不一致） |
 | 事件语义冲突 | `InteractableSystem::Trigger` 里 **Break 和 Push 都发 `EventType::Collected`（param=0）**，而 C 的收集计数把 `Collected` 当收集物自计（param<1 则 +1）→ 真实接入后会「击碎岩石 = 收集 +1」，需要先统一语义 |
-| 其他阻塞 | `NEXT_PLAN.md` 的 P0-1/2/3（`--demo-ui` 门控、`mapOpen` 双状态机、世界层未接）、P1-1（交互键 `F` 与提示 `[E]` 不一致）、P1-3（`--island/--start=boat` 等解析了没接线）、默认相机是 Orbit 而非 Follow |
+| 其他阻塞 | `NEXT_PLAN.md` 的 P0-1/2/3（`--demo-ui` 门控、`mapOpen` 双状态机、世界层未接）、P1-1（交互键 `F` 与提示 `[E]` 不一致）、P1-3（`--island/--start=boat` 等解析了没接线）、默认相机是 Orbit 而非 Follow；**主角仍是 `Props::AppendHeroMesh()` 的 298 三角程序化 Q 版占位、无任何动画**；且静态核对发现 `Props::Place()` 会清空 `hero` 的动态实例（`Props.cpp:427-431`），**合并后的 main 里 hero 大概率不渲染** → 由 **H-04** 一并修复，模型/动画详案见 `PLAN_HERO.md` |
 
 ### 2. 画面（阴影）侧 —— 对照文章看
 
@@ -123,7 +123,7 @@
 
 ---
 
-## 四、阶段排期（约 6~7 个工作日；单人串行 / 三人并行约 3~4 天）
+## 四、阶段排期（约 9~10 个工作日；含 P1.5 角色 2.5~3 天；单人串行 / 三人并行约 4~5 天）
 
 > 负责建议沿用 `WORKSTREAMS.md`：A = 操控/相机/Renderer 集成；B = 世界数据/道具/关卡数据；C = 界面/音频/流程呈现。当前用户（C）可先把 P0 与流程状态机做了；B→A 接线需 A 配合。
 
@@ -151,6 +151,19 @@
 | V-11 | 交互触发链：按交互键时若 `NearestAvailable` 命中交互物则 `Trigger`（优先于上下船）；`Done` 后实体状态变化（石灯亮、岩石消失、石块移动） | 走到石灯前按交互键：石灯变亮 + 提示消失；岩石可击碎、石块可推动 |
 
 **出口**：真实模式里能走、能坐船、能触发 3 种交互物，事件出现在横幅/音频，海图是真实数据。
+
+### 阶段 P1.5 —— 主角模型与动画（KayKit Knight，2.5~3 天；详案 `docs/PLAN_HERO.md`）
+
+> 模型已定：KayKit Adventurers 1.0 · Knight，**原版完整外观**（头盔 + 披风 + 右手 1H_Sword + 左手 Spike_Shield），不改模型不改配色；休闲版仅作 `bake_hero.py --variant casual`。技术路线：**离线逐帧烘焙顶点动画**（`hero.sihero` ≈16.6 MB，5227 顶点 / 5432 三角 / 6 段动画 88 帧 @12fps），主通道 / 背面描边 / 阴影三个 pass 共读一块 StructuredBuffer，天然一致。可与 P0 并行，H-07 依赖 V-11/V-15。
+
+| 任务 | 内容 | 验收 |
+|---|---|---|
+| H-01~H-03 | 资产入库（`tools/hero_src/Knight.glb` + CC0 许可）→ `tools/bake_hero.py` 烘焙 `assets/hero.sihero` → `--sheet` 拼图对照 `preview_knight.png` 核对朝向/左右手/配色/脚底 | 拼图与预览一致；脚本自检通过 |
+| H-04~H-05 | `Props::LoadHero`（保留程序化兜底）+ **修 `Place()` 清空 hero 实例的 bug** + `RootSignatureBuilder::AddRootSrv` + `PropPass` 主/描边/阴影根签名加根 SRV + `Prop.hlsl` / `ShadowDepth.hlsl` 取样；hero `scale` 1.2→1.0、`outline` 0.5→0.6；`--hero-check` | 构建过；实机出生点可见原版骑士，影子轮廓与身体一致 |
+| H-06 | `HeroAnim.h/.cpp` 纯逻辑状态机（Idle/Walk/Run 循环 + 交叉淡入 0.12 s）+ `PerFrameConstants` 加 `heroAnim0/1`（624→656 B）+ A/B 双姿态双帧混合 + `--anim-sim` | `--anim-sim` 时间线正确；实机走跑顺滑 |
+| H-07~H-09 | 一次性动作（交互→Interact、Break→Chop、通关→Cheer）+ 描边/接触阴影/F1 调试行 + 文档（含 `COLLABORATION.md` 常量偏移） | 实机清单全过；GPU 增量 <0.1 ms、VRAM +≤20 MB |
+
+**出口**：主角是带描边/投影/动画的 KayKit 骑士，待机/走/跑/交互/击碎/欢呼全部正常，F9 设备重建后仍正常。
 
 ### 阶段 P2 —— 第一关流程（1.5~2 天，C 主、B 配合数据）
 
@@ -213,7 +226,8 @@
 4. **收集物定位**：纯探索奖励（计数/结算显示）还是绑定主线/真结局？—— 推荐前者。
 5. **事件语义**：Break/Push 从 `Collected` 拆出去（推荐，需动 `Interactable.cpp` 与 `GameEvent` 枚举）还是 C 侧按 `id` 前缀过滤？
 6. **画面优先级**：按 P3（软阴影 + 阴影色阶/色相 + 水面阴影，对照文章的"画对"）→ P4（石灯点光/时段/体积光）顺序做；V-22、V-26、V-30 均可砍。
-7. **分工与周期**：单人串行约 6~7 天；若 A/B 可并行接线，可压到 3~4 天。
+7. **分工与周期**：单人串行约 9~10 天（含 P1.5 角色 2.5~3 天）；若 A/B 可并行接线，可压到 4~5 天。
+8. **主角模型（已定，2026-12-27）**：用 **KayKit Knight 原版完整外观**（`preview_knight.png` 左半），不改模型/配色；休闲版留作 `bake_hero.py --variant casual`；6 段动画 12 fps 烘焙，H-01~H-09 详案见 `docs/PLAN_HERO.md`。
 
 ---
 
@@ -228,6 +242,7 @@
 | `GameFlow` 阶段顺序与实际地形不符（岩石放不到「必经隘口」） | 堵路流于形式 | 允许「岩石/石块不挡路，只作为解锁链」降级方案；先保证能通关，再调位置 |
 | 收集物/槽位坐标靠猜 | 玩家走不到 | `--verify-route` 扩展做离地高度与可走性检查 + 人工实测一遍 |
 | 体积光/云影效果不佳 | 画面显脏 | 常量置 0 即关闭，不达标直接关 |
+| 角色烘焙/接入出意外（镜像反、描边裂、资产过大） | 主角仍是占位 | `hero.sihero` 缺失/版本不符自动回退旧 `AppendHeroMesh()` 程序化小人，不阻塞其它阶段；最低可交付 H-01~H-06（2.1 d）；细节兜底见 `PLAN_HERO.md` §11 |
 | 时间不够 | 削弱交付 | 砍 P4 的 V-30、P5 的 V-33 与落盘存档；P0~P3 是核心不可砍 |
 
 ---
