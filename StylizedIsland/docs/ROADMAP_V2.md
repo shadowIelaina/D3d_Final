@@ -1,7 +1,7 @@
 # 后续计划 V2：第一关可玩化 + 画面提升（赛璐璐阴影方向）
 
 > 编写时间：2026-12-27 00:30 ｜ 基线：`main`（合并 A/B/C 后的现状，`docs/NEXT_PLAN.md` 的 P0/P1 结论仍有效）
-> 目标：① 把当前「神社之岛（island_01）」从「能走能开船的沙盒」改造成**有开场、目标链、反馈、通关结算的第一关**；② 画面做一次聚焦提升——按用户提供的文章方向，把**赛璐璐渲染（三渲二）的阴影**做「对」；③ 顺带清掉阻塞体验的接线债；④ **主角换成 KayKit Knight（原版外观）并接上动画**——模型已选定，详案见 **`docs/PLAN_HERO.md`**，对应下文阶段 **P1.5（H-01~H-09）**。
+> 目标：① 把当前「神社之岛（island_01）」从「能走能开船的沙盒」改造成**有开场、目标链、反馈、通关结算的第一关**；② 画面做一次聚焦提升——按用户提供的文章方向，把**赛璐璐渲染（三渲二）的阴影**做「对」；③ 顺带清掉阻塞体验的接线债；④ **主角换成 KayKit Knight（原版外观）并接上动画**——模型已选定，详案见 **`docs/PLAN_HERO.md`**，对应下文阶段 **P1.5（H-01~H-09）**；⑤ **操作体验重排**（2026-12-27 用户提案）：交互键定为 **`E`**，新增独立 **「漫游镜头」** 开关（默认 `Tab`）——开启后全部按键变为自由相机，关闭即回到正常游玩键位，见下文 **阶段 P0.5（V-38~V-42）**。
 >
 > **参考文章**：《游戏开发黑话 #02 · 赛璐璐渲染（Cel-Shading / 三渲二）》（SleepingMass，小黑盒，用户截图提供，`xiaoheihe.cn/app/bbs/link/200749731`）。要点：
 > - 赛璐璐来自手绘动画「平涂色块 + 黑线 + 一两层硬边阴影色块」；3D 里叫 Toon Shading / NPR，代表作《街头涂鸦》(2000)、《风之杖》(2002)。
@@ -24,7 +24,7 @@
 | 交互逻辑 | `InteractableSystem`（`src/world/Interactable.*`）已有状态机 `Locked→Available→Done`、前置解锁、`CheckSummit`、事件队列；`--verify-route` 可离线做数据校验 |
 | **没接上的** | ① `WorldRuntime` 只在 `main.cpp --dump-world` 用，游戏里**没有加载岛 ini、没有交互物实体、没有 `WorldRuntime` 成员**；② `GameSession::Nav()` 只有位姿/onBoat/canLand/mapOpen，**`viewYaw` / `promptKey` / `objective*` / `map` 全空**，`Renderer` 不读它；③ 没有「关卡目标 / 阶段」概念：`NavState.objectiveX/Z` 无来源，`EventType::IslandDiscovered / ObjectiveChanged` **B 从来没发过**；④ 收集物 8 个只有 UI 侧自计，**数据里没有 `collect` 项**；⑤ 没有开场、没有通关结算、没有存档落盘；⑥ 交互物在地图上**没有对应实体模型**（场景里的 `stone_lantern`、`small_bridge` 等只是静态布景，位置与 ini 不一致） |
 | 事件语义冲突 | `InteractableSystem::Trigger` 里 **Break 和 Push 都发 `EventType::Collected`（param=0）**，而 C 的收集计数把 `Collected` 当收集物自计（param<1 则 +1）→ 真实接入后会「击碎岩石 = 收集 +1」，需要先统一语义 |
-| 其他阻塞 | `NEXT_PLAN.md` 的 P0-1/2/3（`--demo-ui` 门控、`mapOpen` 双状态机、世界层未接）、P1-1（交互键 `F` 与提示 `[E]` 不一致）、P1-3（`--island/--start=boat` 等解析了没接线）、默认相机是 Orbit 而非 Follow；**主角仍是 `Props::AppendHeroMesh()` 的 298 三角程序化 Q 版占位、无任何动画**；且静态核对发现 `Props::Place()` 会清空 `hero` 的动态实例（`Props.cpp:427-431`），**合并后的 main 里 hero 大概率不渲染** → 由 **H-04** 一并修复，模型/动画详案见 `PLAN_HERO.md` |
+| 其他阻塞 | `NEXT_PLAN.md` 的 P0-1/2/3（`--demo-ui` 门控、`mapOpen` 双状态机、世界层未接）、P1-1（交互键实际 `F` 与提示 `[E]` 不一致）、P1-3（`--island/--start=boat` 等解析了没接线）、默认相机是 Orbit 而非 Follow；**相机只有 `C` 切 Orbit↔Follow 两态且 Orbit 与游玩键混用**（Q/E 升降占住交互键 `E`），没有独立的「自由看岛」状态 → 由 **P0.5 漫游镜头（V-38~V-42）** 整形成「游玩键位 / 漫游键位」两套互斥模式，交互键定为 `E`；**主角仍是 `Props::AppendHeroMesh()` 的 298 三角程序化 Q 版占位、无任何动画**；且静态核对发现 `Props::Place()` 会清空 `hero` 的动态实例（`Props.cpp:427-431`），**合并后的 main 里 hero 大概率不渲染** → 由 **H-04** 一并修复，模型/动画详案见 `PLAN_HERO.md` |
 
 ### 2. 画面（阴影）侧 —— 对照文章看
 
@@ -123,9 +123,9 @@
 
 ---
 
-## 四、阶段排期（约 9~10 个工作日；含 P1.5 角色 2.5~3 天；单人串行 / 三人并行约 4~5 天）
+## 四、阶段排期（约 10~11 个工作日；含 P1.5 角色 2.5~3 天、P0.5 漫游 0.5 天；单人串行 / 三人并行约 4.5~5.5 天）
 
-> 负责建议沿用 `WORKSTREAMS.md`：A = 操控/相机/Renderer 集成；B = 世界数据/道具/关卡数据；C = 界面/音频/流程呈现。当前用户（C）可先把 P0 与流程状态机做了；B→A 接线需 A 配合。
+> 负责建议沿用 `WORKSTREAMS.md`：A = 操控/相机/Renderer 集成；B = 世界数据/道具/关卡数据；C = 界面/音频/流程呈现。当前用户（C）可先把 P0 / P0.5 与流程状态机做了；B→A 接线需 A 配合。
 
 ### 阶段 P0 —— 止血 + 真实模式可玩（0.5~1 天）
 
@@ -133,22 +133,53 @@
 |---|---|---|
 | V-01 | 复用 `NEXT_PLAN` N-01：统一 `mapOpen` 状态机（`Renderer` 每帧以 `GameSession::MapOpen()` 为准写 `m_navState.mapOpen`，`HandleBack()`/`WantsFreeCursor()` 同源） | 真实模式 `M` 开/关不假死；`Esc` 先关图再退出 |
 | V-02 | 复用 N-02：叠层去门控（`NavOverlay` 始终 Build/Render；`--demo-ui` 只当数据源开关） | 不带 `--demo-ui` 也能看到罗盘/提示/横幅（真实数据 P1 后填） |
-| V-03 | 复用 N-03：根 `一键启动StylizedIsland.bat` 默认真实模式；合并两个 bat；默认相机改 **Follow**（Orbit 仍可 `C` 切） | 双击即 Follow 相机真实操控 |
-| V-04 | 交互键统一（**决策点 1**）：建议 `F`（Orbit 的 Q/E 不动），把 `UiText::PromptKey` 改为 `"[F] "` 并同步 `DEMO_SCRIPT`；或改键为 `E` 并解绑 Orbit QE | 提示键名与实际按键一致 |
+| V-03 | 复用 N-03：根 `一键启动StylizedIsland.bat` 默认真实模式；合并两个 bat；**默认相机改 Follow**（Orbit 不再用 `C` 切，改由 P0.5 的 `Tab` 漫游镜头承接；`R` 的相机复位含义见 V-39） | 双击即 Follow 相机真实操控 |
+| V-04 | 交互键统一（**决策点 1 已定：`E`**）：由 **V-38** 实施（`GameInput.cpp:27` `'F'`→`'E'` 一处；`UiText` 现成 `[E]` 不动）；`DEMO_SCRIPT`/HUD/文档同步归 **V-42** | 提示键名与实际按键一致 |
 | V-05 | `--island=N / --start=boat / --demo-nav / --style=N` 真正注入 `GameSession`（单岛先通） | 启动日志与实机均生效 |
 | V-06 | `MapBaker.cpp:317` warning 清零、`tools/` 临时快照清理、`static` 局部改成员（复用 N-05） | Release 0 warning、`tools/` 只剩正式工具 |
 
 **出口**：根 bat 启动即真实操控 + Follow 相机；`M`/`Esc` 无假死；构建干净。
 
+### 阶段 P0.5 —— 漫游镜头与键位统一（V-38~V-42，0.5 天；逻辑上归属 P0，编号续排）
+
+> **用户提案（2026-12-27）**：新增一个按键开启「漫游镜头」，开启后**所有按键都变成漫游镜头的操作**；关闭即回到默认的正常游玩键位。交互键由计划选定：**`E`**。
+
+**键位定案**（全局键 `F1 / O / B / N / T / V / F9` 在两种状态下都有效）
+
+| 状态 | 键位 |
+|---|---|
+| **游玩（默认，Follow 相机）** | `WASD` 移动 · 驾船（W/S 油门、A/D 舵）/ `Shift` 冲刺 / 右键按住环视 / 滚轮推拉 / **`E` 交互**（上下船 · 点灯 · 击碎 · 推动 · 拾取 · 关闭结算）/ `R` 回最近石灯存档点 / `M` 海图 / `Esc` 关海图 · 退出 / **`Tab` 进入漫游镜头** |
+| **漫游镜头（Orbit 自由相机）** | `WASD` 平移（`Shift` 加速）/ **`Q` 降 · `E` 升** / 左键拖动或右键按住旋转 / 滚轮推拉 / `R` 复位到进入时的机位 / `Tab` 或 `Esc` 返回游玩；此状态下 `M` 与交互不生效（先退出漫游） |
+
+**交互键为什么选 `E`**：① `WORKSTREAMS.md` 契约与全部界面文案（`[E] 上船 / 点灯 / …`）、C 的实机截图、`DEMO_SCRIPT.md` 写的都是 `E`，选它只需把 `GameInput.cpp:27` 的 `'F'` 改成 `'E'`（1 处）；选 `F` 要改文案、脚本与截图。② 之前选 `F` 的唯一理由是 Orbit 相机占着 Q/E 升降——现在 Orbit 只属于漫游镜头，游玩态 Q/E 空出来，冲突根因消失（漫游态无交互，E 只做升）。③ `C` 的 Orbit↔Follow 切换取消：相机只有「游玩 Follow」与「漫游 Orbit」两态，由 `Tab` 统一切换，`toggleCameraPressed` 移除。
+
+**漫游镜头规则**
+- **进入条件**：游玩态（OnFoot / Sailing）、海图未开、不在上下船过渡（0.7 s）、不在开场 / 通关环绕运镜、不在结算面板；不满足时按 `Tab` 忽略。进入时丢弃当前移动输入并清角色/船速度（不滑行）。
+- **冻结与继续**：进入后 `GameInput` 不再输出任何游玩动作（移动 / 冲刺 / 交互 / 上下船 / `R` 存档 / `M` 海图），`GameFlow` 阶段计时暂停、收集拾取与交互触发暂停；**世界演出继续**（水波 / 风摆 / 云 / 船随波 / 主角 Idle 动画），画面不是静止帧。
+- **相机接管**：进入时 Orbit 从当前 Follow 机位**无缝接管**——支点 = 角色胸口（`pp.y+1.6`）或船中心（`bp.y+1.0`），初始 yaw / pitch / dist 取自当前 Follow，不跳镜；之后沿用 `Camera::UpdateOrbit` 手感（WASD 平移随视距加速 `30+0.55·dist`、Q/E 升降、左键拖动 / 右键按住旋转、滚轮推拉、`R` 回进入机位）。
+- **退出**：再按 `Tab` 或 `Esc` 回游玩 Follow；P0.5 先瞬时切回（0.2~0.25 s 平滑回位作为可选打磨）；玩家位置 / 朝向 / 存档点 / 阶段进度不变；`Esc` 顺序：海图 → 漫游 → 退出。
+- **边界**：`F9` 设备重建后漫游机位保持；窗口失焦 / 最小化恢复不卡键，`m_dragging` 重置；拖动中切 `Tab` 要松开判定重置；TAA 在漫游移动时正常去抖、静止冻结；`--demo-ui` 演示层不参与漫游，但 `--demo-ui` 下 `Tab` 仍可用于自由看岛。
+- **HUD**：漫游时显示小徽标「漫游镜头」+ 一行操作提示（`Tab` 返回 · `WASD` 平移 · `Q E` 升降 · 拖拽旋转 · 滚轮推拉 · `R` 复位），**隐藏罗盘、`[E]` 提示、目标箭头与事件横幅**（不干扰取景）；F1 面板加一行「镜头 漫游 · 位置 x/y/z · 偏航/俯仰/距离」；退出恢复原 HUD。游玩态按键行同步为 `TAB 漫游镜头`、`E 交互`、`R 回存档点`。
+
+| 任务 | 内容 | 验收 |
+|---|---|---|
+| V-38 | **模式状态与输入分流**：`GameSession` 加 `m_roam` / `RoamMode()` / `SetRoam(bool)` / `ToggleRoam()`；`GameInput::Poll(raw, mapOpen, roam)` 按模式分发，`GameActions` 新增 `roamTogglePressed / roamMoveX / roamMoveZ / roamUp / roamYawDelta / roamPitchDelta / roamZoom`（或独立的 `RoamActions`）；交互键 `'F'→'E'`；移除 `toggleCameraPressed`（`C`） | 游玩态 `E` 交互生效、`Tab` 进出漫游；漫游态 WASD/QE/拖拽/滚轮只动相机，角色/船/计时不动 |
+| V-39 | **相机接管与退出**：`Camera` 加 `EnterRoamFromFollow(target, followYaw, followPitch, followDist)` 与 `ResetRoamHome()`；`UpdateOrbit` 只由漫游态驱动；退出回 Follow 不跳变；`Renderer` 在漫游时跳过 Follow 注入与 `R` 存档处理；`R` 在漫游 = 相机复位、在游玩 = 回存档点 | 进出漫游画面无跳镜；漫游里 `R` 不回存档点；退出后角色立即可控、无残留速度 |
+| V-40 | **HUD 与提示**：`UiText` 新增漫游徽标 / 操作行 / 面板行（中文，自动进字集）；`Hud.cpp` 按 `roam` 切显隐（隐藏罗盘 / 提示 / 箭头 / 横幅）；F1 面板显示漫游相机读数 | 1080p / 720p / 1440p 三档不遮挡、不溢出；两态切换 HUD 无残影 |
+| V-41 | **边界与状态机**：`Esc` 三层（海图 → 漫游 → 退出）；开场 / 通关运镜、上下船过渡、结算面板、海图打开时 `Tab` 忽略；F9 设备重建、窗口失焦、拖动中切换、TAA 抖动回归 | 边界清单逐条手测通过；无卡键、无不一致抖动、F9 后机位不丢 |
+| V-42 | **文档与键位同步**：`README.md` §4、`STATUS.md`、`DEMO_SCRIPT.md`、`COLLABORATION.md` 操作表按上表统一；`UiText::HudKey*` 同步；记录 `--demo-ui` 下漫游用法 | 文档 / HUD / 实际按键三者一致 |
+
+**出口**：游玩时是一套正常游戏键位（`E` 交互、Follow 相机）；按 `Tab` 立刻进入全键位自由相机（看岛、取景、检查阴影/水面），再按 `Tab` 无感回到游玩。
+
 ### 阶段 P1 —— 世界运行时接线（B→A→C，1.5~2 天，A 主、B/C 配合）
 
 | 任务 | 内容 | 验收 |
 |---|---|---|
-| V-07 | `WorldRuntime` 进 `Renderer`/`GameSession`：启动 `LoadIsland(1)` → `BuildIslandCpu(&terrain)`；`QuerySurface` 替换/包装 `PlayerController`/`BoatController` 的地形查询（保留原逻辑兜底） | 启动日志出现岛 id/seed/交互物数量；角色移动一致（回归） |
-| V-08 | 交互物实体化：`1_lantern_01` 用 `stone_lantern` 网格放到 (75,-7)；`1_rock_01` 新增 `rock_block`（程序化或 B 补）；`1_block_01` 新增 `stone_block`；`Props` 支持按交互物状态切换实例（可用/已碎/已推/已亮） | 场景里能看到三个交互物，位置与 ini 一致、贴地 |
-| V-09 | 事件语义理顺（**决策点 5**）：`InteractableSystem::Trigger` 中 Break/Push 不再发 `Collected`，改为各发自己的事件（或 `InteractableChanged` + param 区分）；真实收集物统一走 `Collected`（`param = 收集后总数`）。同步 `EventType` 定义与 `NavOverlay::QueueEvents` | 击碎岩石不会让「收集」+1；收集 8 个时横幅 `收集 n / 8` 正确 |
-| V-10 | 事件/目标/海图接到 C：`WorldRuntime::DrainEvents` → `m_navEvents` + `m_audio.PlayEvent`；`GameSession::Nav()` 填全：`viewYaw`（Follow 用 `YawFromDir(cam.Forward().x, cam.Forward().z)`；航行用船 heading）、`hasPrompt/promptKey`（`InteractInfo` + `BOARD/LAND`）、`showCompass`、`objectiveIsland/objectiveX/Z/Dist`、`map`（`WorldRuntime::Map()`）、`activeIsland` | 罗盘指向正确、`[E]/[F]` 提示出现、`M` 海图显示真实底图/迷雾/地标、收集进度正确 |
-| V-11 | 交互触发链：按交互键时若 `NearestAvailable` 命中交互物则 `Trigger`（优先于上下船）；`Done` 后实体状态变化（石灯亮、岩石消失、石块移动） | 走到石灯前按交互键：石灯变亮 + 提示消失；岩石可击碎、石块可推动 |
+| V-07 | `WorldRuntime` 进 `Renderer`/`GameSession`：启动 `LoadIsland(1)` → `BuildIslandCpu(&terrain)`；**先核对 `island_01.ini` 的 seed/尺寸/高度参数与 Renderer 现用硬编码地形（seed 20261224）是否一致**，不一致以 ini 为准重建 terrain 并回归植被/道具/出生点/海图；`QuerySurface` 替换/包装 `PlayerController`/`BoatController` 的地形查询（保留原逻辑兜底） | 启动日志出现岛 id/seed/交互物数量；地形与 `--dump-world` 的海图/位置对得上；角色移动一致（回归） |
+| V-08 | 交互物实体化：`1_lantern_01` 用 `stone_lantern` 网格放到 (75,-7)；`1_rock_01` 新增 `rock_block`（程序化或 B 补）；`1_block_01` 新增 `stone_block`；`Props` 支持按交互物状态切换实例（可用/已碎/已推/已亮）；**XZ 碰撞**：`WorldRuntime` 暴露障碍列表（未碎岩石圆 / 石块 AABB / 石灯小圆），`PlayerController` 步进后做圆-圆 / 圆-AABB 推出（无物理引擎，撞墙时回退至上一有效位置） | 场景里能看到三个交互物，位置与 ini 一致、贴地；未碎岩石确实挡路、石灯不穿模 |
+| V-09 | 事件语义理顺（**决策点 5**）：`InteractableSystem::Trigger` 中 Break/Push 不再发 `Collected`，改为各发自己的事件（或 `InteractableChanged` + param 区分）；真实收集物统一走 `Collected`（`param = 收集后总数`）。同步 `EventType` 定义与 `NavOverlay::QueueEvents`（**不新增契约字段**：C 现有「`param ≥ 1` 视为收集后总数」的自计逻辑直接正确） | 击碎岩石不会让「收集」+1；收集 8 个时横幅 `收集 n / 8` 正确 |
+| V-10 | 事件/目标/海图接到 C：`WorldRuntime::DrainEvents` → `m_navEvents` + `m_audio.PlayEvent`；`GameSession::Nav()` 填全：`viewYaw`（Follow 用 `YawFromDir(cam.Forward().x, cam.Forward().z)`；航行用船 heading）、`hasPrompt/promptKey`（`InteractInfo` + `BOARD/LAND`）、`showCompass`、`objectiveIsland/objectiveX/Z/Dist`、`map`（`WorldRuntime::Map()`）、`activeIsland` | 罗盘指向正确、`[E]` 提示出现、`M` 海图显示真实底图/迷雾/地标、收集进度正确 |
+| V-11 | 交互触发链：按 `E` 时若 `NearestAvailable` 命中交互物则 `Trigger`（优先于上下船）；`Done` 后实体状态变化（石灯亮、岩石消失、石块移动）；推石块 = 按一次沿朝向推进一档（可多步到槽，步子带 0.3 s 缓动与音效）；角色触发时自动面向交互物 | 走到石灯前按 `E`：石灯变亮 + 提示消失；岩石可击碎、石块可逐档推到槽位 |
 
 **出口**：真实模式里能走、能坐船、能触发 3 种交互物，事件出现在横幅/音频，海图是真实数据。
 
@@ -165,19 +196,20 @@
 
 **出口**：主角是带描边/投影/动画的 KayKit 骑士，待机/走/跑/交互/击碎/欢呼全部正常，F9 设备重建后仍正常。
 
-### 阶段 P2 —— 第一关流程（1.5~2 天，C 主、B 配合数据）
+### 阶段 P2 —— 第一关流程（1.75~2.25 天，C 主、B 配合数据）
 
 | 任务 | 内容 | 验收 |
 |---|---|---|
 | V-12 | `GameFlow.h/.cpp` 状态机（Intro→ToLantern→ToRock→ToBlock→ToSummit→Cleared→Epilogue）：读交互物状态与玩家位姿，输出当前阶段、目标点、目标文本 key、是否完成；`WorldEvent` 驱动推进 | `--flow-sim` 离线跑通全链（无需窗口）：模拟依次交互 3 件 → 到山顶 → Cleared |
-| V-13 | 目标引导呈现：顶部/底部新增一行「当前目标：xxx」（`UiText` 新增 7 条文案：点亮石灯/击碎岩石/推动石块/登上山顶/乘船离岛/第一关通关/开场字幕）；目标点灌进 `NavState.objective*`（罗盘菱形、屏外箭头、海图目标自动跟随当前阶段目标） | 每一步目标行与罗盘/海图指向一致，阶段切换即更新 |
-| V-14 | 开场：启动后 3 秒运镜（相机从海面高处推到出生点）+ 淡入 + 一行字幕；任意键跳过 | 进游戏有开场感，可跳过 |
-| V-15 | 通关结算：山顶触发后镜头环绕 3~4 秒 → 金色横幅「第一关通关」+ 结算面板（用时、收集 x/8、石灯点亮状态）→ 按交互键关闭 | 全流程能走到结算；面板不挡关键信息、可关闭 |
-| V-16 | 收集物 8 个：`island_01.ini` 加 `[collect.01..08]`（pos/radius）；`WorldRuntime` 解析、`Props` 放小物件、玩家靠近自动拾取并发 `Collected(param=总数)`；C 侧被 `NavOverlay` 正确计数 | 走一圈可收齐 8 个，海图/结算显示 `8 / 8` |
-| V-17 | 石灯存档 + 重生：`R` 回最近点亮的石灯；落水/掉出世界自动回存档点（未点亮则回 spawn）；（可选）`save.ini` 落盘 | 点亮石灯后落水/按 R 回到石灯旁 |
+| V-13 | 目标引导呈现：顶部/底部新增一行「当前目标：xxx」（`UiText` 新增 7 条文案：点亮石灯/击碎岩石/推动石块/登上山顶/乘船离岛/第一关通关/开场字幕）；目标点灌进 `NavState.objective*`（罗盘菱形、屏外箭头、海图目标自动跟随当前阶段目标） | 每一步目标行与罗盘/海图指向一致，阶段切换即更新；**1080p / 720p / 1440p 三档离线镜像核对不压罗盘/横幅/提示** |
+| V-14 | 开场：启动后 3 秒运镜（相机从海面高处推到出生点）+ 淡入 + 一行字幕（含首操作提示：`WASD` 移动 · `E` 交互 · `Tab` 漫游镜头）；任意键跳过 | 进游戏有开场感，可跳过；跳过键不误触交互 |
+| V-15 | 通关结算：山顶触发后镜头环绕 3~4 秒 → 金色横幅「第一关通关」+ 结算面板（用时、收集 x/8、石灯点亮状态）→ `E` 关闭 | 全流程能走到结算；面板不挡关键信息、可关闭；窗口尺寸变化时布局不破 |
+| V-16 | 收集物 8 个：`island_01.ini` 加 `[collect.01..08]`（pos/radius）；`WorldRuntime` 解析、`Props` 放小物件、玩家靠近自动拾取并发 `Collected(param=总数)`；C 侧被 `NavOverlay` 正确计数（不新增契约字段） | 走一圈可收齐 8 个，海图/结算显示 `8 / 8` |
+| V-17 | 石灯存档 + 重生：`R` 回最近点亮的石灯；落水/掉出世界自动回存档点（未点亮则回 spawn）；（可选）`save.ini` 落盘 | 点亮石灯后落水/按 R 回到石灯旁；漫游态 `R` 不触发（见 V-39） |
 | V-18 | 关卡数据微调：按实际地形确认岩石「堵路」位置可挡路、石块槽位、8 个收集点都在可走区域；`--verify-route` 扩展校验收集点与槽位 | `--dump-world --island 1 --verify-route` PASS；人工走一遍全流程无卡死 |
+| V-19 | **重开与状态复位**：结算面板显示「`E` 关闭 · `R` 重新开始本关」；`GameFlow::Reset()` 把交互物回 `Available/Locked`、收集清零、计时归零、角色回 spawn、船回出生水域、存档点回初始、海图迷雾/图钉回初始；落盘存档（若做）读取时不触发 | 通关后 `R` 可完整重玩一遍，无残留状态（交互物/收集/计时/海图一致）；`--flow-sim` 加「通关→重开→再通关」用例 |
 
-**出口**：从启动到结算，一名没看过文档的人能跟着目标行走完第一关。
+**出口**：从启动到结算，一名没看过文档的人能跟着目标行走完第一关；结算后按 `R` 能干净地重玩一遍。
 
 ### 阶段 P3 —— 阴影 Tier 1（1 天，任何一人可主做）
 
@@ -213,21 +245,22 @@
 | V-33 | 音效占位替换：`Audio` 从静音占位改为程序合成短音（点灯/击碎/推动/收集/登顶/UI 开合/上船），或读 wav 资源 | 各事件有可听辨音效；无爆音 |
 | V-34 | HUD 按键行/文案更新（`C/F/M/R/Shift`、`F1` 面板中文、`镜头` 行在 Follow 下含义），清理过时文案 | HUD 与真实键位一致 |
 | V-35 | 文档统一：`STATUS.md`、`README.md`、`DEMO_SCRIPT.md`（改为真实第一关流程演示）、`PERFORMANCE.md`（新阴影/光照实测）、`WORKLOG.md`、`COLLABORATION.md` | 接手读文档能跑通第一关 |
-| V-36 | 演示材料：1080p 全流程截图 6~8 张（开场/石灯点亮/击碎岩石/推石块/登顶结算/海图/720p）、3 分钟流程视频脚本；`--flow-sim` + `--verify-route` 存档结果 | 截图与脚本齐 |
-| V-37 | 合入 `main` + 质量门（0 warning、F9 设备重建回归、`O/B/N/T` 性能回归） | 全部打勾 |
+| V-36 | 演示材料：1080p 全流程截图 6~8 张（开场/石灯点亮/击碎岩石/推石块/登顶结算/海图/漫游镜头全景与逆光取景/720p）、3 分钟流程视频脚本；`--flow-sim` + `--verify-route` 存档结果 | 截图与脚本齐 |
+| V-37 | 合入 `main` + 质量门（0 warning、F9 设备重建回归、`O/B/N/T` 性能回归、漫游全景帧耗时回归、`--flow-sim` 重开用例） | 全部打勾 |
 
 ---
 
 ## 五、需要先确认的决策点
 
-1. **交互键**：`F`（保持 Orbit 的 Q/E，改提示文案为 `[F]`，1 行改动）还是 `E`（Follow 用 E，Orbit 的 QE 另搬）？—— 推荐 `F`，最省事。
+1. **交互键（已定，2026-12-27）**：选 **`E`**——与 `WORKSTREAMS.md` 契约、现有全部 UI 文案（`[E] 上船 / 点灯 / …`）与演示脚本一致，只改 `GameInput.cpp:27` 一处；Orbit 的 Q/E 升降只保留在漫游镜头内，`C` 切相机取消；规则见 P0.5。
 2. **开场形式**：3 秒运镜 + 字幕（推荐，成本低、有仪式感）还是直接落位 + 引导行？
-3. **通关后**：结算即止（第一关闭环），还是接「乘船离岛 → 第二岛预告」？—— 推荐先结算即止，离岛预告作可选。
+3. **通关后**：结算即止（第一关闭环），还是接「乘船离岛 → 第二岛预告」？—— 推荐先结算即止，离岛预告作可选；重开用 `R`（V-19）。
 4. **收集物定位**：纯探索奖励（计数/结算显示）还是绑定主线/真结局？—— 推荐前者。
 5. **事件语义**：Break/Push 从 `Collected` 拆出去（推荐，需动 `Interactable.cpp` 与 `GameEvent` 枚举）还是 C 侧按 `id` 前缀过滤？
 6. **画面优先级**：按 P3（软阴影 + 阴影色阶/色相 + 水面阴影，对照文章的"画对"）→ P4（石灯点光/时段/体积光）顺序做；V-22、V-26、V-30 均可砍。
-7. **分工与周期**：单人串行约 9~10 天（含 P1.5 角色 2.5~3 天）；若 A/B 可并行接线，可压到 4~5 天。
+7. **分工与周期**：单人串行约 10~11 天（含 P0.5 漫游 0.5 天、P1.5 角色 2.5~3 天、V-19 重开）；若 A/B 可并行接线与 P3 并行做画面，可压到 4.5~5.5 天。
 8. **主角模型（已定，2026-12-27）**：用 **KayKit Knight 原版完整外观**（`preview_knight.png` 左半），不改模型/配色；休闲版留作 `bake_hero.py --variant casual`；6 段动画 12 fps 烘焙，H-01~H-09 详案见 `docs/PLAN_HERO.md`。
+9. **漫游镜头（已定，2026-12-27）**：独立开关默认 **`Tab`**（集中在 `kRoamToggleVk` 常量，易改）；进入时从 Follow 无缝接管、冻结玩法但世界演出继续、隐藏罗盘/提示/横幅；退出默认瞬时（0.2~0.25 s 平滑回位作可选）；漫游中 `M`/交互无效，`Esc` 分层按「海图 → 漫游 → 退出」。规则与任务见 P0.5。
 
 ---
 
@@ -236,6 +269,10 @@
 | 风险 | 影响 | 兜底 |
 |---|---|---|
 | 交互物实体网格（岩石/石块）没有现成 siprop | P1 卡住 | 先用程序化低模（与 hero 同法）或复用 `rock` 植被网格放大；B 之后可替换 |
+| `island_01.ini` 的 seed/尺寸/高度参数与 Renderer 硬编码地形不一致 | V-07 建出来的地形/海图/出生点/交互物坐标对不上 | V-07 第一步先比对并统一到 ini（重建 terrain、回归植被/道具/出生点），`--verify-route` 复核 |
+| 阻挡/推块碰撞把玩家卡进地形或被推出世界 | 走不动 / 掉出边界 | 推出后回退至上一有效位置 + 落水回存档点兜底；碰撞常量可一键关闭（降级为「不挡路只解锁」） |
+| 漫游镜头拉远暴露性能问题（全景海面/全岛植被/阴影），或鼠标捕获/失焦/TAA 状态出错 | 卡顿或卡键 | V-41 手测边界；性能不达标时限制漫游 `kMaxDistance`（如 ≤ 800 m）或降到 460 m；TAA 复用现有运动判定 |
+| 重开后状态残留（交互物/收集/计时/石灯/海图） | 二次游玩异常 | V-19 显式 Reset 列表 + `--flow-sim` 加「通关→重开→再通关」用例 |
 | `Water.hlsl` 加阴影要改 `WaterPass` 根签名（A 的代码） | 协调成本 | 若 A 不同步，把 V-25 移到 P4；其余阴影升级不依赖它 |
 | PCSS 的 blocker search 用 `Load` 读深度 | 根签名/格式不符 | 已确认阴影 SRV 是 `R32_FLOAT` 且单独视图；不行就停在 V-20 的 Poisson PCF 版本 |
 | 三级色阶改动与现有 Ramp/材质耦合（沙滩 celBias、道具/植被各自调用） | 画面回退 | 先加一个调试开关常量，A/B 对比后再默认启用；每个材质行可单独回退 |
@@ -243,7 +280,7 @@
 | 收集物/槽位坐标靠猜 | 玩家走不到 | `--verify-route` 扩展做离地高度与可走性检查 + 人工实测一遍 |
 | 体积光/云影效果不佳 | 画面显脏 | 常量置 0 即关闭，不达标直接关 |
 | 角色烘焙/接入出意外（镜像反、描边裂、资产过大） | 主角仍是占位 | `hero.sihero` 缺失/版本不符自动回退旧 `AppendHeroMesh()` 程序化小人，不阻塞其它阶段；最低可交付 H-01~H-06（2.1 d）；细节兜底见 `PLAN_HERO.md` §11 |
-| 时间不够 | 削弱交付 | 砍 P4 的 V-30、P5 的 V-33 与落盘存档；P0~P3 是核心不可砍 |
+| 时间不够 | 削弱交付 | 砍 P4 的 V-30、P5 的 V-33 与落盘存档；**P0（含 P0.5 漫游）+ P1 + P2 + P3 是核心不可砍** |
 
 ---
 
