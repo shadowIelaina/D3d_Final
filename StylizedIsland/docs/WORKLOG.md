@@ -1077,3 +1077,9 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - **静态核对发现现存 bug**：`Props::Load()` 末尾 `AppendHeroMesh()` 放进 1 个隐藏实例，紧接的 `Props::Place()` 对全部 mesh 做 `m.instances.clear()`（`Props.cpp:427-431`）→ hero 无实例 → `CreateGpu` 跳过、`UpdateHeroInstance` 直接 `return false`，**合并后的 main 里主角大概率不渲染**（待实机确认）；列入 H-04 第一步修（`Place()` 保护 `"hero"` 网格并重补隐藏实例）。
 - 产出 **`docs/PLAN_HERO.md`**（12 节）：现状与 bug、选型对比、资产事实/筛选/动画表、`sihero` 字节级格式、`tools/bake_hero.py` 流程（含 `x=-x` 镜像 + 翻转绕序保左右手、归一化到 1.60 m/脚底 y=0、调色板最近邻取顶点色、逐帧焊接平滑法线、`--sheet` 独立回读拼图）、引擎改动逐文件表（`RootSignatureBuilder::AddRootSrv`、`PropPass` 主/描边/阴影根签名加根 SRV + `b1` 根常量、`PerFrameConstants` 624→656 B 加 `heroAnim0/1`、`HeroAnim.h/.cpp`、`GameSession` 接线、`Renderer` 加载顺序与 scale 1.0/outline 0.6、`--hero-check`/`--anim-sim`）、动画状态机与默认参数、7 项离线+实机验证清单、H-01~H-09 排期（2.5~3 人日）、风险兜底、默认项。
 - 同步 `ROADMAP_V2.md`：顶部目标加第 ④ 条并指向 PLAN_HERO；现状阻塞行补 hero 占位与 Place bug；新增「阶段 P1.5 主角模型与动画（2.5~3 天）」入排期（总工期改 9~10 人日）；决策点 8 记「模型已定」；风险表加角色兜底行。`STATUS.md` 顶部加 PLAN_HERO 链接。本次只写文档，未改任何源码/资产。
+
+### [C] README 当前状态同步 + 维护要求（2026-12-27 00:52）
+
+- 用户要求：把根目录 `README.md` 的当前状态更新到现状，并要求之后所有人工作也必须更新这个状态。
+- `README.md`：文首加「当前阶段（最后更新：2026-12-27）」+「维护要求（后续所有参与者必读）」；§1 状态表重写——M7 改 🚧 待实机演练；M8+ 原「尚未开工」拆成 路线 A（✅ 合入 PR #4，未联调）/ 路线 B（✅ 合入 PR #3，`m_world = null`）/ 路线 C（✅ 合入 PR #1，实机确认 + 待办）/ P0 止血（⬜ 下一步）/ P1.5 主角（模型已定、计划完成未开工）/ P2~P5 第一关与画面（计划完成未开工）；§3 补启动开关说明 + 「启动入口现状」引用（默认 `--demo-ui`、真实操控待 P0 接线）；§4 补路线 A 真实操控键位与提示 `[E]`/实际 `F` 的说明；§5 目录树补 `assets/islands`、`tools` 辅助脚本、`docs/*`（STATUS/ROADMAP_V2/NEXT_PLAN/PLAN_HERO/DEMO_SCRIPT）、`src/gameplay|world|audio`、`Props` hero 占位；§7 已知限制顶部加「合并后尚未端到端联调」6 条 + 主角占位 + 预算仍是 M7 数据。
+- `docs/COLLABORATION.md`：§0 与 §7 提交自检清单加**必做项**——更新 `README.md` §1 状态表与文首「最后更新」行；并同步 `STATUS.md` / `WORKLOG.md`（状态没同步的 PR 不合入）。`STATUS.md` 顶部加维护要求一行。本次只改文档，未改源码。

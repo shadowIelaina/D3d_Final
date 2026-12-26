@@ -11,7 +11,12 @@
   12/16/24 px 中文点阵，界面文案集中在 `src/ui/UiText.h`）。
 - **程序化生成**：地形、splat、色阶 LUT、植被、小帆船全部代码生成；M4 的和风地标道具取自本地
   `资源/场景素材/` 的 SakuraRally（MIT）与 Quaternius（CC0）低模，由 `tools/bake_props.py` 离线烘焙成
-  `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)。
+  `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)
+  （主角改用 KayKit Knight 的方案见 [docs/PLAN_HERO.md](docs/PLAN_HERO.md)，模型与许可已归档 `.workbuddy/hero_candidates/`，**尚未开工**）。
+
+> **当前阶段（最后更新：2026-12-27）**：渲染 M0~M5b 完成并实机确认；玩法三条路线 **A / B / C 已全部合入 `main`**（PR #4 / #3 / #1），但**尚未端到端联调**（世界层没接运行时、`--demo-ui` 仍是假数据、`mapOpen` 有两套状态机）；合并后检查见 [docs/NEXT_PLAN.md](docs/NEXT_PLAN.md)，新计划 **[docs/ROADMAP_V2.md](docs/ROADMAP_V2.md)**（第一关可玩化 + 赛璐璐阴影）与主角接入详案 **[docs/PLAN_HERO.md](docs/PLAN_HERO.md)**（KayKit Knight，模型已定、未开工）已写完；**下一步从 P0 止血（V-01~V-06）开工**。
+>
+> **维护要求（后续所有参与者必读）**：每次提交 / 合并——不论代码、着色器、资产、数值、计划还是文档——都**必须**同时更新 **本文件 §1「当前状态」表** 和上面这行「最后更新：日期 + 一句进展」，并在 `docs/STATUS.md`、`docs/WORKLOG.md` 留下对应记录。提 PR 时按 [docs/COLLABORATION.md](docs/COLLABORATION.md) §7 的自检清单逐条勾选（其中「已更新 README §1 当前状态与文首最后更新行」为必做项）；**状态没同步的 PR 不合入**。
 
 ![M1 地形](docs/screenshots/M1_terrain.png)
 ![M2 海水与云（调优第一轮实机 13:56；云团矩形裁切、海面细碎白条已在后续轮次修正，待新一轮截图替换）](docs/screenshots/M2_ocean_clouds.png)
@@ -36,7 +41,7 @@
 
 ## 1. 当前状态
 
-| 里程碑 | 内容 | 状态 |
+| 里程碑 / 阶段 | 内容 | 状态 |
 |---|---|---|
 | M0 | 窗口 / Flip 交换链(×3, AllowTearing) / 清屏 / HUD / GPU 逐 Pass 计时 / 设备丢失重建 | ✅ |
 | M1 | 程序化地形（高度场+侵蚀+splat+网格）/ 解析天空 / CSM×3 阴影 / Cel 光照 / 环绕相机 / 太阳调参 | ✅ |
@@ -46,12 +51,18 @@
 | M4.5 | **风之杖 HD 方向融合**：卡通动态海水（Voronoi 泡沫格网 + 深蓝暗环 / Cel 涌浪色带 / 顺风白浪 / 岸线同心泡沫环 / 小船泡沫环）；岩石改为水密 80 面圆润块面；M4 道具整体放大 ~1.5×、木桥提亮；水面花纹屏幕空间抗锯齿 + 掠射角淡出（修低角度撕裂） | ✅ 实机确认（18:04，截图 `M4.5_props.png` / `M4.5_water_lowangle.png`） |
 | M5 | 后处理：**M5a** HDR 场景缓冲（RGBA16F）+ SSAO + Bloom 4 级金字塔 + ACES 色调映射 + 开阔海域多尺度涌浪/白浪/海雾补蓝；**M5b** TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 clamp）+ 全屏深度/法线描边（Roberts Cross，`O` 开关）+ 地形细节法线（`T` 开关 TAA） | ✅ M5a 实机确认（19:26）；**M5b 实机确认（23:08，四张复测图 `M5b_final_*.png`）** |
 | ~~M6~~ | ~~HUD 环境调参面板~~ | ❌ 已取消并回退（2026-12-25）：后续按游戏做、场景固定，不做运行时环境调参（太阳/时段/雾/风/水参数写死）；动态天气后续再议。HUD 只保留相机操作与 O/B/N/T 开关提示 |
-| M7 | 性能收口（预算实测、设备丢失演练、文档） | ⬜ |
-| M8+ | **玩法路线（已拆分为三条并行路线，尚未开工）**：风之杖 HD 式第三人称跟拍相机与操控（A）→ 世界/关卡/多岛风格（B）→ 导航罗盘与实时海图（C）；设计见 [docs/PLAN.md](docs/PLAN.md) §9，**并行拆分、文件边界、接口契约与 GitHub 协作规范见 [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md)** | ⬜ 规划（已拆 A/B/C 三路） |
+| M7 | 性能收口（预算实测、设备丢失演练、文档） | 🚧 代码与文档完成（`docs/PERFORMANCE.md`、HUD `VRAM` 读数、`F9` 与 `--test-device-lost` 演练路径，09:20 实测 TRI 311,589 / DC 98 / GPU 2.60 ms）；**待实机 `F9` 演练与 `PERFORMANCE.md` §8 回填** |
+| **路线 A**（M8 / M9 / M11 渲染侧） | 输入与角色/船/相机：`GameSession`、`GameInput`、`PlayerController`、`BoatController`、Follow 相机（`C` 切 Orbit↔Follow）、上下船、船尾迹泡沫（`WakeConstants`）、程序化 Q 版 `hero` 占位（`Props::AppendHeroMesh`）、角色胶囊撞地行走 | ✅ 代码完成并合入 `main`（PR #4，A-01~A-07）；**未与 B/C 联调**：`Renderer` 不读 `GameSession::Nav()`、叠层仍 `--demo-ui` 门控、默认相机仍是 Orbit、`hero` 实例被 `Props::Place()` 清空（详见 `ROADMAP_V2.md` P0） |
+| **路线 B**（M10 数据 / M11 多岛管线） | 岛 ini 数据底座（`island_01/02.ini`）、`MapBaker` 海图（512² 底图 + 256² 迷雾）、hero/boat 拆分接口、`StylePack`、`QuerySurface` 与干燥沙滩 spawn、交互物系统（Light/Break/Push + 事件队列）、多岛管线（`island_02` 原型）、`--dump-world --verify-route` 13 项校验 | ✅ 全部交付并合入 `main`（PR #3，B-01~B-08）；**`WorldRuntime` 未接入运行时**（`Renderer.h` 里仍是 `m_world = null` 占位），无真实交互物与海图数据 |
+| **路线 C**（M12 导航与界面） | `NavOverlay` 罗盘（中文方位字 / `航向 xxx` / 目标菱形 + 距离）、`[E]` 交互提示、事件横幅队列、屏外目标边缘箭头、`M` 实时海图（0.5~3× 缩放 / 拖动平移 / 放钉上限 8 / 右键删钉 / 方向键平移 / 侧栏「收集 n / 8 + 地标 k / m」）、`Audio` 音效占位（XAudio2→winmm→静默）、界面全中文化（`UiText.h` + `BitmapFont` 宋体 12/16/24 px 中文点阵） | ✅ 全部完成 + 收尾 + 实机确认（PR #1，C-01~C-07；11:18 中文游玩态 `C_demo_prompt.png`、11:41 海图 2.66× `C_demo_chart_pins_zoom.png`）；**待办**：4 张实机截图补拍（见 `DEMO_SCRIPT.md` §4）、`--demo-ui` 假数据待 P0 接真实数据、音效实机听感未确认 |
+| **P0 止血**（合并后） | `ROADMAP_V2.md` V-01~V-06：默认进真实模式（去掉默认 `--demo-ui` 混叠）、`GameSession→NavOverlay` 接线、`WorldRuntime` 接入、`mapOpen` 合并为一套状态机、交互键 `F`/`E` 与提示统一、`--island/--style/--start=boat` 开关接线、清理 `tools/` 合并残留 | ⬜ **待开工（下一步）**；问题清单见 [docs/NEXT_PLAN.md](docs/NEXT_PLAN.md) |
+| **P1.5 主角模型与动画** | KayKit Knight（CC0，原版完整装备外观已拍板）离线烘焙为 `assets/hero.sihero` 逐帧顶点动画（Idle/Walking/Running/Interact/1H_Chop/Cheer，12 fps，88 帧，1.60 m），`HeroAnim` 状态机 + 主通道/描边/阴影三 pass 同源姿态 | ⬜ **计划完成、未开工**（模型与许可已归档 `.workbuddy/hero_candidates/`）；H-01~H-09 共 2.5~3 人日，详案 [docs/PLAN_HERO.md](docs/PLAN_HERO.md) |
+| **P2~P5 第一关流程 + 画面** | 第一关五步主线（开场运镜→点亮石灯[存档]→击碎堵路岩石→推石块入槽→登顶结算）+ 8 收集物 + `GameFlow` 状态机 + `--flow-sim`；赛璐璐阴影（Poisson Disk 软阴影 / 半影 / 级联混合 / 三级阴影色阶 / 阴影色相与暖色交界线 / 水面接收阴影 / bias）、石灯点光与太阳时段、接触阴影与描边距离衰减、打磨 | ⬜ **计划完成、未开工**（[docs/ROADMAP_V2.md](ROADMAP_V2.md)，约 6~7 人日 + 主角 2.5~3 人日，7 个决策点待拍板） |
+| M8~M13 原里程碑 | 已重组为上面三条路线（A/B/C）与 ROADMAP_V2 的 P0~P5；对应关系见 `WORKSTREAMS.md` 与 `NEXT_PLAN.md` §七 | ✅ 路线均已合入；体验向目标（第一关/画面）仍在后续阶段 |
 
 技术方案见 [docs/PLAN.md](docs/PLAN.md)，逐轮实现记录与踩坑见 [docs/WORKLOG.md](docs/WORKLOG.md)，
-**M8+ 并行协作请看 [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md)（三条路线 / 接口契约 / 检查点 / issue-PR 流程）**，
-**接手/协作请看 [docs/COLLABORATION.md](docs/COLLABORATION.md)**。
+**当前进展与对接**见 [docs/STATUS.md](docs/STATUS.md) 与 **[docs/ROADMAP_V2.md](docs/ROADMAP_V2.md)**（含合并后问题清单 [docs/NEXT_PLAN.md](docs/NEXT_PLAN.md)、主角详案 [docs/PLAN_HERO.md](docs/PLAN_HERO.md)），
+**三条路线分工与接口契约见 [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md)**，**接手/协作规范见 [docs/COLLABORATION.md](docs/COLLABORATION.md)**。
 
 ## 2. 环境要求
 
@@ -71,6 +82,13 @@
 # 只看 M7 基线（不带 --demo-ui）：一键启动StylizedIsland.bat /plain
 # 只编译不启动：一键启动StylizedIsland.bat /buildonly；查看全部选项：/help
 
+# 其他启动开关（路线 A/B 已合入 main）：
+#   --demo-nav          用假位姿点驱动 Follow 相机（C 键在 Orbit↔Follow 间切换）
+#   --start=boat        开局在船上（航行模式）
+#   --island=N / --style=N  选岛与风格包（解析已支持，当前仅有 island_01/02 与默认风格）
+#   --dump-world --island N --verify-route   离线校验通道（不建 GPU，B 的 13 项关卡校验）
+#   --test-device-lost  启动后自动重建 GPU 资源 3 次（M7 设备丢失演练）
+
 # 或者在 StylizedIsland/ 目录内单独操作：
 # 一键编译（Debug），自动把 dxcompiler.dll / dxil.dll 拷到 bin\，并同步 shaders\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -81,6 +99,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Run
 # Release
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 ```
+
+> **启动入口现状**：根目录 `一键启动StylizedIsland.bat` **默认仍带 `--demo-ui`**（路线 C 演示叠层：假位姿/假事件）；`/plain` 才回到不带叠层的基线。路线 A 的真实操控代码已在 `main` 里，但 `Renderer` 还没接 `GameSession::Nav()` 与 `WorldRuntime`，`--demo-ui` 开启时真实操控与假位姿叠层会同时存在——这是 `ROADMAP_V2.md` P0 止血（V-01~V-06）要修的第一项；修好后默认入口改为直接进真实模式。
 
 CMake（已安装 cmake 的环境）：
 
@@ -108,6 +128,12 @@ cmake --build build --config Release
 | `F1` / `V` / `Esc` | 显隐调试面板 / 切换垂直同步 / 退出（`--demo-ui` 下调试面板**默认收起**、罗盘贴顶居中；按 `F1` 可展开面板，罗盘自动下移让位；海图打开时 `Esc` 先关图） |
 | `M` | （`--demo-ui`）开 / 关实时海图；图内滚轮缩放、左键放钉/拖动平移、右键删钉、方向键平移（详见 `docs/STATUS.md`「路线 C 演示模式」） |
 | `F9` | **设备丢失恢复演练**：先等 GPU 完成，再走与真实设备丢失相同的完整重建路径（不写进 HUD，见 `docs/PERFORMANCE.md` §6） |
+| `WASD` / `Shift` | **（路线 A 真实操控）** 角色移动 / 冲刺（海图打开时冻结操控） |
+| 右键按住 / 滚轮 | （真实操控）环视 / 推拉相机 |
+| `F` / `C` / `R` | （真实操控）交互·上下船 / 切 Orbit↔Follow 相机 / 重置（相机或回最近存档点） |
+| `M` | （真实操控，路线 A）开关海图逻辑：目前**只冻结操控**，海图画面与光标要等 P0 把 `mapOpen` 两套状态机合并、接入 `NavOverlay` 后才可见 |
+
+> **路线 A 真实操控的接入现状**：代码已合入 `main`，但默认相机仍是 Orbit、叠层仍由 `--demo-ui` 驱动假数据；交互提示暂写 `[E]` 而实际按键是 `F`（`E` 被 Orbit 相机的 Q/E 升降占用）。这些都在 `docs/ROADMAP_V2.md` 的 P0（V-01~V-06）里统一处理，**P0 完成前以 M7 基线 + `--demo-ui` 演示为准**。
 
 > 原来的 `1/2/3` 晨/午/黄昏与方向键调太阳随 M6 一并取消：场景固定为默认太阳（仰角 ≈42°、方位 41°）。TAA 的 Halton 亚像素相位现在只在相机移动时推进、静止时冻结，所以静止画面不再有 ±0.5 px 的轻微晃动。
 
@@ -119,18 +145,25 @@ StylizedIsland/
 ├─ build.ps1 / run.ps1                       # 本机编译验证与启动
 ├─ assets/
 │  ├─ props.siprop                           # M4 道具烘焙产物（SIPROP1，24 件网格 / 13,800 三角 / 1.4 MB）
+│  ├─ islands/island_01.ini, island_02.ini   # 路线 B：岛数据底座（地形参数 / 地标 / 交互物 / 收集物 / 关卡规则）
 │  └─ licenses/                              # SakuraRally MIT 许可与 README（再分发必须保留）
 ├─ tools/
 │  └─ bake_props.py                          # 离线烘焙器：资源/场景素材/*.glb → props.siprop（含程序化小帆船）
+│                                            # （bmp2png.py 等辅助脚本；合并残留的 main_*/merged_* 待 P0 清理）
 ├─ docs/
+│  ├─ STATUS.md                              # 交接速览（做到哪 / 怎么跑 / 未完成 / 已知问题）
+│  ├─ ROADMAP_V2.md                          # 2026-12-27 起的计划：P0 止血 → 第一关可玩化 → 赛璐璐阴影 → 打磨
+│  ├─ NEXT_PLAN.md                           # 合并后检查结论（P0/P1/P2 问题清单）
+│  ├─ PLAN_HERO.md                           # 阶段 P1.5 主角模型/动画接入详案（KayKit Knight，未开工）
 │  ├─ PLAN.md                                # 技术方案与验收锚点
 │  ├─ WORKLOG.md                             # 逐里程碑工作记录 + 踩坑
-│  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 验证）
+│  ├─ COLLABORATION.md                       # 协作指南（怎么加 Pass / 规范 / 提交自检清单）
 │  ├─ PERFORMANCE.md                         # M7 性能预算：目标 vs 实测 / Pass 耗时 / 显存拆解 / 设备丢失演练
 │  ├─ WORKSTREAMS.md                         # M8+ 三条并行路线（A/B/C）、接口契约、CP 检查点、GitHub 协作规范
+│  ├─ DEMO_SCRIPT.md                         # 10~15 分钟演示流程 + 截图归档清单
 │  ├─ ASSETS.md                              # 素材调研结论、烘焙清单、授权
 │  ├─ assets/                                # 素材预览图（preview_*.png）
-│  └─ screenshots/                           # 里程碑截图
+│  └─ screenshots/                           # 里程碑截图 + `C_demo_*.png`（路线 C 中文界面实机）
 ├─ shaders/
 │  ├─ Hud.hlsl  Sky.hlsl  Terrain.hlsl  Vegetation.hlsl  Prop.hlsl  Water.hlsl
 │  ├─ CloudBillboard.hlsl  ShadowDepth.hlsl
@@ -140,13 +173,18 @@ StylizedIsland/
 │     ├─ StylizedLighting.hlsl               # Cel 色阶 + 高光块 + Rim + CSM + 雾
 │     └─ SharedTypes.h                       # 每帧常量（C++ 镜像：src/render/FrameConstants.h）
 └─ src/
-   ├─ main.cpp                               # 主循环、热键、设备丢失恢复
+   ├─ main.cpp                               # 主循环、启动开关解析、热键、设备丢失恢复
    ├─ core/                                  # Window Input Timer Log Device CommandQueue SwapChain
    │                                         # DescriptorHeap FrameResources(UploadArena) Uploader
    │                                         # RootSignatureBuilder PsoCache ShaderCompiler
    ├─ render/                                # Renderer（Pass 编排）GpuProfiler FrameConstants
+   ├─ gameplay/                              # 路线 A：GameSession（输入→玩家/船/相机总控）GameInput
+   │                                         # PlayerController BoatController GameContract（契约结构）
+   ├─ world/                                 # 路线 B：WorldRuntime MapBaker Interactable StylePack
+   │                                         # IslandDesc IniDoc（读 assets/islands/*.ini）
+   ├─ audio/                                 # 路线 C：Audio（XAudio2 → winmm → 静默，代码合成占位音效）
    ├─ scene/                                 # Camera  Terrain  Vegetation（树木/灌木/草/岩网格与散布）
-   │                                         # Props（读 siprop + 按地形规则摆放 + 接触阴影网格）
+   │                                         # Props（读 siprop + 按地形规则摆放 + 接触阴影网格 + 程序化 hero 占位）
    ├─ shading/                               # RampBaker（256×8 Cel/材质渐变 LUT）
    ├─ passes/                                # ShadowPass(CSM×3，含植被/道具投影)  SkyPass  TerrainPass
    │                                         # VegetationPass(实例化植被)  PropPass(道具主体/描边/接触阴影/投影)
@@ -173,6 +211,15 @@ StylizedIsland/
 
 ## 7. 已知限制
 
+- **合并后尚未端到端联调（截至 2026-12-27，详见 `docs/NEXT_PLAN.md` 与 `docs/ROADMAP_V2.md` P0）**：
+  - B→A 的桥没接：`WorldRuntime` 未接入 `Renderer`（`m_world = null` 占位），真实模式里没有交互物、事件与海图数据；
+  - A→C 的桥没接：`GameSession::Nav()` 已算好 `NavState`，但 `Renderer` 不读它，叠层仍由 `--demo-ui` 假数据驱动；
+  - `mapOpen` 有两套状态机（`GameSession::m_mapOpen` 冻结操控，`NavOverlay` 的 `mapOpen` 管画面与 Esc）互不知情；
+  - 交互键实际是 `F`（`GameInput.cpp`，`E` 被 Orbit 相机 Q/E 占用），界面提示写的是 `[E]`；
+  - `--island=N / --style=N / --start=boat` 已解析但部分 Setter 无人调用；`hero` 网格在 `Props::Place()` 清空实例后无实例（主角可能不渲染，待实机确认）；
+  - 这些都在 P0 止血（V-01~V-06）里逐项处理，**不要按「已经能玩」对外演示**。
+- **主角模型与动画**：当前只有程序化的 Q 版占位网格（`Props::AppendHeroMesh`，无动画）；已选定 KayKit Knight（CC0）并写好详案 `docs/PLAN_HERO.md`，**尚未开工**。
+- **渲染预算仍是 M7 数据**：路线 A/B/C 合入后的实测（新增 `WakeConstants`、`NavOverlay` 批次、`WorldRuntime` 更新）尚未回填 §6 与 `docs/PERFORMANCE.md`。
 - **D3D12 调试层**：本机缺少 `d3d12SDKLayers.dll`，`D3D12GetDebugInterface` 返回
   `DXGI_ERROR_SDK_COMPONENT_MISSING`，程序自动降级并打 WARN；装 “Graphics Tools” 可选功能即启用。
 - **界面语言（中文）**：HUD 性能面板与导航叠层（罗盘 / `[E]` 提示 / 事件横幅 / `M` 海图）文案已全部中文化，集中在 `src/ui/UiText.h`。位图字体为 ASCII 5×7 点阵 + 运行时用 GDI（`gdi32`，系统自带）光栅化的宋体 12/16/24 px 非抗锯齿点阵（每字 3 档，按字号自动选档，1024×1024 R8 图集，最多 468 个汉字；`UiText::Vocabulary()` 自动收集用到的汉字）。系统缺中文字体时启动打 WARN 并降级显示 `?`（日志与错误弹窗仍为中文）。契约字段（如 `promptKey = "LIGHT"`）保持英文，只在显示层映射为中文。

@@ -17,7 +17,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1                            # 
 注意该 bat 的内容必须保持纯 ASCII（cmd.exe 会按 ANSI 解析 UTF-8 中文导致命令错位）。
 
 启动后按 `F1` 开关左上角调试面板（`--demo-ui` 下默认收起，走正常游戏画面），面板里能看到 FPS、逐 Pass GPU 耗时、真实三角数与 DrawCall；导航叠层（罗盘/提示/横幅/海图）不受 F1 影响。
-日志在进程启动目录的 `island.log`（一键启动脚本下是 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时是 `bin\island.log`；共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图**。
+日志在进程启动目录的 `island.log`（一键启动脚本下是 `StylizedIsland\island.log`，直接双击 bin 里的 exe 时是 `bin\island.log`；共享打开，运行中可读）。**任何改动都必须编译通过并至少跑一次截图，同时更新根目录 `README.md` §1「当前状态」表与文首「最后更新」行（见 §7 自检清单）。**
 
 ---
 
@@ -182,8 +182,9 @@ core  ←─ render ←─ passes
   - [ ] 新文件已加入 `.vcxproj`
   - [ ] 新着色器已随 `shaders/` 一起提交（不是只改了 `bin\shaders`）
   - [ ] 设备丢失路径（`Destroy`/`Create`）未遗漏新资源
-  - [ ] 预算表（README §6）已更新
-  - [ ] `docs/WORKLOG.md` 记录了本轮结论与踩坑
+  - [ ] **必做：已更新根目录 `README.md` §1「当前状态」表 + 文首「最后更新：日期 + 一句进展」**（状态没同步的 PR 不合入）
+  - [ ] 预算表（README §6）已更新（涉及渲染/新增 Pass 时）
+  - [ ] `docs/STATUS.md` 与 `docs/WORKLOG.md` 记录了本轮结论与踩坑（`docs/ROADMAP_V2.md` / `PLAN_HERO.md` 里对应条目状态同步）
 
 ---
 
