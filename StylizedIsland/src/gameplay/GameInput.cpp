@@ -24,7 +24,7 @@ GameActions GameInput::Poll(const Input& raw, bool mapOpen) const {
         a.zoom = raw.Wheel();
 
         a.sprint = raw.IsDown(VK_SHIFT) != 0;
-        a.interactPressed = raw.WasPressed('F');      // 上下船用 F（E 被 Orbit 相机 QE 平移占用；Orbit 移除后可换回规范键 E）
+        a.interactPressed = raw.WasPressed('E');      // P0 V-04：统一交互键 E（与 [E] 文案/契约一致；Orbit 的 Q/E 升降已移除）
         a.toggleCameraPressed = raw.WasPressed('C');
         a.resetPressed = raw.WasPressed('R');
     }

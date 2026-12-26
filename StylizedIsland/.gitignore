@@ -6,3 +6,5 @@ build/
 *.user
 *.log
 *.VC.db
+# 本地烘资产用的嵌入 Python（22 MB，不入库；保留本机目录即可）
+tools/python/

@@ -97,9 +97,20 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // 路线 C-06：音效占位（无声卡 / 后端不可用时静默降级，不影响初始化结果）
     m_audio.Init();
 
-    // A-01：GameSession 空壳初始化（默认仍走 Orbit，不改变任何渲染行为）
+    // P0 V-05：M8+ 启动开关真正注入 GameSession（单岛先通：--island / --style / --demo-nav / --start=boat）
+    m_gameSession.SetDemoNav(m_launch.demoNav);
+    m_gameSession.SetDemoUi(m_launch.demoUi);
+    m_gameSession.SetActiveIsland(m_launch.island);
+    m_gameSession.SetStyleIndex(m_launch.style);
+    m_gameSession.SetStartOnBoat(m_launch.startOnBoat);
     m_gameSession.Init(m_terrain);
-    LogInfo("A-01 启动开关：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d",
+
+    // P0 V-03：默认相机改 Follow（在角色/船身后跟拍）；Orbit 保留给过渡期 C 键 / 后续漫游镜头
+    m_camera.Reset();
+    m_camera.SnapFollowBehind(m_gameSession.Player().Pose().yaw, m_gameSession.Mode() == GameMode::Sailing);
+    m_prevGameMode = m_gameSession.Mode();
+
+    LogInfo("启动开关注入：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d（默认相机 Follow）",
             m_launch.demoNav ? 1 : 0, m_launch.demoUi ? 1 : 0, m_launch.island, m_launch.style,
             m_launch.startOnBoat ? 1 : 0);
 
@@ -356,25 +367,27 @@ void Renderer::Frame(const FrameContext& ctx) {
     m_profiler.BeginFrame(list, frameIndex);
 
     // 4) 输入 → 玩法 → 相机（场景固定：太阳/天空在 Init 里算一次，运行时不提供环境调参）
-    // A-02：GameSession 先把原始输入翻译成 GameActions 并维护 mapOpen；
-    // A-03：--demo-nav 时用假位姿点驱动 Follow 相机；C 键切换 Orbit<->Follow。
+    // P0 V-01/V-02：真实模式 GameSession 是玩法与 mapOpen 的唯一状态机；
+    //               --demo-ui 只是数据源开关（假位姿 / 假事件 / 叠层管 M），叠层本身始终渲染
     m_gameSession.Update(ctx.deltaSeconds, *ctx.input, m_terrain);
     const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
 
-    // 4.1) 路线 C 接线点：--demo-ui 下由 NavOverlay 的假数据源填充 NavState/事件，并先处理叠层输入
-    //      （M 开图 / 图内缩放平移放钉 / Esc 关图）。真实数据就绪后改由 GameSession 填 m_navState / m_navEvents。
+    // 4.1) 路线 C：真实模式直接以 GameSession::Nav() 为叠层状态（C 的 UI 状态写回同一份，跨帧保持）；
+    //      --demo-ui 下仍用假数据源填充 Renderer 内的 m_navState
+    NavState& nav = m_demoUi ? m_navState : m_gameSession.Nav();
+    nav.screenW = m_width;
+    nav.screenH = m_height;
     if (m_demoUi) {
-        m_navState.screenW = m_width;
-        m_navState.screenH = m_height;
-        m_navOverlay.AdvanceDemo(m_navState, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
-        m_navOverlay.UpdateInput(*ctx.input, m_navState, ctx.deltaSeconds);
+        m_navOverlay.AdvanceDemo(nav, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
     }
+    // 真实模式 handleMapKeys=false：M/Esc 只由 GameSession/HandleBack 管，叠层只做图内交互（缩放/平移/图钉）
+    m_navOverlay.UpdateInput(*ctx.input, nav, ctx.deltaSeconds, m_demoUi);
 
     // 4.1b) 路线 C-06 音效占位：本帧世界事件 → 占位音效；地图开合 / 上下船状态跳变 → UI 音
     //        （事件由 A / 假数据源写入 m_navEvents；Audio 自己记住上一次 mapOpen/onBoat，同值不重复触发）
     for (const WorldEvent& e : m_navEvents) m_audio.PlayEvent(e);
-    m_audio.OnMapOpenChanged(m_navState.mapOpen);
-    m_audio.OnOnBoatChanged(m_navState.onBoat);
+    m_audio.OnMapOpenChanged(nav.mapOpen);
+    m_audio.OnOnBoatChanged(nav.onBoat);
 
     // 4.2) 路线 A：先注入 boating/heading/target，再切 Follow——
     // 这样 SetMode(Follow) 能用最新的 headingYaw 直接对准船尾背后，不停错角度。
@@ -414,25 +427,29 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_taaHistoryValid = false;
     }
     if (m_gameSession.ConsumeSceneReset()) {
-        m_camera.SetMode(Camera::Mode::Orbit);
-        m_camera.Reset();   // 场景上方俯视角（岛心正上方高俯视）
+        // P0 V-03：默认 Follow 下 R 回存档点后相机直接复位到角色背后（不再掉进 Orbit 全景）；
+        // 过渡期若手动用 C 切到了 Orbit，仍按旧行为回俯瞰视角
+        if (m_camera.GetMode() == Camera::Mode::Follow) {
+            m_camera.SnapFollowBehind(m_gameSession.Player().Pose().yaw, false);
+        } else {
+            m_camera.Reset();   // Orbit 全景俯视（岛心正上方高俯视）
+        }
     }
 
-    // A-03：C 键切换相机模式（消费 toggleCameraPressed 边沿）
+    // A-03：C 键切换相机模式（过渡期保留；P0.5 漫游镜头接管后移除）
     if (m_gameSession.Actions().toggleCameraPressed) {
         m_camera.SetMode(m_camera.GetMode() == Camera::Mode::Orbit ? Camera::Mode::Follow
                                                                    : Camera::Mode::Orbit);
     }
 
-    // A-05 收尾：mode 切换（上/下船）时自动切到 Follow 相机，不用手动按 C
-    static GameMode s_prevMode = GameMode::OnFoot;
-    if (m_gameSession.Mode() != s_prevMode) {
+    // A-05 收尾：mode 切换（上/下船）时自动切到 Follow 相机（P0 V-06：static 局部改成员）
+    if (m_gameSession.Mode() != m_prevGameMode) {
         m_camera.SetMode(Camera::Mode::Follow);
-        s_prevMode = m_gameSession.Mode();
+        m_prevGameMode = m_gameSession.Mode();
     }
 
-    // 4.3) 相机更新：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动轨道相机）；关图恢复
-    if (!(m_demoUi && m_navState.mapOpen)) {
+    // 4.3) 相机更新：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动相机）；关图恢复
+    if (!nav.mapOpen) {
         m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
     }
 
@@ -666,9 +683,9 @@ void Renderer::Frame(const FrameContext& ctx) {
         if (m_hud.HasContent()) {
             m_hud.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
-        // 路线 C：导航叠层画在调试面板之后；与调试面板解耦——面板默认收起（F1 展开），
-        // 叠层始终显示并贴顶居中（罗盘 top=20*s）；面板展开时用顶部留白把罗盘 / 横幅让到面板下方
-        if (m_demoUi) {
+        // P0 V-02：导航叠层画在调试面板之后，始终渲染（--demo-ui 只是数据源开关）；
+        // 与调试面板解耦——面板默认收起，叠层贴顶居中；面板展开时用顶部留白把罗盘/横幅让到面板下方
+        {
             float topInset = 0.0f;
             if (m_hudVisible) {
                 // 面板高度随行数变化，这里按 Hud::Build 的同一公式算
@@ -678,7 +695,7 @@ void Renderer::Frame(const FrameContext& ctx) {
                 topInset = panelBottom + 8.0f;
             }
             m_navOverlay.SetTopInsetPx(topInset);
-            m_navOverlay.Build(m_navState, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()));
+            m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()));
             m_navOverlay.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
         m_navEvents.clear();   // 本帧事件只消费一次（横幅队列在 NavOverlay 内）
@@ -755,7 +772,7 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     const uint32_t hudTris = m_hud.VertexCount() / 3 + m_navOverlay.LastFrameTriangles();
     // DrawCall：阴影(地形 3 + 植被投影 3×Ns + 道具 3×M) + 天空 1 + 地形 1 + 植被 N + 道具(接触 1 + 主体 M + 描边 K)
     //           + 水面 1 + 云团 1 + 后处理 postDc（描边 + TAA + SSAO 2 + Bloom 7 + 合成）+ HUD 1
-    //           + 路线 C 导航叠层（--demo-ui 时 2~4 次：蒙版 / 海图 / 迷雾 / 前景；默认 0）；草不投影，Ns 不含草
+    //           + 路线 C 导航叠层（P0 起恒开：罗盘/面板/海图/迷雾/前景 1~4 次，按当前可见层计）
     uint32_t vegKinds = 0;
     uint32_t vegShadowKinds = 0;
     for (uint32_t k = 0; k < Vegetation::kKindCount; ++k) {
@@ -804,10 +821,19 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     m_hudData.lines.push_back({UiText::HudKeyMisc, 0xFF8FA8C0u});
 }
 
-// 路线 C：Esc 分层返回 —— 海图打开时先关图（返回 true），否则交由主循环退出（返回 false）
+// 路线 C（P0 V-01）：Esc 分层返回 —— 单一状态机：
+//   真实模式读 GameSession::MapOpen()（关图调 SetMapOpen(false)，同源 WantsFreeCursor）
+//   --demo-ui 读叠层的 nav.mapOpen
 bool Renderer::HandleBack() {
-    if (m_navState.mapOpen) {
-        m_navState.mapOpen = false;
+    if (m_demoUi) {
+        if (m_navState.mapOpen) {
+            m_navState.mapOpen = false;
+            return true;
+        }
+        return false;
+    }
+    if (m_gameSession.MapOpen()) {
+        m_gameSession.SetMapOpen(false);
         return true;
     }
     return false;

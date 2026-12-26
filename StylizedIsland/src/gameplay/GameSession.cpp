@@ -49,25 +49,28 @@ void GameSession::Init(const Terrain& terrain) {
         LogInfo("[A-07] 出生点扫描失败（shoreZ=%.0f waterZ=%.0f），沿用默认", shoreZ, waterZ);
     }
 
-    LogInfo("GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色 / A-05 船）：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d",
-            m_demoNav ? 1 : 0, m_demoUi ? 1 : 0, m_activeIsland, m_styleIndex, m_startOnBoat ? 1 : 0);
+    // P0 V-05：--start=boat 真正生效——出生即在船上（Sailing 模式；角色站到船位、不显示）
+    if (m_startOnBoat) {
+        m_player.TeleportTo(m_boatSpawnX, m_boatSpawnZ, terrain);
+        m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
+        m_mode = GameMode::Sailing;
+        m_teleported = true;
+        LogInfo("[P0/V-05] --start=boat：出生在船上 (%.0f, %.0f) mode=Sailing", m_boatSpawnX, m_boatSpawnZ);
+    }
+
+    LogInfo("GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色 / A-05 船）：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d mode=%d",
+            m_demoNav ? 1 : 0, m_demoUi ? 1 : 0, m_activeIsland, m_styleIndex, m_startOnBoat ? 1 : 0,
+            static_cast<int>(m_mode));
 }
 
 bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
     // 1) 动作映射（mapOpen 状态在本轮内还是上一帧的值，先翻译再翻状态）
     m_actions = m_input.Poll(rawInput, m_mapOpen);
 
-    // 2) mapOpen 状态机：M 边沿切换开/关；Esc 边沿优先关图（开着时），否则上报退出
-    bool requestExit = false;
+    // 2) mapOpen 状态机（P0 V-01：开关由这里统一管；Esc 的「先关图再退出」由
+    //    Renderer::HandleBack → SetMapOpen(false) 在 main 主循环先处理，这里不再管 Esc）
     if (m_actions.toggleMapPressed) {
         m_mapOpen = !m_mapOpen;
-    }
-    if (m_actions.backPressed) {
-        if (m_mapOpen) {
-            m_mapOpen = false;
-        } else {
-            requestExit = true;
-        }
     }
 
     // 3) A-04/A-05/A-07：驱动角色/船控制器（海图打开或过渡期冻结操控）
@@ -81,16 +84,15 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         GameActions idle{};
         m_boat.Update(deltaSeconds, idle, terrain);
     } else if (!m_mapOpen) {
-        // E/F 边沿：上/下船（带规则判定）
+        // E 边沿：上/下船（带规则判定）
         if (m_actions.interactPressed) {
-            // 拒绝提示节流：0.5 s 最多一条，避免按住 F 刷屏
-            static float s_rejectCooldown = 0.0f;
+            // 拒绝提示节流：0.5 s 最多一条，避免按住 E 刷屏（P0 V-06：去掉 static 局部，改成员）
             const float dist = fabsf(m_player.Pose().z - m_boat.Pose().z);
-            if (m_mode == GameMode::OnFoot && dist > kBoardRadius && s_rejectCooldown > 0.0f) {
-                s_rejectCooldown -= deltaSeconds;
+            if (m_mode == GameMode::OnFoot && dist > kBoardRadius && m_rejectCooldown > 0.0f) {
+                m_rejectCooldown -= deltaSeconds;
             } else {
                 TryBoardOrLand(terrain);
-                s_rejectCooldown = 0.5f;
+                m_rejectCooldown = 0.5f;
             }
         }
         // R 边沿：重置场景（任何模式可用：角色回存档点、船回出生水域、模式归 OnFoot）
@@ -116,7 +118,7 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     m_nav.canLand = (m_mode == GameMode::Sailing) &&
                     (fabsf(m_boat.Pose().speed) < kLandMaxSpeed) &&
                     (m_boat.Pose().depth > kLandMinDepth);
-    return requestExit;
+    return false;   // P0 V-01：退出由 main 的 HandleBack 统一判定，不再经 GameSession 上报
 }
 
 // ── A-07：上下船规则判定 ──

@@ -5,7 +5,7 @@
 
 > **维护要求**：任何提交 / 合并（代码、着色器、资产、计划、文档）都必须同步更新根目录 **`README.md` §1「当前状态」表 + 文首「最后更新」行**，并在本文件与 `docs/WORKLOG.md` 留下记录；提 PR 按 `COLLABORATION.md` §7 自检清单逐条勾选，状态没同步不合入。
 
-最后更新：2026-12-25 11:25（M7 性能收口待实机演练；**M8+ 三条并行路线：路线 C（导航与界面）C-01~C-07 全部完成并收尾，10:16 实机确认 `--demo-ui` 罗盘/面板/`M` 键海图正常开图，10:32 补上 C-03 屏外目标边缘箭头，10:45 界面文案全中文化 + `BitmapFont` 中文点阵，10:50 补上 C-05 海图「收集 / 地标」进度展示，11:18/11:41 用户实机截图确认中文游玩态（`[E] 上船` + 右侧箭头 + 罗盘）与海图 2.66× + 8 图钉 + 侧栏进度正常（截图 `C_demo_prompt.png`、`C_demo_chart_pins_zoom.png`），11:22 修复罗盘读数八方位字负航向错档并复测正常；仅剩：本机 push 分支 + Draft PR、补拍 4 张实机截图、实测性能回填（见下表与 `docs/DEMO_SCRIPT.md` §4），详见路线 C 表**；A/B 路线未开工）
+最后更新：2026-12-27 01:45（**路线 A（PR #4，`GameSession/GameInput/PlayerController/BoatController/Follow 相机`）、路线 B（PR #3，`WorldRuntime/MapBaker/Interactable/island_*.ini`）、路线 C（PR #1，`NavOverlay/UiText/BitmapFont/Audio`）已全部合入 `main`；P0 止血（V-01~V-06）已完成并通过 Release 编译（0 warning）**：叠层常驻 + 真实 `GameSession::Nav()` 数据源、`mapOpen` 单一状态机、根启动器默认真实模式 + 默认 Follow 相机、交互键统一 `E`、启动开关注入 `GameSession`、`MapBaker` warning 清零 + `tools/` 清理。**未联调**：`WorldRuntime` 未接入运行时、`NavState` 的 `viewYaw/prompt/objective/map` 仍空、`hero` 实例被 `Props::Place()` 清空待修；**下一步 P0.5 漫游镜头（`Tab`，V-38~V-42）未开工**。详见下文与 `docs/ROADMAP_V2.md`）
 
 ---
 
@@ -13,13 +13,13 @@
 
 原生 **D3D12 + SM 6.x / DXC** 从零手写的程序化海岛 Demo，画风 = 二次元风格化（原神式 Cel 色阶 + 收敛高光）融合 **《风之杖 HD》**（卡通动态海水 + 圆润夸张道具比例）。**渲染里程碑 M0 ~ M5b 全部完成并实机确认**（HDR + SSAO + Bloom + ACES + TAA + 全屏深度/法线描边 + 地形细节法线 + 多尺度远海）。**M6（HUD 环境调参面板）经讨论取消并已回退**：后续按游戏做，场景固定、太阳/天空/雾/风/水参数写死，不做运行时环境调参；动态天气留到后续再议。**M7 性能收口代码与文档已完成**（`docs/PERFORMANCE.md`、HUD `VRAM` 读数、`F9` 设备丢失重建演练），待实机演练确认。
 
-**玩法线已拆为三条并行路线（见 `WORKSTREAMS.md`），路线 B（玩法数据层）已全部交付（B-01~B-08）**：岛 ini 数据底座、MapBaker 海图（512² 底图 + 256² 迷雾）、hero/boat 拆分接口、StylePack 风格包、QuerySurface 表面查询 + 干燥沙滩 spawn 标定、交互物系统（Light/Break/Push + 事件队列）、多岛管线（island_02 原型）、全岛关卡校验工具（13 项 `--verify-route`）。数据均在 `assets/islands/island_NN.ini`，离线验证通道 `StylizedIsland.exe --dump-world --island N --verify-route`（不建 GPU）。**路线 A（角色/相机/驾船/多岛渲染）与路线 C（罗盘/海图 UI）尚未开工**。
+**路线 A / B / C 已全部交付并合入 `main`**（A = 角色/相机/驾船，B = 世界数据/地图烘焙/交互物，C = 罗盘/海图 UI/音效占位），**合并后的 P0 止血（V-01~V-06）已完成**：默认真实玩法 + Follow 相机、交互键统一 `E`、导航叠层常驻并读 `GameSession::Nav()`、`mapOpen` 单一状态机。**但两条桥尚未真正接通**：`WorldRuntime` 未接入 `Renderer`（`m_world = null`），真实导航字段（`viewYaw/prompt/objective/map`）仍空 → 下一步 **P0.5 漫游镜头（`Tab`）**，随后 **P1 世界运行时接线（V-07~V-11）**，详见 `ROADMAP_V2.md`。
 
 ## 二、怎么跑
 
 ```powershell
-# 最省事：双击仓库根目录 一键启动StylizedIsland.bat（编译 Release 并启动，默认带 --demo-ui → 直接看到路线 C 导航叠层）
-# 只想看 M7 基线（不带 --demo-ui）：命令行 一键启动StylizedIsland.bat /plain
+# 最省事：双击仓库根目录 一键启动StylizedIsland.bat（编译 Release 并启动，**默认真实玩法**：Follow 相机 + WASD 移动 / E 交互 / M 海图）
+# 路线 C 假数据演示（带 --demo-ui）：一键启动StylizedIsland.bat /demo（/plain 等无参别名仍为真实模式）
 # 只编译：一键启动StylizedIsland.bat /buildonly，或在 StylizedIsland 目录内
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 ```
@@ -32,22 +32,28 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 
 | 键 | 作用 |
 |---|---|
-| 右键拖动 / 左键拖动 / 滚轮 / WASD / Q E | 相机环绕 / 平移 / 推拉 / 平移 / 升降 |
-| R | 重置相机（太阳/场景固定，不再有环境调参键） |
+| WASD / Shift | 角色移动 / 冲刺（Sailing 时为船的推进与转向） |
+| 右键拖动 / 滚轮 | 相机环视 / 推拉（默认 Follow 跟拍角色/船；开图时冻结） |
+| **E** | **交互**：上船 / 下船（P0 V-04 统一；P1 起接点灯 / 击碎 / 推动） |
+| R | 回存档点 / 重置场景（Follow 下相机直接复位到角色身后） |
+| M | 开 / 关实时海图（开图冻结操控与相机；图内：滚轮缩放 0.5~3× / 左键放钉或拖动 / 右键删钉 / 方向键平移） |
+| C | **过渡期临时**：Orbit↔Follow 切换（P0.5 漫游镜头 `Tab` 落地后移除） |
 | F1 / V | 显隐调试面板（`--demo-ui` 下默认收起；展开时罗盘/横幅自动下移让位） / 垂直同步 |
 | **O / B / N / T** | **描边 / Bloom / SSAO / TAA 开关（对比用）** |
 | F9 | 设备丢失恢复演练：重建全部 GPU 资源（调试用，不显示在 HUD） |
-| ESC | 退出（`--demo-ui` 下海图打开时先关图，再按才退出） |
+| ESC | 分层：海图打开时先关图，再按才退出（`Renderer::HandleBack`） |
 
 > 太阳/时段/雾/风/水等环境参数在代码里固定（`Renderer::RecomputeSun` 与各着色器常量），运行时没有调参入口；HUD 只显示性能数据（含 `VRAM … MB` 显存读数）+ 相机操作与上述开关提示。启动参数 `--test-device-lost` 会在运行中自动重建 GPU 资源 3 次（演练用）。
 
-### 路线 C 演示模式（`--demo-ui`，一键启动脚本默认开启）
+### 路线 C 演示模式（`--demo-ui` 假数据源，默认**不**开启）
 
 ```powershell
-一键启动StylizedIsland.bat             # 双击/命令行：编译 Release + 带 --demo-ui 启动（新内容）
-一键启动StylizedIsland.bat /plain      # 不带 --demo-ui，M7 基线画面（别名 /base /no-demo）
-bin\StylizedIsland.exe --demo-ui       # 绕过脚本直接启动（假位姿/假事件驱动罗盘、提示、事件横幅、M 键海图）
+一键启动StylizedIsland.bat             # 双击/命令行：编译 Release + 启动真实玩法（不带 --demo-ui；Follow 相机 + 真实位姿）
+一键启动StylizedIsland.bat /demo       # 带 --demo-ui：假位姿/假事件驱动罗盘、提示、事件横幅、M 键海图
+bin\StylizedIsland.exe --demo-ui       # 绕过脚本直接启动假数据演示
 ```
+
+> **P0 后口径**：导航叠层 **始终 Build/Render**（不再被 `--demo-ui` 门控）；真实模式直接以 `GameSession::Nav()` 为数据源——目前只有位姿 / `onBoat` / `canLand` / `mapOpen` / `activeIsland`，所以罗盘读数与 `M` 开图可用，但目标箭头、`[E]` 提示与海图底图显示占位 /「海图数据加载中」，待 P1 接 `WorldRuntime` 后填。`--demo-ui` 只作假数据源开关（假位姿 / 假事件 / 叠层自管 `M` 与 `Esc`）；真实模式的 `mapOpen` 只由 `GameSession` 一处管理（`M` 翻转、`Renderer::HandleBack` 关图、`WantsFreeCursor` 同源）。
 
 | 键 | 作用 |
 |---|---|
@@ -59,7 +65,7 @@ bin\StylizedIsland.exe --demo-ui       # 绕过脚本直接启动（假位姿/�
 | ESC | 海图打开时先关图；关图后再按退出 |
 | F1 | 展开 / 收起左上角调试面板（**默认收起**；叠层始终显示，面板展开时罗盘/横幅自动让到面板下方） |
 
-> 不带 `--demo-ui` 时叠层完全不参与渲染，画面、按键与 M7 基线一致。`--demo-ui` 启动后左上角调试面板默认收起，画面为正常游戏状态（界面全中文）：**罗盘带贴屏幕顶部居中（top = 20·s）**，带下 `航向 xxx 西` 行、目标菱形 + `目标 xx 米` 标签、事件横幅在罗盘下方居中、`[E] 上船/点灯/…` 提示在屏中下。演示假数据：假岛半径 192 m / 地图 504 m、玩家绕岛心 68 m 圆环行走并揭示迷雾（半径 104 m）、6 个地标（1 个已发现）、假船/假目标、5 段 `[E]` 提示轮换、48 s 一轮 7 条事件横幅。
+> `--demo-ui` 启动后左上角调试面板默认收起，画面为正常游戏状态（界面全中文）：**罗盘带贴屏幕顶部居中（top = 20·s）**，带下 `航向 xxx 西` 行、目标菱形 + `目标 xx 米` 标签、事件横幅在罗盘下方居中、`[E] 上船/点灯/…` 提示在屏中下，调试面板多一行「导航 : 演示界面」。演示假数据：假岛半径 192 m / 地图 504 m、玩家绕岛心 68 m 圆环行走并揭示迷雾（半径 104 m）、6 个地标（1 个已发现）、假船/假目标、5 段 `[E]` 提示轮换、48 s 一轮 7 条事件横幅。真实模式（默认）下叠层布局相同，但数据来自 `GameSession`（当前仅位姿/`onBoat`/`mapOpen`），没有「导航 : 演示界面」行。
 
 ## 三、已完成（渲染线）
 
@@ -90,7 +96,7 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | C-06 | `src/audio/Audio.*` 音效占位：XAudio2（`xaudio2.lib`，SDK 自带）优先 → `winmm` `PlaySound(SND_MEMORY\|SND_ASYNC)` 回退 → 静默；占位音色代码合成（22.05 kHz 单声道 PCM16，13 条），事件 → 音效映射（交互/登顶/收集/发现/存档/目标 + 开合图 + 上下船），不阻塞主循环 | ✅ 代码完成、Release 编译通过（xaudio2.lib / winmm.lib 由 `#pragma comment` 引入，未改 vcxproj 链接项）；**待实机听感确认** |
 | C-07 | `docs/DEMO_SCRIPT.md`：10~15 分钟完整演示流程（启动→看岛→上船→出航→下船→登山解谜→登顶→海图/图钉→换岛→收尾）、`--demo-ui` 三分钟可跑版、截图归档清单、性能/VRAM 回填表、异常排查 | ✅ 初稿 + 中文界面文案已同步；离线整帧预览已归档（`docs/assets/preview_c_play_1080.png`、`preview_c_map_1080.png`、`preview_c_map_zoom_pins.png`、`preview_c_map_1440.png`），1080p / 720p / 2560×1440 三档布局核对通过（侧栏终点 689 / 459 / 919 < 990 / 660 / 1320）；**实机中文截图已归档 2 / 6**（`C_demo_prompt.png`、`C_demo_chart_pins_zoom.png`，旧英文版 `C_demo_map_1080p.png` 已移除）；待补拍 4 张（`C_demo_compass_banner` / `C_demo_chart` / `C_demo_summit` / `C_demo_720p`）与回填性能数据；完整流程待 A/B 路线合入后 CP4 走通 |
 
-> 分支 `feat/c-01-navoverlay-shell`，截至 11:25 共 12 个提交（最新 `8184545`；尚未推远端，沙箱无外网）。叠层接入点已按 `WORKSTREAMS.md` 每帧调用顺序预留：A 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。音效占位由 `Renderer::Frame` 4.1b 消费 `m_navEvents` + `mapOpen`/`onBoat` 跳变（A 只需照常把 `WorldEvent` 推进 `m_navEvents`）；演示脚本见 **`docs/DEMO_SCRIPT.md`**。
+> 分支 `feat/c-01-navoverlay-shell` 已随 PR #1 合入 `main`（C-01~C-07 全部完成；余下 4 张实机截图与性能回填见 `DEMO_SCRIPT.md` §4）。叠层接入点：`GameSession` 填 `NavState` / `WorldEvent` 列表 → `NavOverlay::UpdateInput` → `NavOverlay::Build/Render`（HUD 末尾，P0 起恒开）；Esc 用 `Renderer::HandleBack()`、自由光标用 `Renderer::WantsFreeCursor()`。音效占位由 `Renderer::Frame` 4.1b 消费 `m_navEvents` + `mapOpen`/`onBoat` 跳变；演示脚本见 **`docs/DEMO_SCRIPT.md`**。
 
 > 收集进度说明（给 A / B）：契约 `NavState` / `IslandMapData` 暂无 `collected` 字段，C-05 的「收集 n / 8」暂由 `Collected` 事件的 `param` 自计（`param` ≥ 1 视为收集后的总数，否则 +1；同岛单调不回退；`islandId` 变化或切岛清零；上限 8，对应 `UiText::BannerCollected` 的「收集 n / 8」）。若后续 A 在 `NavState` 追加 `collectedMask / collectedCount` 并按 RFC 冻结，C 只需把 `QueueEvents` 里的自计替换为读字段即可（显示层不变）。
 >
@@ -98,32 +104,48 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 >
 > 给 A 的 `viewYaw` 提醒：契约约定 `forward = (sin viewYaw, 0, cos viewYaw)`（视线方向），而 `Camera::Yaw()` 是**轨道角**（眼位方向 `(sin,cos)` 乘距离，`Camera::Forward()` 的朝向与之相反）——接真实相机时请传 `YawFromDir(cam.Forward().x, cam.Forward().z)`（即 `camYaw + π` 折回 `[-π,π]`），否则罗盘方位与屏外目标箭头会左右/前后颠倒。
 
-## 四、未完成（渲染/性能线 M0~M7 已收口，以下为玩法线 PLAN §9，均未开工）
+## 三·三、合并后 P0 止血进度（2026-12-27 01:45，`ROADMAP_V2.md` V-01~V-06）
+
+| 项 | 改动 | 状态 |
+|---|---|---|
+| V-01 | `mapOpen` 单一状态机：`GameSession::Update` 去掉 Esc 退出上报（恒 `return false`），`Renderer::HandleBack()` 真实模式读 `GameSession::MapOpen()` 并 `SetMapOpen(false)`，`WantsFreeCursor()`/`IsMapOpen()` 同源；`NavOverlay::UpdateInput(..., handleMapKeys)` 在真实模式不再改 `mapOpen`（只有 `--demo-ui` 自管 M/Esc） | ✅ 编译通过，待实机 |
+| V-02 | 导航叠层始终 `Build/Render`（去 `m_demoUi` 门控）；真实模式 `NavState& nav = m_gameSession.Nav()`（C 的图内缩放/平移/图钉回写同一份状态）；`--demo-ui` 仅作假数据源（`m_navState` + `AdvanceDemo`） | ✅ 编译通过，待实机（真实模式海图/提示显示占位，P1 补数据） |
+| V-03 | 根 `一键启动StylizedIsland.bat` 默认真实模式（`/demo` 才带 `--demo-ui`，`/plain` 保留别名）；`StylizedIsland/StylizedIsland.bat` 已删；默认相机在 `Renderer::Init` 调 `Camera::SnapFollowBehind(...)` 进 Follow；`ConsumeSceneReset()` 在 Follow 下相机回角色身后，Orbit 下仍 `Reset()` 全景；`C` 切 Orbit↔Follow 过渡期暂留 | ✅ 编译通过，待实机 |
+| V-04 | 交互键统一 `E`：`GameInput.cpp` `'F'→'E'`；`Camera::UpdateOrbit` 移除 Q/E 升降（注释指向 P0.5 漫游镜头）；HUD 文案改「游玩 : WASD 移动 / Shift 冲刺 / 右键 环视 / 滚轮 推拉 / E 交互 / R 回存档点」 | ✅ 编译通过，待实机（新增汉字需确认图集未超 468） |
+| V-05 | 启动开关注入：`Renderer::Init` 在 `GameSession::Init` 前调 `SetDemoNav/SetDemoUi/SetActiveIsland/SetStyleIndex/SetStartOnBoat`；`--start=boat` 在 `GameSession::Init` 把角色/船放到船位并切 `Sailing` 模式；日志打印 `mode` | ✅ 编译通过，待实机（`--island/--style` 仅记录，多岛加载待 P1） |
+| V-06 | `MapBaker.cpp` 宽字符→窄日志路径改 `NarrowLogPath()` 消 `C4244`；`GameSession` 拒绝提示节流 `static s_rejectCooldown` → 成员 `m_rejectCooldown`；`Renderer` 的 `static s_prevMode` → 成员 `m_prevGameMode`；`tools/` 删除合并残留脚本/快照与 `__pycache__`，`tools/python/` 移出跟踪并加入 `.gitignore`（本机保留），旧 `.bat` 删除 | ✅ Release 编译 0 warning |
+
+> 下一步 **P0.5 漫游镜头（V-38~V-42，未开工）**：`Tab` 进入漫游（全部按键变 Orbit 自由相机、冻结玩法但世界演出继续、隐藏罗盘/提示/横幅）、Esc 三层（海图→漫游→退出）、`C` 与 `toggleCameraPressed` 移除；详见 `docs/ROADMAP_V2.md` P0.5。
+
+## 四、未完成（渲染/性能线 M0~M7 已收口；玩法三条路线已合入，以下按 `ROADMAP_V2.md` 排期）
 
 | 项 | 内容 | 状态 |
 |---|---|---|
 | ~~M6~~ | ~~HUD 调参面板（太阳/时段/色板/Cel 阶数/雾/风/种子/后处理/水）~~ | ❌ 已取消并回退（09:18）：场景固定，不做运行时环境调参；动态天气后续再议 |
-| M8 | 玩法骨架：角色胶囊体 + 风之杖 HD 式第三人称跟拍相机（环绕 / 推拉 / 回正 / 浪涌浮动）+ 输入层 + 地形行走碰撞 | ⬜ 路线 A |
-| M9 | 航海：小船从静态道具变可驾驶实体（推进/舵/惯性/随浪姿态）、浅滩搁浅、靠岸上下船、航迹泡沫（`waterFx` 扩成环形缓冲） | ⬜ 路线 A |
-| M10 | 首座日式岛「海 → 山」通关关卡：山路/台阶/栈道/木桥连通、可交互障碍与解锁、登顶反馈（环绕镜头 + 光柱 + 地图点亮） | ⬜ 路线 A+B（数据 B 已备） |
-| M11 | 多岛与风格包：世界描述 → 多座岛程序化生成；≥3 种地域风格（热带渔村 / 雪国 / 火山 / 沙漠遗迹 / 灯塔岛…）；远景 LOD | ⬜ 路线 A+B（岛 2 原型已通） |
-| M12 | 地图与导航：罗盘 HUD、`M` 实时海图（轮廓/等深线、船位朝向、地标、未探明迷雾、图钉） | ⬜ 路线 C（消费 B 的 IslandMapData） |
-| M13 | 内容与收口：难度曲线、收集物、音效/配乐占位、多岛性能复测、操作说明与演示脚本 | ⬜ 路线 A/C |
+| 路线 A（M8/M9） | 玩法骨架 + 航海：`GameSession/GameInput/PlayerController/BoatController/Camera Follow + SnapFollowBehind`、上下船、航迹泡沫 | ✅ 已合入 `main`（PR #4）；**未与 B/C 联调** |
+| 路线 B（M10 数据/M11 多岛） | `WorldRuntime/MapBaker/Interactable/island_01·02.ini/StylePack/QuerySurface`、`--dump-world --verify-route` | ✅ 已合入 `main`（PR #3）；**`WorldRuntime` 未接入运行时（`m_world = null`）** |
+| 路线 C（M12 导航与界面） | 罗盘 / `[E]` 提示 / 横幅 / 屏外箭头 / `M` 海图 / 音效占位 / 中文点阵 | ✅ 已合入 `main`（PR #1）并实机确认（`--demo-ui`） |
+| P0 止血 | V-01~V-06（见三·三） | ✅ 已完成（2026-12-27 01:45，0 warning），待实机复测 |
+| **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed` | ⬜ **下一步** |
+| P1 世界运行时接线 | V-07~V-11：`WorldRuntime` 接入 `Renderer`、`NavState` 填全（`viewYaw/prompt/objective/map`）、交互物实体化、`E` 触发交互 | ⬜ 待开工（依赖 A 配合） |
+| P1.5 主角模型与动画 | KayKit Knight 离线烘焙 `hero.sihero`、`HeroAnim`、三 Pass 同源姿态、修 `Props::Place()` 清 hero 实例 bug（H-04） | ⬜ 计划完成（`PLAN_HERO.md`），未开工 |
+| P2 第一关流程 | `GameFlow` 状态机、开场运镜、石灯存档、击碎岩石、推石块、登顶结算、8 收集物、重开复位（V-19） | ⬜ 待开工 |
+| P3~P5 画面与收口 | 赛璐璐阴影 Tier1/Tier2（软阴影、三级阴影色阶、水面接收阴影、点光）、打磨与文档（V-20~V-37） | ⬜ 待开工 |
 
 ## 五、已知问题 / 当前局限（如实）
 
 1. **M5b 已收尾**：23:08 四张复测确认两处回归（草/树被描黑、近景地形流纹）全部消失；首轮问题截图保留在 `docs/screenshots/M5b_review1_*.png` 作对照。后续若再调：描边灵敏度/强度、TAA 历史权重（0.90）与地形细节幅值（0.085/0.070）见 `WORKLOG.md`「M5b 可调参数速查」。
 1b. **TAA 静止微抖（25 日修）**：TAA 的 16 相位 Halton 抖动在相机静止时仍逐帧循环，±0.5 px 的亚像素摆动看起来像“镜头在抖”。现在相位只在**相机运动**（未抖动 viewProj 与上一帧不同）时推进，静止即冻结，画面稳定；`T` 关掉 TAA 同样无抖动。
-1c. **M6 已回退**：不提供运行时环境/画质调参面板（场景固定）；`1/2/3` 与方向键改太阳的功能一并移除，`R` 只复位相机。
+1c. **M6 已回退**：不提供运行时环境/画质调参面板（场景固定）；`1/2/3` 与方向键改太阳的功能一并移除，`R` 在真实玩法下为回存档点（Follow 下相机同步回角色身后）。
 1d. **M7 待实机演练**：`F9` / `--test-device-lost` 的设备重建路径只在本机编译通过，尚未实机跑过；VRAM 读数是进程本地段总量（含驱动开销），不是单资源精确值。实录后把数字回填 `docs/PERFORMANCE.md` §8。
-1e. **路线 C 待实机复核**：`--demo-ui` 的罗盘/提示/横幅/海图只在离线预览（Python 整帧重放）里核对过布局与配色，**尚未在 GPU 上真机跑过**（沙箱起不了 D3D12 窗口）；已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），行进中按 0.2 s 节流、开图瞬间强制补传，代价是海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；调试面板与导航叠层已解耦：F1 只开关左上角调试面板（`--demo-ui` 下默认收起，罗盘因此可贴顶居中），叠层始终显示；演示假数据源与正式数据源的接线（A 的 `GameSession`）尚未联调；中文点阵走的是 GDI 光栅化 + 1024² R8 图集，离线镜像已验证布局，GPU 上实际渲染（宋体点阵清晰度、`F1` 面板宽度、海图侧栏宽度）待实机复测确认（`island.log` 应出现「中文点阵就绪: N 个汉字 × 3 档」）；海图缩放 / 放钉 / 删钉 / 方向键平移 / 切岛重置 / `F9` 重建只能实机确认（逻辑已按代码走查：滚轮每格 ×1.15 钳制 0.5~3×、拖动 6 px 阈值、删钉命中 26 px、平移钳制 ±`span·(1−1/zoom)/2`、8 钉上限）。
-2. 相机只有**轨道展示相机**（绕岛心旋转/推拉），没有角色、没有操控、没有手柄。
-3. 小船是**静态道具**（仅在着色器里随波横摇/纵摇、随风向微摆），不能驾驶；`waterFx` 只有单个船位泡沫环。
-4. **单岛单风格**（日式神社岛），没有多岛加载、没有海图/罗盘、没有存档/目标/收集。
+1e. **P0 改动待实机复测（沙箱不能起 D3D12 窗口）**：Release 编译 0 warning，但默认 Follow 相机手感（Pitch 0.27/0.30、距离 6/15 m）、`E` 上/下船、`M` 开图（真实模式底图/提示为占位或「海图数据加载中」，属预期，P1 补）、`Esc` 先关图再退出、`C` 过渡期切 Orbit、`--start=boat` 出生在船上、HUD 新文案（新增汉字「冲 刺 轨 泛 蔽 调 整 止 退」等须确认图集 ≤ 468 字、`island.log` 的「中文点阵就绪: N 个汉字 × 3 档」）均需实机确认。已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；真实模式 `NavState` 的 `viewYaw/prompt/objective/map` 仍空（P1 V-10）；`hero` 实例被 `Props::Place()` 清空，主角可能不渲染（待实机确认，H-04 修）。
+2. 相机默认 Follow 跟拍（右键环视 / 滚轮推拉），过渡期保留 `C` 切 Orbit 全景（P0.5 起由 `Tab` 漫游镜头取代）；**没有手柄支持**。
+3. 小船已可驾驶（路线 A：推进/舵/惯性/靠岸上下船/尾迹泡沫）；但 `WorldRuntime` 未接运行时尚无真实交互物与事件，`waterFx` 仍只有单个船位泡沫环 + 尾迹。
+4. **仍只加载单岛（日式神社岛）**：`island_02` 仅离线校验原型；`--island/--style` 已注入 `GameSession` 但地形/风格固定首岛默认；海图/罗盘 UI 已常驻，真实数据与收集/目标待 P1/P2；`R` 是内存重置（无落盘存档）。
 5. 远海 / 掠射角 / 草簇 / 细高光已由 M5a 多尺度涌浪 + M5b TAA 与全屏描边处理；**地形细节法线在默认 400 m 机位基本看不见**（按像素足迹淡出，拉近才出现），这是设计如此。
-6. 没有音频、没有本地化/菜单界面、没有设置界面；**没有运行时环境调参/动态天气**（M6 已取消，场景与光照固定，只有 O/B/N/T 四个对比开关）。
+6. 音效为路线 C 的代码合成占位（C-06，待实机听感确认）；无本地化/菜单界面、无设置界面；**没有运行时环境调参/动态天气**（M6 已取消，场景与光照固定，只有 O/B/N/T 四个对比开关）。
 7. 俯视 86° 这类极端检查角不是游戏视角，只做了对比度压低，不做完整适配。
-8. 性能数据只在 RTX 3060 Laptop / 1920×1080 / Release 下测过；其他显卡未测。
+8. 性能数据只在 RTX 3060 Laptop / 1920×1080 / Release 下测过（M7 数据，含新叠层的实测待回填）；其他显卡未测。
 
 ## 六、给组员的上手建议
 

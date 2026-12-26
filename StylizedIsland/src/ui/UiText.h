@@ -26,8 +26,8 @@
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
-    X(HudKeyCam, "镜头 : 右键 环视 / 左键 拖动 / 滚轮 推拉 / WASD 平移 / QE 升降 / R 复位")             \
-    X(HudKeyMisc, "F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / ESC 退出")       \
+    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 右键 环视 / 滚轮 推拉 / E 交互 / R 回存档点")          \
+    X(HudKeyMisc, "C 切追踪与全景 / M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / ESC 退出") \
     X(On, "开")                                                                                       \
     X(Off, "关")                                                                                      \
     /* 逐 Pass 名称（Renderer 的 BeginPass 传的是英文大写，显示时映射成中文短名） */                      \

@@ -33,6 +33,9 @@ public:
             }
         }
     }
+    // P0 V-03：默认 Follow 相机 —— 直接切到目标正后方并对准默认俯仰/视距（R 回存档点后复位用）；
+    // 不再经过 Orbit 全景（Orbit 仅保留给过渡期的 C 键/后续漫游镜头）
+    void SnapFollowBehind(float headingYaw, bool boating);
     void SetMode(Mode mode);
     Mode GetMode() const { return m_mode; }
 

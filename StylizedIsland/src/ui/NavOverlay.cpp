@@ -418,7 +418,7 @@ void NavOverlay::AddLabel(std::vector<Vertex>& b, float cx, float y, float scale
 // ─────────────────────────────────────────────────────────────
 // UI 输入：M 开关海图 / 图内缩放平移放钉删钉 / Esc 关图
 // ─────────────────────────────────────────────────────────────
-void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt) {
+void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt, bool handleMapKeys) {
     if (dt <= 0.0f) dt = 1.0f / 60.0f;
     if (dt > 0.05f) dt = 0.05f;   // 契约：时间步上限 0.05 s
 
@@ -451,12 +451,16 @@ void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt) {
         m_dragging = false;
     }
 
-    if (input.WasPressed('M')) {
-        st.mapOpen = !st.mapOpen;
-        m_dragging = false;
-        m_pressValid = false;
+    // P0 V-01：真实模式的 mapOpen 由 GameSession 独占（M 开合 / Esc 由 HandleBack 分层关闭），
+    // 这里只在 --demo-ui 假数据源下直接管 M/Esc，避免两套状态机互相翻面
+    if (handleMapKeys) {
+        if (input.WasPressed('M')) {
+            st.mapOpen = !st.mapOpen;
+            m_dragging = false;
+            m_pressValid = false;
+        }
+        if (st.mapOpen && input.WasPressed(VK_ESCAPE)) st.mapOpen = false;
     }
-    if (st.mapOpen && input.WasPressed(VK_ESCAPE)) st.mapOpen = false;
 
     if (st.mapOpen) {
         const float W = st.screenW ? static_cast<float>(st.screenW) : 1920.0f;

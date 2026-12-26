@@ -42,7 +42,9 @@ public:
 
     // UI 输入：M 开关海图；开图时消费滚轮（缩放）、左键（放钉 / 拖动平移）、右键（删钉）、方向键（平移）、Esc（关图）
     // 其余时间不消费鼠标（归 A 的相机）；C 的地图 UI 状态（mapZoom / mapPanX / mapPanY / pins / pinCount）回写 NavState
-    void UpdateInput(const Input& input, NavState& state, float dt);
+    // P0 V-01/V-02：handleMapKeys = true 仅 --demo-ui 假数据源；真实模式由 GameSession 管 M/Esc（单一状态机），
+    //                本函数只处理图内交互，不再改 mapOpen
+    void UpdateInput(const Input& input, NavState& state, float dt, bool handleMapKeys = true);
 
     // 把 NavState（+ 本帧世界事件）排版成顶点；需要时把海图 / 迷雾数据上传到 GPU 纹理
     void Build(const NavState& state, const WorldEvent* events, uint32_t eventCount);

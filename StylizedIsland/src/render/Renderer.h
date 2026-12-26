@@ -116,9 +116,11 @@ public:
     // [A 接线点] main.cpp 里：if (input.WasPressed(VK_ESCAPE) && !renderer.HandleBack()) window.RequestQuit();
     bool HandleBack();
 
-    // 路线 C：海图打开时要求自由光标（main.cpp 每帧 window.SetCaptureEnabled(!renderer.WantsFreeCursor())），
-    // 否则右键（海图里是"删除最近图钉"）会被相机捕获成鼠标锁定、坐标被强制居中
-    bool WantsFreeCursor() const { return m_demoUi && m_navState.mapOpen; }
+    // 路线 C（P0 V-01/V-02）：叠层始终渲染；--demo-ui 只决定数据源（假位姿/假事件）还是 GameSession 真实数据。
+    // 海图打开时要求自由光标（main.cpp 每帧 window.SetCaptureEnabled(!renderer.WantsFreeCursor())）：
+    // 真实模式与假数据模式同源（实时读 GameSession::MapOpen() / demo 的 nav.mapOpen）
+    bool IsMapOpen() const { return m_demoUi ? m_navState.mapOpen : m_gameSession.MapOpen(); }
+    bool WantsFreeCursor() const { return IsMapOpen(); }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
@@ -216,8 +218,9 @@ private:
     // M8+ 启动开关（A-01 预留；默认仍走 Orbit）
     GameLaunchConfig m_launch{};
 
-    // 玩法状态机空壳（A-01；后续 A-04/A-05/A-07 在此接角色/船/上下船）
+    // 玩法状态机（A-01；A-04/A-05/A-07 已接角色/船/上下船）
     GameSession m_gameSession;
+    GameMode m_prevGameMode = GameMode::OnFoot;   // P0 V-06：原 static 局部，改成员避免跨 Renderer 实例残留
 
     // CPU 侧对象（设备丢失后仍可复用）
     ShaderCompiler m_compiler;

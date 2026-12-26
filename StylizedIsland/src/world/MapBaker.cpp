@@ -14,6 +14,14 @@ namespace {
 
 float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
+// P0 V-06：日志用窄字符串（非 ASCII 按 '?'），消除 wchar_t→char 的 C4244 隐式收窄警告
+std::string NarrowLogPath(const std::wstring& w) {
+    std::string out;
+    out.reserve(w.size());
+    for (wchar_t c : w) out.push_back((c > 0 && c < 128) ? static_cast<char>(c) : '?');
+    return out;
+}
+
 // 高程字节：海床 -15m → 0，山顶 ~45m → 255（线性映射，B 通道）
 uint8_t ElevationByte(float h) {
     const float t = Clamp01((h + 15.0f) / 60.0f);
@@ -314,7 +322,7 @@ bool MapBaker::SavePreviewBmp(const std::wstring& path) const {
         return false;
     }
     const bool ok = WriteBmp(path, IslandMapData::kMapRes, IslandMapData::kMapRes, m_baseRGBA.data());
-    if (!ok) LogWarn("MapBaker::SavePreviewBmp 写出失败: %s", std::string(path.begin(), path.end()).c_str());
+    if (!ok) LogWarn("MapBaker::SavePreviewBmp 写出失败: %s", NarrowLogPath(path).c_str());
     return ok;
 }
 
@@ -330,7 +338,7 @@ bool MapBaker::SaveLandMaskBmp(const std::wstring& path) const {
         rOnly[i] = m_baseRGBA[static_cast<size_t>(i) * 4 + 0];
     }
     const bool ok = WriteBmpGrayscale(path, N, N, rOnly.data());
-    if (!ok) LogWarn("MapBaker::SaveLandMaskBmp 写出失败: %s", std::string(path.begin(), path.end()).c_str());
+    if (!ok) LogWarn("MapBaker::SaveLandMaskBmp 写出失败: %s", NarrowLogPath(path).c_str());
     return ok;
 }
 

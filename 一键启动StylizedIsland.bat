@@ -4,15 +4,16 @@ rem ============================================================
 rem  StylizedIsland one-click launcher (double-click this file)
 rem    step 1: build Release via StylizedIsland\build.ps1 (MSBuild)
 rem    step 2: run StylizedIsland\bin\StylizedIsland.exe
-rem  Default launch passes --demo-ui so the route C nav overlay
-rem  (compass / prompt / event banners / M sea chart / fog / pins)
-rem  is visible right away with its demo data source.
-rem  Options (can be combined, e.g. /buildonly /plain):
-rem    /plain       launch WITHOUT --demo-ui (M7 baseline view)
-rem                 aliases: /base /no-demo
-rem    /demo        launch with --demo-ui (already the default)
+rem  Default launch = REAL gameplay: Follow camera + WASD / E interact /
+rem  C camera toggle / M sea chart (P0: nav overlay always rendered).
+rem  Options (can be combined, e.g. /buildonly /demo):
+rem    (no option)  launch real gameplay (no --demo-ui)
+rem    /demo        launch with --demo-ui (route C fake data source demo)
+rem    /plain       same as default real gameplay (kept as alias)
 rem    /buildonly   compile only, do not launch
 rem    /help        show this usage and exit
+rem  Any other --switch is forwarded to StylizedIsland.exe unchanged,
+rem  e.g. --start=boat, --island=2, --demo-nav, --test-device-lost.
 rem  NOTE: keep this file ASCII-only. cmd.exe mis-parses UTF-8 text.
 rem ============================================================
 set "ROOT=%~dp0"
@@ -23,29 +24,34 @@ rem Tip: if the window title starts with "Select" (localized "Xuan Ze"), the
 rem console is in mark mode: a mouse click paused everything. Press Esc.
 
 set "BUILDONLY="
-set "DEMO=1"
+set "DEMO="
+set "EXTRA="
 
 :parse
 if "%~1"=="" goto :parsed
-if /I "%~1"=="/buildonly" set "BUILDONLY=1"
-if /I "%~1"=="/demo" set "DEMO=1"
-if /I "%~1"=="/demo-ui" set "DEMO=1"
-if /I "%~1"=="/plain" set "DEMO="
-if /I "%~1"=="/base" set "DEMO="
-if /I "%~1"=="/no-demo" set "DEMO="
+if /I "%~1"=="/buildonly" (set "BUILDONLY=1" & goto :next_arg)
+if /I "%~1"=="/demo" (set "DEMO=1" & goto :next_arg)
+if /I "%~1"=="/demo-ui" (set "DEMO=1" & goto :next_arg)
+if /I "%~1"=="/plain" goto :next_arg
+if /I "%~1"=="/base" goto :next_arg
+if /I "%~1"=="/no-demo" goto :next_arg
 if /I "%~1"=="/help" goto :usage
 if /I "%~1"=="/-h" goto :usage
 if /I "%~1"=="-h" goto :usage
 if /I "%~1"=="/?" goto :usage
+rem Forward unknown switches/arguments to the game exe
+set "EXTRA=%EXTRA% %1"
+:next_arg
 shift
 goto :parse
 
 :usage
-echo Usage: "%~nx0" [/plain] [/demo] [/buildonly] [/help]
-echo   (no option)  build Release and launch WITH --demo-ui (route C nav demo)
-echo   /plain       launch WITHOUT --demo-ui (M7 baseline; aliases /base /no-demo)
-echo   /demo        launch with --demo-ui (same as the default)
+echo Usage: "%~nx0" [/demo] [/plain] [/buildonly] [extra game switches...] [/help]
+echo   (no option)  build Release and launch REAL gameplay (Follow camera, no --demo-ui)
+echo   /demo        launch with --demo-ui (route C fake pose/event data source demo)
+echo   /plain       same as the default real gameplay (alias)
 echo   /buildonly   compile Release only, do not launch
+echo   extra args   forwarded to StylizedIsland.exe, e.g. --start=boat --island=2 --test-device-lost
 echo   /help        show this message
 exit /b 0
 
@@ -92,15 +98,14 @@ if not exist "%PROJ%\bin\StylizedIsland.exe" (
     exit /b 1
 )
 
-set "EXE_ARGS="
-if defined DEMO set "EXE_ARGS=--demo-ui"
+set "EXE_ARGS=%EXTRA%"
+if defined DEMO set "EXE_ARGS=--demo-ui %EXTRA%"
 
 if defined DEMO (
-    echo [2/2] Starting StylizedIsland with --demo-ui - route C nav overlay demo...
+    echo [2/2] Starting StylizedIsland with --demo-ui - route C fake data demo...
     echo       M = sea chart, Esc = close chart / quit, F1 = toggle HUD
-    echo       run launcher with /plain to start the M7 baseline view instead
 ) else (
-    echo [2/2] Starting StylizedIsland - M7 baseline view, no overlay demo...
+    echo [2/2] Starting StylizedIsland - real gameplay (Follow camera, E interact, M chart, C camera)...
 )
 rem UTF-8 console: the game's Chinese stdout/log lines render correctly
 chcp 65001 >nul

@@ -27,6 +27,23 @@ void Camera::Reset() {
     m_distance = 420.0f;
 }
 
+void Camera::SnapFollowBehind(float headingYaw, bool boating) {
+    m_mode = Mode::Follow;
+    m_boating = boating;
+    m_headingYaw = headingYaw;
+    m_followYaw = headingYaw + 3.14159265f;   // 相机在目标背后
+    m_followPitch = boating ? 0.30f : 0.27f;
+    m_followDistance = boating ? 15.0f : 6.0f;
+    m_returnTimer = kFollowReturnDelay;
+    m_wasRMBHeld = false;
+    m_dragging = false;
+    // 同步到 Orbit 状态字段（EyePosition 读取这些值）
+    m_target = m_followTarget;
+    m_yaw = m_followYaw;
+    m_pitch = m_followPitch;
+    m_distance = m_followDistance;
+}
+
 void Camera::SetMode(Mode mode) {
     if (m_mode == mode) return;
     m_mode = mode;
@@ -110,8 +127,7 @@ void Camera::UpdateOrbit(const Input& input, float deltaSeconds) {
     if (input.IsDown('S')) { m_target.x -= fx * step; m_target.z -= fz * step; }
     if (input.IsDown('A')) { m_target.x -= fz * step; m_target.z += fx * step; }
     if (input.IsDown('D')) { m_target.x += fz * step; m_target.z -= fx * step; }
-    if (input.IsDown('E')) m_target.y += step;
-    if (input.IsDown('Q')) m_target.y -= step;
+    // P0 V-04：Q/E 不再做 Orbit 升降（E 归交互键）；漫游镜头的 Q/E 升降见 P0.5
 
     if (input.WasPressed('R')) Reset();
 }

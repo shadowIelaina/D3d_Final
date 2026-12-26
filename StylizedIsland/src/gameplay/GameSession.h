@@ -105,6 +105,7 @@ private:
     static constexpr float kLandMinDepth = -1.5f;  // 下船最小水深（> 此值才可下船）
     GameMode m_transTo = GameMode::OnFoot;
     float m_transTimer = 0.0f;
+    float m_rejectCooldown = 0.0f;   // P0 V-06：上船拒绝提示节流（原 static 局部）
     bool m_teleported = false;
     bool m_sceneReset = false;
 
