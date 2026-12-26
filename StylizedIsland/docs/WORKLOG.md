@@ -1057,3 +1057,14 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 其他问题：真实模式按 `M` 冻结操控但无海图/无光标、`Esc` 直接退出（`GameSession::m_mapOpen` 与 `m_navState.mapOpen` 双状态机，`HandleBack/WantsFreeCursor` 只读后者）；交互键实际 `F`（`GameInput.cpp:27`）而提示写死 `[E] `（`UiText.h:59`）；HUD 按键行缺 `C/F/M/R/Shift`；`--island/--style/--start=boat/--demo-nav` 解析但 `SetXxx` 无调用方；契约 `viewYaw` 接线时须用 `YawFromDir(cam.Forward())`；收集进度无 `collectedMask` 契约字段（C 自计）；仅 2 份岛 ini（缺第 3 风格）；`tools/` 残留合并快照/脚本与 `__pycache__` 已入库；两个启动 bat 重复且默认相反；`STATUS/README/COLLABORATION/PERFORMANCE/DEMO_SCRIPT` 落后于合并后现状。
 - 产出 **`docs/NEXT_PLAN.md`**：现状核对、P0/P1/P2 问题清单（带文件行号证据）、S0~S3 四阶段计划（N-01~N-16，含负责建议与验收：S0 止血/一致性 → S1 世界运行时接线 → S2 导航 UI 接真实数据 → S3 多岛/关卡/文档/收口）、5 个待决策点、风险。本次未改源码。
 - 沙箱限制：本环境无法运行 exe（`--dump-world` 也 exit 5），`--verify-route` 结果需本机复跑存档。
+
+### [C] 后续计划 V2：第一关可玩化 + 赛璐璐阴影方向（2026-12-27 00:30）
+
+- 用户目标：① 把当前「神社之岛」分步改造成有完整流程的第一关；② 画面稍作提升、重点是加阴影/更真实，参考文章《游戏开发黑话 #02 · 赛璐璐渲染》（SleepingMass / 小黑盒，用户提供了截图；原链网页端只有下载引导页）。
+- 文章要点（已核对截图）：赛璐璐 / 三渲二（Cel-Shading / Toon Shading / NPR）工程上改四环节——① 阴影色阶化（Ramp 分亮部/阴影部/闭塞暗部；阴影不能乘深灰，要换色相；映 GDC 2015《Guilty Gear Xrd — Getting the Shading Right》）；② 描边（背面法/手绘内线/后处理）；③ 改法线与高光；④ 动画与贴图；四个坑——脸部阴阳脸、远处描边糊成一片、多光源打架、透明材质穿帮；《原神》做法=角色硬边色阶 + 环境柔化 + 统一色彩/大气雾。
+- 对照代码现状：已有 CSM 3×2048² + 3×3 PCF、Ramp 三阶、冷蓝紫环境色、高光块/Rim、背面描边 + Roberts Cross 后处理、道具接触阴影；缺口 = 软阴影只有固定 3×3（无 Poisson Disk/半影/级联混合）、阴影无独立色阶（CSM/SSAO/接触影各算各的）、水面不接收阴影、无点光源、描边未做距离衰减；性能余量充足（整帧 2.60 ms / 16.7 ms）。
+- 产出 **`docs/ROADMAP_V2.md`**：
+  - 第一关五步主线（开场→点亮石灯[存档]→击碎堵路岩石→推石块进槽→登顶结算）+ 8 收集物 + 石灯存档/R 回档 + 离岛可选；`GameFlow` 状态机（`--flow-sim` 可离线测）；交互物实体化（石灯/rock_block/stone_block）与事件语义理顺（Break/Push 不再发 Collected）。
+  - 画面：Tier 1 = Poisson Disk 软阴影（半影区判定）+ 级联混合 + 可选 PCSS + **三级阴影色阶** + 阴影色相/明暗交界线偏色 + 水面接收阴影 + 可选云影 + bias 调优；Tier 2 = 石灯发光 + 克制的点光（≤2 个低强度，避开「多光源打架」）+ 太阳时段随流程推进 + 可选 god rays + 接触阴影 + 描边距离衰减/透明穿帮检查。不做 SSR / 改脸法线 / 手绘内线 / 抽帧。
+  - 排期 P0 止血（V-01~06）→ P1 世界运行时接线（V-07~11）→ P2 第一关流程（V-12~18）→ P3 阴影 Tier1（V-20~27）→ P4 氛围 Tier2（V-28~32）→ P5 打磨文档（V-33~37），约 6~7 人日；7 个决策点；风险与兜底。
+- `docs/NEXT_PLAN.md` 顶部加指针指向 ROADMAP_V2，旧 S0~S3 映射在其 §七。本次只写文档，未改源码。

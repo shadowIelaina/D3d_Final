@@ -1,6 +1,7 @@
 # 合并后检查与后续计划（NEXT_PLAN）
 
 > 检查时间：2026-12-25 17:40（`main` 已合并 PR #1 路线 C、#3 路线 B / En-B、#4 路线 A）
+> **已被 `docs/ROADMAP_V2.md` 接续（2026-12-27）**：后续以第一关可玩化 + 赛璐璐阴影方向为主，本文件的 P0/P1 问题清单仍有效，S0~S3 已映射到 ROADMAP_V2 的 P0~P5（见其 §七）。
 > 关联：`docs/WORKSTREAMS.md`（路线与 CP 定义）、`docs/STATUS.md`（进度表，**落后于现状，见 N-15**）、`docs/COLLABORATION.md`、`docs/DEMO_SCRIPT.md`、`docs/PERFORMANCE.md`
 
 ---
