@@ -1171,3 +1171,26 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **验证**：`build.ps1 -Configuration Release` exit 0、0 warning；`%LOCALAPPDATA%` 副本启动冒烟通过（进程 Responding、日志「默认相机 Follow；TAB 漫游镜头」、中文点阵 201 字 ≤ 468）。沙箱不能看画面，**罗盘朝向/目标菱形/`[E]` 上船与下船提示/屏外箭头实际显示待用户实机确认**。
 
 **文档**：README 文首/§1 P0 行/§7；STATUS 最后更新行 + 五-1h；本文件；记忆文件。
+
+### [C] P1 世界运行时接线（V-07~V-11，2026-12-27 20:05）
+
+**范围**：`ROADMAP_V2.md` 阶段 P1 —— `WorldRuntime` 正式接入运行时、交互物实体化、事件语义理顺、`NavState` 填全、`E` 交互触发链。
+
+**改动**：
+- `WorldRuntime.h/.cpp`：新增 `DrainEvents(out)`、`RevealFog(wx,wz,r)`（`MapBaker::RevealFog` + `MarkLandmarksDiscovered`）、`InteractableWorldPos(idx,x,z)`（Push 且 Done 沿岛心方向偏移 1.6 m）、`CollidesInteractable(x,z,r)`（未碎 Break r0.95 / Push r0.70（推后位置）/ Light r0.55；Done Break 不挡）。`MapBaker` 新增 `MarkLandmarksDiscovered`。
+- `Interactable.cpp`（V-09）：`Trigger` 不再为 Break/Push 发 `Collected`；Light → `SavePoint` + `InteractableChanged(param=0)`，Break → `param=1`，Push → `param=2`，解锁后续前置用 `param=3`。
+- `PlayerController` / `BoatController`（V-07/V-08/V-11）：新增 `SetWorld(const WorldRuntime*)`；有世界时高度/坡度/水深走 `QuerySurface`，无世界保留原 `Terrain::HeightAt/NormalAt` 兜底；`Update` 步进前 `CollidesInteractable`；`FaceToward(x,z)` 供交互转向。`BoatController::PlaceAt` 船头改为朝离岛方向（外海，`atan2(x,z)`）——新码头水深余量仅 0.18 m，朝岛心按 W 会立刻搁浅。
+- `Props`（V-08）：`Load` 末尾 `AppendInteractableMeshes` 生成程序化 `rock_block` / `stone_block` / `lantern_glow`（`extra=(0.5,1.0)` 自发光）；`Place()` 清实例循环跳过 `hero`（H-04 提前修复）；`SetupInteractables(world,terrain)` 按交互物建实例（石灯 `stone_lantern` scale1.45、发光块初始 scale0、岩石 scale1.5、石块 scale1.25 + 接触阴影）；`SyncInteractables` 每帧按 `InteractableSystem` 状态变化切 scale/位置并 `UploadInstances`。
+- `GameSession`（V-07/V-10/V-11）：`SetWorld`；`Init` 注入世界指针、出生/码头优先 ini 数据（校验 `spawn.h>0.2`、`dock.depth>kBoatMinDepth`，不可用回退旧扫描并 WARN）、开局推 `IslandDiscovered` 事件；`DrainWorldEvents` 合并 `m_worldEvents` 与 `m_world->DrainEvents`；`Update` 填全 `NavState`（`viewYaw` 保持 Renderer 写入；`showCompass=true`；提示优先级最近 Available 交互物 `LIGHT/BREAK/PUSH` > 步行 `BOARD` > 航行 `LAND`；目标步行→最近可用交互物（无则船）/航行→岛心；`objectiveIsland/Dist/Bearing`；`map = m_world->Map()`）；非开图时首帧/移动 ≥2 m 调 `RevealFog(rx,rz,42)`；`E` 边沿 OnFoot 先 `NearestAvailable` → `FaceToward` + `Trigger`，成功跳过上下船；`ResetToSavePoint` 若 `LastSavePoint` 有则回石灯旁（朝岛心 1.4 m）否则出生点。
+- `Renderer`（V-07/V-10）：成员 `WorldRuntime m_world` + `m_worldReady`；`Init` 用 `LoadIsland(1)` 取 ini seed（20261224，与旧硬编码一致）生成地形/植被/道具 → `Place` 后 `BuildIslandCpu(&m_terrain)` → `SetupInteractables` → `GameSession::SetWorld`；`Frame` 中非 demoUi 时 `DrainWorldEvents(m_navEvents)` + `m_worldReady` 时 `SyncInteractables`；船实例任何模式都用 `BoatPose` 更新（原仅 Sailing，步行态会留在 `Props::Place` 自动摆位）。
+- `assets/islands/island_01.ini`：实测旧东岸 `(59.6,135.2)/(60.6,133.5)` 一带全段 `QuerySurface::walkable=0`（沙滩坡度 >38°；spawn h1.02 → 朝岛心 2 m h4.61），角色出生即卡死。改 `spawn = -22.0, 149.0`（h0.81 walkable）、`dock = -22.0, 151.3`（depth1.08 > 0.9，距 spawn 2.3 m ≤ kBoardRadius 2.6）、`boat_01` 地标同步；`1_lantern_01` 保持东移后的 `(79,-7)`。
+- 文档：`README.md`（文首、§1 路线 A/B/C 与 P0/P0.5 行、新增 P1 行、§7）、`STATUS.md`（最后更新、一句话现状、新增三·五、四表、五-1h/1i/3/4）、本文件、记忆文件。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、0 warning（清理探针后重新编译）。
+- 启动冒烟（`%LOCALAPPDATA%\si_p1_run10/11/11b`）：进程存活、无 ERROR、退出 code=0；日志含「交互物网格就绪」「交互物实体 1_lantern_01 @(79,-7) / 1_rock_01 @(30,60) / 1_block_01 @(20,-50)」「P1/V-07 世界就绪：岛 1 seed=20261224 交互物=3 海图=已烘焙」「出生点取自岛数据：角色 (-22,149) h=0.81 walkable=1 船 (-22,151.3) depth=1.08 | 朝岛心 2m h2.00 walkable=1 5m h3.08 walkable=1」「道具 GPU 缓冲：28 件网格 / 31 实例」「中文点阵 201 字 ≤468」；`--start=boat` 日志「出生在船上 (-22, 151) mode=Sailing」。
+- 离线校验（同目录副本运行）：`--dump-world --island 1 --verify-route` exit 0；`--dump-world 结果: PASS（地标 4 个）`、海图自检通过、`路线段 spawn→dock 2 m / dock→summit 167 m 陆地覆盖率均 100%`、`交互物 3 个（light/break/push = 1/1/1），模拟事件链 通`、`--verify-route 结果: PASS`。
+- 临时 BFS 探针（0.5 m 网格 walkable 四邻域，已删除）：从 `(-22,149)` 可达 210,160 格（35.6%），山顶 / 1_lantern_01 / 1_rock_01 / 1_block_01 / 4 地标最近可达 ≤0.35 m（船地标 1.72 m）。另对比确认旧码头 `(59.6,135.2)` 距walkable 5.03 m（不可达）。
+- **未验证（沙箱不能投按键/看画面）**：三交互物可见贴地与岩石挡路、`E` 点灯+发光块+`R`、击碎岩石、推石块与解锁、`M` 真实海图/迷雾/地标、发现横幅/音效、`--start=boat` 实航、`--island=2` 行为 —— 待用户实机复测。
+
+**遗留（后续）**：推石块 0.3 s 缓动与交互音效、`ResetToSavePoint` 的 `m_saveX/Z` 与 `LastSavePoint` 双向同步、石灯仅 1 个可交互实例而原装饰石灯仍在、海图图钉点击/收集物 `Collected`（P2）、P1.5 KayKit Knight 未开工。

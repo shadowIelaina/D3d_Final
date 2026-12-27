@@ -36,6 +36,7 @@
 #include "ui/NavOverlay.h"
 
 #include "gameplay/GameSession.h"  // A-01：GameSession 空壳（成员值类型，需完整定义）
+#include "world/WorldRuntime.h"    // P1 V-07：世界运行时（岛数据 / 海图 / 交互物）
 
 namespace si {
 
@@ -220,6 +221,8 @@ private:
 
     // 玩法状态机（A-01；A-04/A-05/A-07 已接角色/船/上下船）
     GameSession m_gameSession;
+    WorldRuntime m_world;                        // P1 V-07：世界运行时（加载 island ini → 海图/交互物）
+    bool m_worldReady = false;                   // 岛数据已载入且 BuildIslandCpu 完成
     GameMode m_prevGameMode = GameMode::OnFoot;   // P0 V-06：原 static 局部，改成员避免跨 Renderer 实例残留
     bool m_prevRoam = false;                     // P0.5：上一帧是否漫游（检测进出边沿，避免每帧重入相机）
 

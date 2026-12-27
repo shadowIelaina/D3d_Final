@@ -23,6 +23,9 @@ float Dist2D(float ax, float az, float bx, float bz) {
     return std::sqrt(dx * dx + dz * dz);
 }
 
+// P1 V-11：按一次 E 石块推进一档的距离（米）；方向 = 沿岛心方向（单向单档简化）
+constexpr float kBlockPushDist = 1.6f;
+
 // 仅用于日志输出：非 ASCII 字符按 '?' 显示（不影响实际文件读写）
 std::string NarrowForLog(const std::wstring& w) {
     std::string out;
@@ -190,6 +193,58 @@ void WorldRuntime::DumpWorld() const {
     }
 
     LogInfo("── --dump-world 结果: %s（地标 %zu 个）──", pass ? "PASS" : "FAIL", d.landmarks.size());
+}
+
+// ── P1 V-10：探索迷雾 + 地标发现 ──
+uint32_t WorldRuntime::RevealFog(float wx, float wz, float radius) {
+    if (!m_mapBaked) return 0;
+    const uint32_t newly = m_mapBaker.RevealFog(wx, wz, radius, 0.0f, m_desc.center.x, m_desc.center.z);
+    m_mapBaker.MarkLandmarksDiscovered(wx, wz, radius);
+    return newly;
+}
+
+// ── P1 V-08/V-11：交互物当前世界位置（Push 石块推走后沿「岛心方向」移一档；其余不变）──
+void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) const {
+    outX = 0.0f;
+    outZ = 0.0f;
+    if (idx >= m_interact.Count()) return;
+    const InteractableDesc& d = m_interact.Desc(idx);
+    outX = d.x;
+    outZ = d.z;
+    if (d.kind == InteractKind::Push && m_interact.State(idx) == InteractState::Done) {
+        const float dx = m_desc.center.x - d.x;
+        const float dz = m_desc.center.z - d.z;
+        const float len = std::sqrt(dx * dx + dz * dz);
+        if (len > 1e-3f) {
+            outX += dx / len * kBlockPushDist;
+            outZ += dz / len * kBlockPushDist;
+        }
+    }
+}
+
+bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
+    for (size_t i = 0; i < m_interact.Count(); ++i) {
+        const uint16_t idx = static_cast<uint16_t>(i);
+        const InteractableDesc& d = m_interact.Desc(idx);
+        const InteractState st = m_interact.State(idx);
+        float ox = d.x, oz = d.z;
+        float r = 0.55f;
+        if (d.kind == InteractKind::Break) {
+            if (st == InteractState::Done) continue;   // 已击碎：不再挡路
+            r = 0.95f;
+        } else if (d.kind == InteractKind::Push) {
+            InteractableWorldPos(idx, ox, oz);
+            r = 0.70f;
+        } else if (d.kind == InteractKind::Light) {
+            r = 0.55f;
+        } else {
+            continue;
+        }
+        const float dx = x - ox, dz = z - oz;
+        const float rr = r + radius;
+        if (dx * dx + dz * dz < rr * rr) return true;
+    }
+    return false;
 }
 
 SurfaceInfo WorldRuntime::QuerySurface(float x, float z) const {

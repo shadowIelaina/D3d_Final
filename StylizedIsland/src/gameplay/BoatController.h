@@ -15,10 +15,14 @@
 namespace si {
 
 class Terrain;
+class WorldRuntime;
 struct GameActions;
 
 class BoatController {
 public:
+    // P1 V-07：世界运行时（QuerySurface 高度/水深口径）；nullptr 时退回纯 Terrain
+    void SetWorld(const WorldRuntime* world) { m_world = world; }
+
     // 运动基准：forward = (sin headingYaw, 0, cos headingYaw)（契约定义，headingYaw 即船头世界朝向）。
     static constexpr float BOAT_FORWARD_AXIS_Z = 1.0f;
 
@@ -73,6 +77,7 @@ private:
     float m_headingYaw = 0.0f;  // 唯一水平航向角（弧度，卷绕）
     float m_speed = 0.0f;       // 当前速度（m/s）
     float m_rudder = 0.0f;      // 当前舵角（-1..1）
+    const WorldRuntime* m_world = nullptr;   // 弱引用（Renderer 持有 WorldRuntime，生命周期更长）
 
     // 航迹环形缓冲
     WakeSample m_wake[kWakeMax]{};

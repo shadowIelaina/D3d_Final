@@ -38,6 +38,18 @@ public:
     InteractableSystem& Interactables() { return m_interact; }
     const InteractableSystem& Interactables() const { return m_interact; }
 
+    // P1 V-07/V-10：把交互系统事件队列追加到 out（A 每帧转到 m_navEvents）
+    void DrainEvents(std::vector<WorldEvent>& out) { m_interact.DrainEvents(out); }
+
+    // P1 V-10：探索迷雾揭示 + 附近地标标记已发现；返回新探明迷雾像素数
+    uint32_t RevealFog(float wx, float wz, float radius);
+
+    // P1 V-08/V-11：交互物当前世界位置（Push 石块推走后位置变化；其余同 ini 坐标）
+    void InteractableWorldPos(uint16_t idx, float& outX, float& outZ) const;
+
+    // P1 V-08：玩家 XZ 碰撞（未碎岩石圆 / 石灯小圆 / 石块圆），true = 该点不可站立
+    bool CollidesInteractable(float x, float z, float radius) const;
+
     // 数据自检输出（--dump-world）：字段、坐标范围、海图统计、QuerySurface 抽样、交互物
     void DumpWorld() const;
 

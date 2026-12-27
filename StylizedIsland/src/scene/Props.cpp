@@ -9,6 +9,7 @@
 #include "core/Uploader.h"
 #include "scene/Terrain.h"
 #include "scene/Vegetation.h"
+#include "world/WorldRuntime.h"
 
 using namespace DirectX;
 
@@ -125,6 +126,7 @@ bool Props::Load(const std::wstring& path) {
     }
     LogInfo("道具模型就绪：%u 件 / %u 三角（%ls）", count, totalTris, path.c_str());
     AppendHeroMesh();  // A-07：程序化 Q 版主角（运行时网格，PlayerPose 驱动）
+    AppendInteractableMeshes();  // P1 V-08：交互物实体程序化网格（rock_block / stone_block / lantern_glow）
     return true;
 }
 
@@ -322,6 +324,70 @@ bool Props::AppendHeroMesh() {
     return true;
 }
 
+// P1 V-08：交互物程序化网格（与 hero 同法：平面着色低模 + 顶点色 + Cel 行号 0）
+bool Props::AppendInteractableMeshes() {
+    // ── rock_block：可击碎岩石（粗块状巨石，约 1.3 m 高；实例 scale 1.5 → ~2 m） ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 rock  = {0.52f, 0.50f, 0.47f, 0.0f};
+        const XMFLOAT4 rockL = {0.62f, 0.60f, 0.56f, 0.0f};
+        const XMFLOAT4 rockD = {0.40f, 0.38f, 0.37f, 0.0f};
+        b.AddBox(0.0f, 0.50f, 0.0f, 0.58f, 0.50f, 0.52f, rock);
+        b.AddCylinderY(0.0f, 0.28f, 0.0f, 0.66f, 0.55f, 7, rockD, true, false);
+        b.AddBox(-0.18f, 0.88f, 0.10f, 0.36f, 0.28f, 0.34f, rockL);
+        b.AddBox(0.30f, 0.78f, -0.14f, 0.24f, 0.30f, 0.28f, rockL);
+        b.AddBox(-0.34f, 0.66f, -0.18f, 0.22f, 0.26f, 0.24f, rock);
+
+        MeshData m{};
+        m.info.name = "rock_block";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.66f, 0.0f, -0.52f);
+        m.info.bboxMax = XMFLOAT3(0.66f, 1.16f, 0.52f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── stone_block：可推动石块（方整石墩，约 1.0 m；实例 scale 1.25 → ~1.25 m 高） ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stone  = {0.66f, 0.64f, 0.60f, 0.0f};
+        const XMFLOAT4 stoneD = {0.50f, 0.48f, 0.46f, 0.0f};
+        const XMFLOAT4 stoneL = {0.76f, 0.74f, 0.68f, 0.0f};
+        b.AddBox(0.0f, 0.42f, 0.0f, 0.44f, 0.42f, 0.44f, stone);
+        b.AddBox(0.0f, 0.86f, 0.0f, 0.36f, 0.06f, 0.36f, stoneL);
+        b.AddBox(0.0f, 0.05f, 0.0f, 0.48f, 0.06f, 0.48f, stoneD);
+        // 侧面刻线（略凸的窄条，给一点手工感）
+        b.AddBox(0.45f, 0.42f, 0.0f, 0.02f, 0.30f, 0.06f, stoneD);
+
+        MeshData m{};
+        m.info.name = "stone_block";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.48f, 0.0f, -0.48f);
+        m.info.bboxMax = XMFLOAT3(0.48f, 0.92f, 0.48f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── lantern_glow：石灯点燃后的暖黄发光块（extra.y = 自发光 1.0；初始 scale 0 隐藏） ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 glow = {1.0f, 0.82f, 0.42f, 0.0f};
+        b.AddBox(0.0f, 0.0f, 0.0f, 0.13f, 0.15f, 0.13f, glow);
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.5f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "lantern_glow";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.13f, -0.15f, -0.13f);
+        m.info.bboxMax = XMFLOAT3(0.13f, 0.15f, 0.13f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    LogInfo("交互物网格就绪：rock_block / stone_block / lantern_glow（程序化占位，P1 V-08）");
+    return true;
+}
+
 bool Props::UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader) {
     if (!m_gpuReady) return false;
     const int idx = FindMesh("hero");
@@ -356,6 +422,129 @@ bool Props::UpdateBoatInstance(float x, float y, float z, float yaw, float bob, 
     uploader.UploadBuffer(m.instVb.Get(), m.instances.data(), instBytes, 0,
                           D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
     return true;
+}
+
+// ── P1 V-08：交互物实体化（Setup 在 Place 之后 / CreateGpu 之前；Sync 每帧按状态刷新实例） ──
+void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain) {
+    m_interactBindings.clear();
+    const InteractableSystem& sys = world.Interactables();
+    for (size_t i = 0; i < sys.Count(); ++i) {
+        const uint16_t idx = static_cast<uint16_t>(i);
+        const InteractableDesc& d = sys.Desc(idx);
+        InteractBinding b{};
+        b.sysIndex = idx;
+        b.kind = static_cast<uint8_t>(d.kind);
+        const float h = terrain.HeightAt(d.x, d.z);
+
+        if (d.kind == InteractKind::Light) {
+            const int body = FindMesh("stone_lantern");
+            if (body >= 0) {
+                PropInstance inst{};
+                inst.position = XMFLOAT3(d.x, h - 0.08f, d.z);
+                inst.yaw = 0.0f;
+                inst.scale = 1.45f;
+                inst.tint = 0.5f;
+                inst.outline = 1.0f;
+                b.bodyMesh = body;
+                b.bodyInst = static_cast<uint32_t>(m_meshes[body].instances.size());
+                AddInstance(static_cast<uint32_t>(body), inst);
+                m_meshes[body].info.outlineUsed = true;
+            }
+            const int glow = FindMesh("lantern_glow");
+            if (glow >= 0) {
+                PropInstance g{};
+                g.position = XMFLOAT3(d.x, h + 1.12f, d.z);
+                g.scale = 0.0f;   // 未点燃：隐藏；Done 后显形
+                g.outline = 0.0f;
+                b.glowMesh = glow;
+                b.glowInst = static_cast<uint32_t>(m_meshes[glow].instances.size());
+                AddInstance(static_cast<uint32_t>(glow), g);
+            }
+            BuildContactMesh(terrain, d.x, d.z, 0.75f, 0.26f);
+        } else if (d.kind == InteractKind::Break) {
+            const int body = FindMesh("rock_block");
+            if (body >= 0) {
+                PropInstance inst{};
+                inst.position = XMFLOAT3(d.x, h - 0.12f, d.z);
+                inst.yaw = 0.55f;
+                inst.scale = 1.5f;
+                inst.tint = 0.5f;
+                inst.outline = 1.0f;
+                b.bodyMesh = body;
+                b.bodyInst = static_cast<uint32_t>(m_meshes[body].instances.size());
+                AddInstance(static_cast<uint32_t>(body), inst);
+                m_meshes[body].info.outlineUsed = true;
+            }
+        } else if (d.kind == InteractKind::Push) {
+            const int body = FindMesh("stone_block");
+            if (body >= 0) {
+                PropInstance inst{};
+                inst.position = XMFLOAT3(d.x, h - 0.08f, d.z);
+                inst.yaw = 0.0f;
+                inst.scale = 1.25f;
+                inst.tint = 0.5f;
+                inst.outline = 1.0f;
+                b.bodyMesh = body;
+                b.bodyInst = static_cast<uint32_t>(m_meshes[body].instances.size());
+                AddInstance(static_cast<uint32_t>(body), inst);
+                m_meshes[body].info.outlineUsed = true;
+            }
+        }
+        m_interactBindings.push_back(b);
+        LogInfo("交互物实体 %s [%u] @(%.1f, %.1f) h=%.2f mesh=%d", d.id.c_str(), b.kind, d.x, d.z, h, b.bodyMesh);
+    }
+}
+
+bool Props::UploadInstances(uint32_t meshIndex, Uploader& uploader) {
+    if (meshIndex >= m_meshes.size()) return false;
+    MeshData& m = m_meshes[meshIndex];
+    if (!m.instVb || m.instances.empty()) return false;
+    const uint64_t instBytes = static_cast<uint64_t>(m.instances.size()) * sizeof(PropInstance);
+    uploader.UploadBuffer(m.instVb.Get(), m.instances.data(), instBytes, 0,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    return true;
+}
+
+bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain, Uploader& uploader) {
+    if (!m_gpuReady) return false;
+    const InteractableSystem& sys = world.Interactables();
+    bool changed = false;
+    for (InteractBinding& b : m_interactBindings) {
+        if (b.sysIndex >= sys.Count()) continue;
+        const InteractState st = sys.State(b.sysIndex);
+        if (static_cast<int>(st) == b.lastState) continue;
+        b.lastState = static_cast<int>(st);
+        const bool done = (st == InteractState::Done);
+
+        if (b.kind == static_cast<uint8_t>(InteractKind::Light)) {
+            if (b.glowMesh >= 0 && b.glowMesh < static_cast<int>(m_meshes.size())) {
+                MeshData& m = m_meshes[static_cast<size_t>(b.glowMesh)];
+                if (b.glowInst < m.instances.size()) {
+                    m.instances[b.glowInst].scale = done ? 1.0f : 0.0f;
+                    changed |= UploadInstances(static_cast<uint32_t>(b.glowMesh), uploader);
+                }
+            }
+        } else if (b.kind == static_cast<uint8_t>(InteractKind::Break)) {
+            if (b.bodyMesh >= 0 && b.bodyMesh < static_cast<int>(m_meshes.size())) {
+                MeshData& m = m_meshes[static_cast<size_t>(b.bodyMesh)];
+                if (b.bodyInst < m.instances.size()) {
+                    m.instances[b.bodyInst].scale = done ? 0.0f : 1.5f;   // 击碎 → 隐藏
+                    changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
+                }
+            }
+        } else if (b.kind == static_cast<uint8_t>(InteractKind::Push)) {
+            if (b.bodyMesh >= 0 && b.bodyMesh < static_cast<int>(m_meshes.size())) {
+                MeshData& m = m_meshes[static_cast<size_t>(b.bodyMesh)];
+                if (b.bodyInst < m.instances.size()) {
+                    float wx = 0.0f, wz = 0.0f;
+                    world.InteractableWorldPos(b.sysIndex, wx, wz);
+                    m.instances[b.bodyInst].position = XMFLOAT3(wx, terrain.HeightAt(wx, wz) - 0.08f, wz);
+                    changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
+                }
+            }
+        }
+    }
+    return changed;
 }
 
 uint32_t Props::InstanceTotal() const {
@@ -425,6 +614,8 @@ void Props::BuildContactMesh(const Terrain& terrain, float x, float z, float rad
 // ─────────────────────────────────────────────────────────────
 void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t seed, bool excludeBoat) {
     for (MeshData& m : m_meshes) {
+        // P1（H-04 提前修）：hero 是动态网格（UpdateHeroInstance 驱动），不能清掉占位实例，否则主角不渲染
+        if (m.info.name == "hero") continue;
         m.instances.clear();
         m.info.instanceCount = 0;
         m.info.outlineUsed = false;

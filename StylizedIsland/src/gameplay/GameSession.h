@@ -12,10 +12,13 @@
 #include "gameplay/PlayerController.h"
 #include "gameplay/BoatController.h"
 
+#include <vector>
+
 namespace si {
 
 class Input;
 class Terrain;
+class WorldRuntime;
 
 // 玩法阶段（与 NavState.onBoat 对应，A-07 扩 Transition）
 enum class GameMode : uint8_t {
@@ -26,7 +29,13 @@ enum class GameMode : uint8_t {
 
 class GameSession {
 public:
+    // P1 V-07：世界运行时（交互系统 / 海图数据 / 表面查询）；必须在 Init 之前注入
+    void SetWorld(WorldRuntime* world) { m_world = world; }
+
     void Init(const Terrain& terrain);
+
+    // P1 V-10：取走本帧世界事件（GameSession 自己的 + WorldRuntime::DrainEvents），供 Renderer 转给叠层/音频
+    void DrainWorldEvents(std::vector<WorldEvent>& out);
 
     // 每帧调用（A-04：先经 GameInput 翻译动作，再驱动 PlayerController，最后填 NavState）
     // 返回值：true 表示本帧收到 Esc 边沿（main 主循环据此决定退出或先关图）。
@@ -132,6 +141,13 @@ private:
     int m_activeIsland = 1;
     int m_styleIndex = 0;
     bool m_startOnBoat = false;
+
+    // P1 V-07/V-10：世界运行时（弱引用，Renderer 持有）
+    WorldRuntime* m_world = nullptr;
+    std::vector<WorldEvent> m_worldEvents;   // 待 Renderer 取走的事件（含启动发现岛）
+    float m_lastRevealX = 0.0f;
+    float m_lastRevealZ = 0.0f;
+    bool m_revealInit = false;   // 首帧强制揭示一次
 };
 
 }  // namespace si

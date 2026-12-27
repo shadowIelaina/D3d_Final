@@ -5,7 +5,7 @@
 
 > **维护要求**：任何提交 / 合并（代码、着色器、资产、计划、文档）都必须同步更新根目录 **`README.md` §1「当前状态」表 + 文首「最后更新」行**，并在本文件与 `docs/WORKLOG.md` 留下记录；提 PR 按 `COLLABORATION.md` §7 自检清单逐条勾选，状态没同步不合入。
 
-最后更新：2026-12-27 19:45（**P0.5 漫游镜头（V-38~V-42）代码已完成（19:25，Release 编译 0 warning、启动冒烟通过；用户反馈已生效）**：`Tab` 开关 Orbit 自由相机（WASD/Shift 平移、Q 降 E 升、拖拽旋转、滚轮推拉、R 复位）、漫游冻结玩法但世界演出继续、HUD 隐藏罗盘/提示/箭头/横幅只显示「漫游镜头」徽标+操作行、F1 面板漫游读数、`Esc` 三层（海图→漫游→退出）、`C` 与 `toggleCameraPressed` 移除；**19:45 补：真实模式非漫游态导航恢复**——`showCompass=true`、`viewYaw`=相机视线方向、`[E] 上船/下船` 提示（`BOARD`/`LAND`）、目标菱形与屏外箭头（步行→船 / 航行→岛心），属 P1 V-10 的最小过渡填充）。此前：**P0 止血（V-01~V-06）已完成并经用户实机复测确认（18:51）**；**路线 A（PR #4）、路线 B（PR #3）、路线 C（PR #1）已合入 `main`**，叠层常驻 + 真实 `GameSession::Nav()` 数据源、启动器默认真实模式 + Follow 相机、交互键 `E`。**未联调**：`WorldRuntime` 未接（真实海图底图/迷雾/地标、交互物、事件横幅待 P1）、`nav.map` 仍空、`hero` 实例被 `Props::Place()` 清空待修。详见下文与 `docs/ROADMAP_V2.md`）
+最后更新：2026-12-27 20:05（**P1 世界运行时接线（V-07~V-11）代码已完成，Release 0 warning、启动冒烟与离线校验通过，待用户实机复测**：`WorldRuntime` 接入 `Renderer`/`GameSession`（`LoadIsland(1)`、ini seed 生成地形、`BuildIslandCpu(&terrain)` 烘焙海图/初始化 3 个交互物）；`PlayerController`/`BoatController` 改走 `QuerySurface`；交互物实体化（石灯 `stone_lantern`+`lantern_glow`、岩石 `rock_block`、石块 `stone_block`）与 XZ 碰撞；`E` 优先触发最近可交互物（角色自动面向）否则上下船；事件语义理顺（Break/Push 改发 `InteractableChanged` param 0/1/2，不再 `Collected`）；`NavState` 填全（提示/目标/真实海图底图·迷雾·地标/`viewYaw`/`showCompass`）；开局「发现新岛」横幅、迷雾揭示与地标发现、`R` 回最近石灯；**码头/出生点从东岸陡滩 (59.6,135.2)/(60.6,133.5) 迁到西南缓滩 `spawn(-22,149)` / `dock(-22,151.3)`**，并修 `Props::Place()` 清 `hero` 实例、船实例全模式跟随 `BoatPose`、`PlaceAt` 船头朝外海。此前：**P0 止血（V-01~V-06）与 P0.5 漫游镜头（V-38~V-42）/非漫游导航恢复均已获用户实机确认（「已正常」）**；路线 A/B/C 已合入 `main`）。
 
 ---
 
@@ -13,7 +13,7 @@
 
 原生 **D3D12 + SM 6.x / DXC** 从零手写的程序化海岛 Demo，画风 = 二次元风格化（原神式 Cel 色阶 + 收敛高光）融合 **《风之杖 HD》**（卡通动态海水 + 圆润夸张道具比例）。**渲染里程碑 M0 ~ M5b 全部完成并实机确认**（HDR + SSAO + Bloom + ACES + TAA + 全屏深度/法线描边 + 地形细节法线 + 多尺度远海）。**M6（HUD 环境调参面板）经讨论取消并已回退**：后续按游戏做，场景固定、太阳/天空/雾/风/水参数写死，不做运行时环境调参；动态天气留到后续再议。**M7 性能收口代码与文档已完成**（`docs/PERFORMANCE.md`、HUD `VRAM` 读数、`F9` 设备丢失重建演练），待实机演练确认。
 
-**路线 A / B / C 已全部交付并合入 `main`**（A = 角色/相机/驾船，B = 世界数据/地图烘焙/交互物，C = 罗盘/海图 UI/音效占位），**P0 止血（V-01~V-06）已完成并实机复测确认**：默认真实玩法 + Follow 相机、交互键统一 `E`、导航叠层常驻并读 `GameSession::Nav()`、`mapOpen` 单一状态机。**P0.5 漫游镜头（V-38~V-42）代码已完成**（`Tab` 进出 Orbit 自由相机、`C` 切相机移除、`Esc` 三层、漫游 HUD 徽标/操作行与 F1 读数，待实机确认）。**但两条桥尚未真正接通**：`WorldRuntime` 未接入 `Renderer`（`m_world = null`），真实导航字段（`viewYaw/prompt/objective/map`）仍空 → 下一步 **P1 世界运行时接线（V-07~V-11）**，详见 `ROADMAP_V2.md`。
+**路线 A / B / C 已全部交付并合入 `main`**（A = 角色/相机/驾船，B = 世界数据/地图烘焙/交互物，C = 罗盘/海图 UI/音效占位），**P0 止血（V-01~V-06）与 P0.5 漫游镜头（V-38~V-42）及非漫游导航恢复均已获用户实机确认**：默认真实玩法 + Follow 相机、交互键统一 `E`、导航叠层常驻并读 `GameSession::Nav()`、`mapOpen` 单一状态机、`Tab` 进出 Orbit 自由相机、`Esc` 三层。**P1 世界运行时接线（V-07~V-11）代码已完成（2026-12-27 20:05，0 warning，冒烟 + 离线校验 PASS，待用户实机复测）**：`WorldRuntime` 接入 `Renderer`/`GameSession`，`QuerySurface` 替换角色/船地形查询，交互物实体化+碰撞，`NavState` 填全（真实海图/迷雾/地标/提示/目标/`viewYaw`），`E` 触发点灯/击碎/推石块，码头与出生点迁至西南缓滩（东岸旧点不可走）。下一步 **P2 第一关流程** / **P1.5 KayKit Knight**，详见 `ROADMAP_V2.md`。
 
 ## 二、怎么跑
 
@@ -126,20 +126,32 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | V-41 | 边界：`CanToggleRoam()` = 非海图打开且 `OnFoot/Sailing`（Transition 拒绝；后续开场/结算运镜与结算面板在 P2 并入此判定）；`Renderer::HandleBack()` Esc 三层（demo 海图 → 真实海图 → 漫游 → 退出）；`--demo-ui` 下假海图打开 / 漫游中忽略 M、demo 假时钟冻结；拖动状态在进入时（`m_dragging=false`）与漫游 Build（清 `m_pressValid/m_dragging`）重置；相机状态为 CPU 侧，F9 重建后保持 | ✅ 编译通过；启动冒烟（进程响应、日志正常）；**边界清单待实机手测** |
 | V-42 | 文档按键同步：`README.md`（文首 / §1 / §3 / §4 游玩+漫游键位表 / §7）、`STATUS.md`（本篇）、`DEMO_SCRIPT.md`（补漫游镜头用法）、`WORKLOG.md`；HUD `UiText::HudKeyCam/HudKeyMisc` 与 `C` 移除一致；`C` 切换文案已从源码注释/文档清理 | ✅ |
 
-> 实现取舍：漫游相机的键位（WASD/Shift/QE/拖拽/滚轮/R）由 `Camera::UpdateOrbit` 直接读原始 `Input`（与 Follow 的右键/滚轮读法一致）；`GameActions` 只新增 `roamTogglePressed`，不重复搬运相机轴。进入 / 退出为瞬时切换（`EnterRoamFromFollow` 与 `Follow` 状态完全对齐、退出原位恢复，无跳镜；0.2~0.25 s 平滑回位打磨未做）。**下一步 P1 世界运行时接线（V-07~V-11）**，详见 `docs/ROADMAP_V2.md` P1。
+> 实现取舍：漫游相机的键位（WASD/Shift/QE/拖拽/滚轮/R）由 `Camera::UpdateOrbit` 直接读原始 `Input`（与 Follow 的右键/滚轮读法一致）；`GameActions` 只新增 `roamTogglePressed`，不重复搬运相机轴。进入 / 退出为瞬时切换（`EnterRoamFromFollow` 与 `Follow` 状态完全对齐、退出原位恢复，无跳镜；0.2~0.25 s 平滑回位打磨未做）。
+
+## 三·五、P1 世界运行时接线进度（2026-12-27 20:05，`ROADMAP_V2.md` V-07~V-11）
+
+| 项 | 改动 | 状态 |
+|---|---|---|
+| V-07 | `Renderer.h/.cpp`：成员 `WorldRuntime m_world` + `m_worldReady`；`Init` 中 `LoadIsland(1)` → `worldSeed = Desc().seed`（20261224，与旧硬编码一致）生成地形/植被/道具 → `m_props.Place` 后 `BuildIslandCpu(&m_terrain)` → `m_props.SetupInteractables` → `m_gameSession.SetWorld(m_worldReady ? &m_world : nullptr)`；`PlayerController`/`BoatController` 新增 `SetWorld` + `GroundHeight/WaterBottomHeight`（有世界走 `QuerySurface`，无世界保留旧 `Terrain` 查询兜底）；`GameSession::Init` 优先用 ini `spawn/dock`（日志校验 `walkable` 与深度），不可用退回旧扫描 | ✅ 编译 0 warning；冒烟「P1/V-07 世界就绪：岛 1 seed=20261224 交互物=3 海图=已烘焙」「出生点取自岛数据：(-22,149) h=0.81 walkable=1 / 船 (-22,151.3) depth=1.08 / 朝岛心 2m·5m 均可走」 |
+| V-08 | `Props`：`AppendInteractableMeshes`（程序化 `rock_block`/`stone_block`/`lantern_glow`）、`SetupInteractables`（石灯 `stone_lantern` + 发光块初始 scale 0、岩石、石块实例贴地放置）、`SyncInteractables`（每帧按 `InteractableSystem` 状态切换实例 scale/pos 并 `UploadInstances`）；`WorldRuntime::InteractableWorldPos/CollidesInteractable`（未碎岩石 r0.95、石灯 0.55、石块 0.70 含推后位置；Done 岩石不挡）；`PlayerController::Update` 步进前碰撞检测；修 `Props::Place()` 清 `hero` 实例（H-04 提前） | ✅ 编译 0 warning；冒烟「交互物实体 1_lantern_01 @(79,-7) / 1_rock_01 @(30,60) / 1_block_01 @(20,-50)」「道具 GPU 缓冲：28 件网格 / 31 实例」；**可见性与碰撞待实机** |
+| V-09 | `Interactable.cpp`：`Trigger` 重写——Light → `SavePoint` + `InteractableChanged(param=0)`；Break → `InteractableChanged(param=1)`；Push → `InteractableChanged(param=2)`；解锁后续前置用 `param=3`；Break/Push 不再发 `Collected` | ✅ 编译通过；`--verify-route` 模拟交互链 PASS（light/break/push=1/1/1）；**横幅文案待实机** |
+| V-10 | `Renderer::Frame`：`DrainWorldEvents` → `m_navEvents`（→ `NavOverlay::QueueEvents` + `Audio::PlayEvent`）；`GameSession::Update` 填全 `NavState`：`showCompass=true`、提示优先级（最近 Available 交互物 `LIGHT/BREAK/PUSH` > 步行 `BOARD` > 航行 `LAND`）、目标（步行→最近可用交互物，无则船；航行→岛心）、`objectiveIsland/Dist/Bearing`、`m_nav.map = m_world->Map()`、迷雾揭示（首帧/移动≥2m 半径 42m `RevealFog` + `MarkLandmarksDiscovered`）、开局 `IslandDiscovered` 事件；`viewYaw` 保持相机 `Forward` 换算 | ✅ 编译通过；冒烟显示地图已烘焙（512²/256²/4 地标）；**罗盘/横幅/`M` 海图/迷雾待实机** |
+| V-11 | `GameSession::Update` 按 `E`：OnFoot 且 `m_world` 先 `NearestAvailable(x,z)` → `PlayerController::FaceToward` + `Trigger(idx,pose)`，成功则跳过上下船；`ResetToSavePoint`：`LastSavePoint` 有则回石灯旁（朝岛心 1.4 m 避让碰撞），否则出生点；差异：推石块无 0.3 s 缓动/音效（瞬时推进 1.6 m） | ✅ 编译通过；**点灯/击碎/推石块/`R` 待实机** |
+
+> 实测发现并修复：**东岸旧 `dock(59.6,135.2)/spawn(60.6,133.5)` 一带全段 `QuerySurface::walkable=0`**（沙滩坡度 > 38°，`spawn` 本身 walkable=0、朝岛心 2 m 处 h 1.02→4.61），旧逻辑下角色出生即被坡度阻挡无法行走；改为西南缓滩 `spawn=(-22,149)`（h0.81 walkable）、`dock=(-22,151.3)`（depth1.08）、`boat_01` 地标同步迁移；`--verify-route` 陆地覆盖率 100%，离线 BFS（0.5 m 网格 walkable）从 spawn 可达山顶、3 交互物、4 地标。另：`PlaceAt` 船头改朝外海避免起步顶浅滩搁浅；Renderer 任何模式都用 `BoatPose` 更新船实例（否则步行态船留在 `Props::Place` 自动摆位）。**未做**：推石块缓动/音效、`m_saveX/Z` 与 `LastSavePoint` 双向同步、多岛、收集物 `Collected`。
 
 ## 四、未完成（渲染/性能线 M0~M7 已收口；玩法三条路线已合入，以下按 `ROADMAP_V2.md` 排期）
 
 | 项 | 内容 | 状态 |
 |---|---|---|
 | ~~M6~~ | ~~HUD 调参面板（太阳/时段/色板/Cel 阶数/雾/风/种子/后处理/水）~~ | ❌ 已取消并回退（09:18）：场景固定，不做运行时环境调参；动态天气后续再议 |
-| 路线 A（M8/M9） | 玩法骨架 + 航海：`GameSession/GameInput/PlayerController/BoatController/Camera Follow + SnapFollowBehind`、上下船、航迹泡沫 | ✅ 已合入 `main`（PR #4）；**未与 B/C 联调** |
-| 路线 B（M10 数据/M11 多岛） | `WorldRuntime/MapBaker/Interactable/island_01·02.ini/StylePack/QuerySurface`、`--dump-world --verify-route` | ✅ 已合入 `main`（PR #3）；**`WorldRuntime` 未接入运行时（`m_world = null`）** |
-| 路线 C（M12 导航与界面） | 罗盘 / `[E]` 提示 / 横幅 / 屏外箭头 / `M` 海图 / 音效占位 / 中文点阵 | ✅ 已合入 `main`（PR #1）并实机确认（`--demo-ui`） |
+| 路线 A（M8/M9） | 玩法骨架 + 航海：`GameSession/GameInput/PlayerController/BoatController/Camera Follow + SnapFollowBehind`、上下船、航迹泡沫 | ✅ 已合入 `main`（PR #4）；**P1 已接**：`WorldRuntime` 注入、`QuerySurface` 地形查询、交互物碰撞与 `E` 触发、`FaceToward` |
+| 路线 B（M10 数据/M11 多岛） | `WorldRuntime/MapBaker/Interactable/island_01·02.ini/StylePack/QuerySurface`、`--dump-world --verify-route` | ✅ 已合入 `main`（PR #3）；**P1 已接入运行时**（`Renderer` 持有 `m_world`，真实交互物/海图/事件生效） |
+| 路线 C（M12 导航与界面） | 罗盘 / `[E]` 提示 / 横幅 / 屏外箭头 / `M` 海图 / 音效占位 / 中文点阵 | ✅ 已合入 `main`（PR #1）并实机确认（`--demo-ui`）；P1 起真实数据源填全（海图/提示/目标/横幅） |
 | P0 止血 | V-01~V-06（见三·三） | ✅ 已完成（2026-12-27 01:45，0 warning）+ 用户实机复测确认（18:51，启动器修复后启动正常、本轮功能基本可用） |
-| **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed`、漫游 HUD 徽标/操作行与 F1 读数 | ✅ 代码已完成（2026-12-27 19:25，0 warning，启动冒烟通过）；待实机确认 |
-| P1 世界运行时接线 | V-07~V-11：`WorldRuntime` 接入 `Renderer`、`NavState` 填全（`viewYaw/prompt/objective/map`）、交互物实体化、`E` 触发交互 | ⬜ 待开工（依赖 A 配合） |
-| P1.5 主角模型与动画 | KayKit Knight 离线烘焙 `hero.sihero`、`HeroAnim`、三 Pass 同源姿态、修 `Props::Place()` 清 hero 实例 bug（H-04） | ⬜ 计划完成（`PLAN_HERO.md`），未开工 |
+| **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed`、漫游 HUD 徽标/操作行与 F1 读数 | ✅ 已完成（2026-12-27 19:25，0 warning，冒烟通过）并获用户反馈「已正常」（含非漫游导航恢复） |
+| **P1 世界运行时接线** | V-07~V-11（见三·五）：`WorldRuntime` 接入、交互物实体化+碰撞、事件语义、`NavState` 填全、`E` 触发链、码头/出生点迁西南缓滩 | ✅ 代码完成（2026-12-27 20:05，0 warning，冒烟 + 离线校验 PASS）；**待用户实机复测** |
+| P1.5 主角模型与动画 | KayKit Knight 离线烘焙 `hero.sihero`、`HeroAnim`、三 Pass 同源姿态（H-04 清 hero 实例 bug 已在 P1 提前修） | ⬜ 计划完成（`PLAN_HERO.md`），未开工 |
 | P2 第一关流程 | `GameFlow` 状态机、开场运镜、石灯存档、击碎岩石、推石块、登顶结算、8 收集物、重开复位（V-19） | ⬜ 待开工 |
 | P3~P5 画面与收口 | 赛璐璐阴影 Tier1/Tier2（软阴影、三级阴影色阶、水面接收阴影、点光）、打磨与文档（V-20~V-37） | ⬜ 待开工 |
 
@@ -152,10 +164,11 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 1e. **P0 已实机复测（2026-12-27 18:51 用户确认：启动正常、本轮功能基本可用）**：Release 编译 0 warning；默认 Follow 相机（Pitch 0.27/0.30、距离 6/15 m）、`E` 上/下船、`M` 开图（真实模式底图/提示为占位或「海图数据加载中」，属预期，P1 补）、`Esc` 先关图再退出、`C` 过渡期切 Orbit、`--start=boat` 出生在船上、HUD 新文案（`island.log`「中文点阵就绪: 197 个汉字 × 3 档」≤ 468）均已跑通。已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；真实模式 `NavState` 的 `viewYaw/prompt/objective/map` 仍空（P1 V-10）；`hero` 实例被 `Props::Place()` 清空，主角是否渲染待 P1.5 H-04 修。
 1f. **启动脚本已修（2026-12-27 18:45）**：P0 重写的根 bat 在 `if defined DEMO (...) else (...)` 的 `echo` 文案里带了未转义括号，cmd 解析到该处报「此时不应有 ...」直接中止（build 已完成但 exe 从未启动、无日志）→ 已去掉括号并复测通过（离线 `--dump-world` exit 0、GUI 启动后进程正常响应、日志回写）。同时启动流程改为把 `bin\` 镜像到 `%LOCALAPPDATA%\StylizedIsland\run` 再启动（项目目录内 exe 在受限会话会被拒绝启动：`exit 5`、无窗口无日志），退出后把 `island.log` 拷回 `StylizedIsland\island.log`；`timeout/tasklist/find/robocopy/powershell` 改为 `%SystemRoot%\System32` 绝对路径，避免 Git Bash 的 PATH 抢先。**18:51 用户实机确认启动正常、本轮功能基本可用**。
 1g. **P0.5 漫游镜头待实机确认（2026-12-27 19:25）**：Release 编译 0 warning；沙箱启动冒烟通过（进程标题正常、响应、日志「默认相机 Follow；TAB 漫游镜头」、中文点阵 201 字 ≤ 468），但 Tab 进出漫游 / 无跳镜 / 漫游键位只动相机（角色船计时不动）/ 漫游中 `R` 不复位存档点 / `Esc` 三层 / HUD 无残影 / 720p·1080p·1440p 徽标操作行 / `--demo-ui` 下漫游 均需实机手测。已知取舍：退出漫游为瞬时原位恢复（未做 0.2~0.25 s 平滑）；漫游中 `E` 为升（不交互），`M`/交互/`R` 存档全部忽略；相机键位由 `Camera::UpdateOrbit` 直接读原始输入。
-1h. **真实模式非漫游导航恢复（2026-12-27 19:45，用户反馈「非漫游状态导航指示没了」）**：根因不是 P0.5——P0 把默认真实模式切到 `GameSession::Nav()` 后，该状态只填了位姿/`onBoat`/`canLand`/`mapOpen`/`activeIsland`，`showCompass=false`、`viewYaw=0`、`hasPrompt=false`、`objective=0`，叠层按契约只在 `showCompass` 为真时画罗盘/目标箭头、提示需 `hasPrompt+promptKey`，所以真实模式叠层一直什么都没画（P1 V-10 待补的项）。现在做 V-10 最小填充：`GameSession::Init` `showCompass=true`、`Update` 每帧填 `canBoard` / `hasPrompt`+`promptKey`（步行上船半径内 `BOARD`；航行满足下船条件 `LAND`，与 `TryBoardOrLand` 同源）/ `objectiveX/Z/Dist/Bearing`（暂定：步行侧→船、航行侧→岛心）、漫游态清提示字段；`Renderer::Frame` 相机更新后写 `nav.viewYaw = YawFromDir(cam.Forward().x, cam.Forward().z)`（仅真实模式）。Release 0 warning、启动冒烟通过（日志正常、201 字 ≤ 468），**罗盘/提示/箭头显示效果待实机确认**；`nav.map`（真实海图底图/迷雾/地标）、交互物（LIGHT/BREAK/PUSH）与事件横幅仍待 P1 V-07~V-11。
+1h. **真实模式非漫游导航恢复（2026-12-27 19:45）**：……（见 WORKLOG）。**该项已由 P1 V-10 取代并填全**：`showCompass=true`、`viewYaw`=相机视线、提示（交互物/`BOARD`/`LAND`）、目标（交互物/船/岛心）、`map` 真实海图均来自 `WorldRuntime`；用户已反馈「已正常」。
+1i. **P1 世界运行时接线（2026-12-27 20:05，代码完成、待实机复测）**：Release 0 warning；启动冒烟通过（`P1/V-07 世界就绪：岛 1 seed=20261224 交互物=3 海图=已烘焙`、`出生点取自岛数据：角色 (-22,149) h=0.81 walkable=1 船 (-22,151.3) depth=1.08`、`交互物实体` 3 个、`道具 GPU 缓冲：28 件网格 / 31 实例`、中文点阵 201 字 ≤ 468）；离线 `--dump-world PASS（地标 4 个）`、`--verify-route PASS`（spawn→dock 2 m、dock→summit 167 m 陆地覆盖率均 100%，light/break/push=1/1/1 模拟事件链通）；临时 BFS（0.5 m 网格 walkable 四邻域）从 `(-22,149)` 可达 210,160 格，山顶 / 3 交互物 / 4 地标全部可达（≤0.35 m，船地标 1.72 m）。**关键修复**：东岸旧 `(59.6,135.2)/(60.6,133.5)` 一带沙滩坡度 >38° 整段 `walkable=0`（角色出生即卡住），码头/出生点/`boat_01` 迁至西南缓滩；`PlaceAt` 船头朝外海防起步即搁浅；船实例全模式跟随 `BoatPose`；`Props::Place()` 不再清 `hero` 实例。**已知未做/取舍**：推石块无 0.3 s 缓动与音效（瞬时 1.6 m）；`ResetToSavePoint` 的 `m_saveX/Z` 未与 `LastSavePoint` 双向同步；石灯仅 `(79,-7)` 1 个可交互实例；`--island 2` 仍 clamps 到首岛（多岛未做）；`--start=boat` 新码头出发向深水航行未实机手测。**需用户实机确认清单**：出生点可见角色与船且可按方向键自由行走、鱼跃/坡度不卡、三个交互物可见贴地、未碎岩石挡路、石灯旁 `E` 点亮且出现发光块 + 存档 + `R` 回到石灯旁、击碎岩石后消失并可通行、推石块移动且解锁、`E` 只对最近可用交互物优先、`M` 海图真实底图/迷雾/地标、发现横幅、`Tab` 漫游 `/` `Esc` 正常、`--start=boat` 按 `W` 可航行。
 2. 相机默认 Follow 跟拍（右键环视 / 滚轮推拉）；`Tab` 漫游镜头切 Orbit 自由相机（WASD 平移 / Shift 加速 / Q 降 E 升 / 拖拽旋转 / 滚轮推拉 / R 复位机位 / Tab 或 Esc 返回），`C` 切相机已移除；**没有手柄支持**。
-3. 小船已可驾驶（路线 A：推进/舵/惯性/靠岸上下船/尾迹泡沫）；但 `WorldRuntime` 未接运行时尚无真实交互物与事件，`waterFx` 仍只有单个船位泡沫环 + 尾迹。
-4. **仍只加载单岛（日式神社岛）**：`island_02` 仅离线校验原型；`--island/--style` 已注入 `GameSession` 但地形/风格固定首岛默认；海图/罗盘 UI 已常驻，真实数据与收集/目标待 P1/P2；`R` 是内存重置（无落盘存档）。
+3. 小船已可驾驶（路线 A：推进/舵/惯性/靠岸上下船/尾迹泡沫）；`WorldRuntime` 接入后已无真实交互物与事件缺口（P1 V-07~V-11 代码完成，待实机）；`waterFx` 仍只有单个船位泡沫环 + 尾迹。
+4. **仍只加载单岛（日式神社岛）**：`island_02` 仅离线校验原型；`--island/--style` 已注入 `GameSession` 但地形/风格固定首岛默认；海图/罗盘已用真实数据（P1），收集物（`Collected`）/第一关目标链待 P2；`R` 是内存重置（无落盘存档）。
 5. 远海 / 掠射角 / 草簇 / 细高光已由 M5a 多尺度涌浪 + M5b TAA 与全屏描边处理；**地形细节法线在默认 400 m 机位基本看不见**（按像素足迹淡出，拉近才出现），这是设计如此。
 6. 音效为路线 C 的代码合成占位（C-06，待实机听感确认）；无本地化/菜单界面、无设置界面；**没有运行时环境调参/动态天气**（M6 已取消，场景与光照固定，只有 O/B/N/T 四个对比开关）。
 7. 俯视 86° 这类极端检查角不是游戏视角，只做了对比度压低，不做完整适配。

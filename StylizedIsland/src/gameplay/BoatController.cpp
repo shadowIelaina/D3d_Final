@@ -2,6 +2,7 @@
 
 #include "gameplay/GameInput.h"
 #include "scene/Terrain.h"
+#include "world/WorldRuntime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,12 @@ namespace si {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
+
+namespace {
+inline float WaterBottomHeight(const WorldRuntime* world, const Terrain& terrain, float x, float z) {
+    return world ? world->QuerySurface(x, z).height : terrain.HeightAt(x, z);
+}
+}  // namespace
 
 float BoatController::WrapAngle(float a) {
     while (a >= kPi) a -= kTwoPi;
@@ -29,7 +36,7 @@ void BoatController::Init(const Terrain& terrain) {
     m_rudder = 0.0f;
 
     // 计算初始深度
-    const float h = terrain.HeightAt(m_pose.x, m_pose.z);
+    const float h = WaterBottomHeight(m_world, terrain, m_pose.x, m_pose.z);
     m_pose.depth = kSeaLevel - h;  // 水深（负 = 在水上）
     m_pose.grounded = (m_pose.depth < kBoatMinDepth);
 }
@@ -37,12 +44,13 @@ void BoatController::Init(const Terrain& terrain) {
 void BoatController::PlaceAt(float x, float z, const Terrain& terrain) {
     m_pose.x = x;
     m_pose.z = z;
-    // 朝向岛心：forward = (sin yaw, 0, cos yaw) 指向 (0,0) → yaw = atan2(-x, -z)
-    m_headingYaw = WrapAngle(std::atan2(-x, -z));
+    // P1：码头迁到西南缓滩后水深余量小（dock 处 depth≈1.08，吃水 0.9）；船头朝离岛方向（外海），
+    // 保证出生/重置后按 W 直接驶向深水，而不是一启动就顶到浅滩搁浅。forward = (sin yaw, cos yaw) 指向 (x,z) 外侧
+    m_headingYaw = WrapAngle(std::atan2(x, z));
     m_pose.yaw = m_headingYaw;
     m_speed = 0.0f;
     m_rudder = 0.0f;
-    const float h = terrain.HeightAt(x, z);
+    const float h = WaterBottomHeight(m_world, terrain, x, z);
     m_pose.depth = kSeaLevel - h;
     m_pose.grounded = (m_pose.depth < kBoatMinDepth);
 }
@@ -79,7 +87,7 @@ void BoatController::Update(float deltaSeconds, const GameActions& actions, cons
     // ── 6) 吃水/搁浅：采样目标点水深 ──
     const float nextX = m_pose.x + dx;
     const float nextZ = m_pose.z + dz;
-    const float h = terrain.HeightAt(nextX, nextZ);
+    const float h = WaterBottomHeight(m_world, terrain, nextX, nextZ);
     const float depth = kSeaLevel - h;  // 水深（负 = 在水上）
     const bool grounded = (depth < kBoatMinDepth);
 

@@ -60,7 +60,9 @@ bool InteractableSystem::Trigger(uint16_t idx, const PlayerPose& player) {
     const InteractableDesc& item = m_items[idx];
     m_states[idx] = InteractState::Done;
 
-    // 触发对应事件
+    // 触发对应事件（P1 V-09：Break/Push 不再发 Collected——Collected 只留给真实收集物；
+    //   InteractableChanged 的 param 约定与 C 的横幅映射一致：0=石灯 / 1=岩石 / 2=石块 / 3=解锁/其他）
+    float changedParam = 3.0f;
     switch (item.kind) {
         case InteractKind::Light:
             PushEvent(EventType::SavePoint, idx, item.x, 0.0f, item.z, 0.0f);
@@ -69,21 +71,24 @@ bool InteractableSystem::Trigger(uint16_t idx, const PlayerPose& player) {
                 m_saveZ = item.z;
                 m_hasSave = true;
             }
+            changedParam = 0.0f;
             break;
         case InteractKind::Break:
+            changedParam = 1.0f;
+            break;
         case InteractKind::Push:
-            PushEvent(EventType::Collected, idx, item.x, player.y, item.z, 0.0f);
+            changedParam = 2.0f;
             break;
         default:
             break;
     }
-    PushEvent(EventType::InteractableChanged, idx, item.x, 0.0f, item.z, 1.0f);
+    PushEvent(EventType::InteractableChanged, idx, item.x, 0.0f, item.z, changedParam);
 
-    // 解锁后续前置
+    // 解锁后续前置（解锁通知走通用 InteractableChanged param=3）
     for (size_t i = 0; i < m_items.size(); ++i) {
         if (m_states[i] == InteractState::Locked && m_items[i].requiresId == item.id) {
             m_states[i] = InteractState::Available;
-            PushEvent(EventType::InteractableChanged, static_cast<uint16_t>(i), m_items[i].x, 0.0f, m_items[i].z, 0.0f);
+            PushEvent(EventType::InteractableChanged, static_cast<uint16_t>(i), m_items[i].x, 0.0f, m_items[i].z, 3.0f);
             LogInfo("交互物 %s 已解锁（前置 %s 完成）", m_items[i].id.c_str(), item.id.c_str());
         }
     }

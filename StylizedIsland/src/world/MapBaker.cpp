@@ -279,6 +279,20 @@ uint32_t MapBaker::RevealFog(float wx, float wz, float revealRadius, float explo
     return newly;
 }
 
+uint32_t MapBaker::MarkLandmarksDiscovered(float wx, float wz, float radius) {
+    uint32_t newly = 0;
+    for (uint32_t i = 0; i < m_data.landmarkCount && i < IslandMapData::kMaxLandmarks; ++i) {
+        LandmarkPin& lm = m_data.landmarks[i];
+        if (lm.discovered) continue;
+        const float dx = lm.x - wx, dz = lm.z - wz;
+        if (dx * dx + dz * dz <= radius * radius) {
+            lm.discovered = 1;
+            ++newly;
+        }
+    }
+    return newly;
+}
+
 MapBaker::VerifyResult MapBaker::Verify(const Terrain& terrain) const {
     VerifyResult r{};
     const uint32_t M = IslandMapData::kMapRes;

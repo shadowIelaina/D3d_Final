@@ -69,22 +69,38 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
         m_compilerReady = true;
     }
 
+    // P1 V-07：加载岛数据（assets/islands/island_XX.ini），世界种子以其为准（首岛与硬编码 20261224 一致）
+    const uint32_t islandId = static_cast<uint32_t>(m_launch.island > 0 ? m_launch.island : 1);
+    const bool islandLoaded = m_world.LoadIsland(islandId);
+    const uint32_t worldSeed = islandLoaded ? m_world.Desc().seed : kTerrainSeed;
+    if (!islandLoaded) {
+        LogWarn("P1/V-07 island_%02u.ini 加载失败，沿用硬编码首岛（seed %u）", islandId, kTerrainSeed);
+    }
+
     // 地形 CPU 生成只做一次（设备丢失后直接复用）
     if (!m_terrainGenerated) {
-        m_terrain.Generate(kTerrainSeed);
+        m_terrain.Generate(worldSeed);
         m_terrainGenerated = true;
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
     if (!m_vegetationGenerated) {
-        m_vegetation.Generate(m_terrain, kTerrainSeed);
+        m_vegetation.Generate(m_terrain, worldSeed);
         m_vegetationGenerated = true;
     }
     // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
     if (!m_propsGenerated) {
         if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
-            m_props.Place(m_terrain, m_vegetation, kTerrainSeed);
+            m_props.Place(m_terrain, m_vegetation, worldSeed);
         }
         m_propsGenerated = true;
+    }
+    // P1 V-07：建岛（尺寸校验 + 烘焙海图 + 初始化交互系统）→ 交互物实体挂到道具实例（须在 CreateGpu 之前）
+    if (islandLoaded) {
+        m_worldReady = m_world.BuildIslandCpu(&m_terrain);
+        if (m_props.Loaded()) m_props.SetupInteractables(m_world, m_terrain);
+        LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
+                m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
+                m_world.Map() ? "已烘焙" : "未烘焙");
     }
 
     m_camera.Reset();
@@ -98,6 +114,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_audio.Init();
 
     // P0 V-05：M8+ 启动开关真正注入 GameSession（单岛先通：--island / --style / --demo-nav / --start=boat）
+    // P1 V-07：世界运行时注入（交互系统 / 海图数据 / QuerySurface）
+    m_gameSession.SetWorld(m_worldReady ? &m_world : nullptr);
     m_gameSession.SetDemoNav(m_launch.demoNav);
     m_gameSession.SetDemoUi(m_launch.demoUi);
     m_gameSession.SetActiveIsland(m_launch.island);
@@ -383,6 +401,14 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_gameSession.SetRoam(false);
     }
     const bool roam = m_gameSession.RoamMode();
+    // P1 V-10：真实模式世界事件（交互触发 / 发现 / 存档…）→ m_navEvents → 横幅队列 + 占位音效
+    if (!m_demoUi) {
+        m_gameSession.DrainWorldEvents(m_navEvents);
+    }
+    // P1 V-08：交互物状态变化同步到道具实例（石灯点亮发光 / 岩石击碎消失 / 石块推走）
+    if (m_worldReady) {
+        m_props.SyncInteractables(m_world, m_terrain, m_uploader);
+    }
     // --demo-ui 演示层不参与漫游：漫游中冻结假时钟/假事件，且 M/Esc 不再由图内消费（Esc 交给 HandleBack 先退漫游）
     if (m_demoUi && !roam) {
         m_navOverlay.AdvanceDemo(nav, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
@@ -534,10 +560,11 @@ void Renderer::Frame(const FrameContext& ctx) {
                      1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
 
         // 风之杖式动态水：小帆船周围的泡沫环（半径取船体半长，随缩放）
-        // A-05 收尾：若 Sailing 模式，用 BoatPose 实时驱动 boat 实例位姿，再读回 waterFx。
+        // A-05 收尾：任何模式都用 BoatPose 驱动 boat 实例位姿（P1：码头改为西南缓滩后，
+        // 步行态下船也必须停在 BoatPose 的 dock 处，不能留在 Props::Place 自动摆的旧位置），再读回 waterFx。
         // 风之杖标准：模型 yaw = headingYaw（已卷绕），去掉拍脑袋负号；世界矩阵由 PropPass
         // 用 Scale * RotationY(yaw) * Translation(pos) 组合，与本地 forward 轴一致。
-        if (m_gameSession.Mode() == GameMode::Sailing && m_props.BoatCount() > 0) {
+        if (m_props.BoatCount() > 0) {
             const BoatPose& bp = m_gameSession.Boat().Pose();
             // 渲染 yaw = headingYaw + BOAT_MODEL_YAW_OFFSET（模型本地船头为 +X，-90° 校正）
             m_props.UpdateBoatInstance(bp.x, 0.0f, bp.z,

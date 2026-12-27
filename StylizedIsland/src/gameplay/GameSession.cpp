@@ -3,6 +3,7 @@
 #include "core/Input.h"
 #include "core/Log.h"
 #include "scene/Terrain.h"
+#include "world/WorldRuntime.h"
 
 #include <cmath>
 
@@ -12,6 +13,8 @@ void GameSession::Init(const Terrain& terrain) {
     m_mode = GameMode::OnFoot;
     m_mapOpen = false;
     m_roam = false;
+    m_worldEvents.clear();
+    m_revealInit = false;
     // 默认导航状态：首岛、无提示、无海图（C 画占位）
     m_nav = NavState{};
     m_nav.activeIsland = m_activeIsland;
@@ -24,9 +27,43 @@ void GameSession::Init(const Terrain& terrain) {
     m_nav.mapZoom = 1.0f;
 
     // A-04：角色控制器初始化（出生点贴地形）
+    m_player.SetWorld(m_world);   // P1 V-07：QuerySurface 高度/坡度 + V-08 交互物碰撞
+    m_boat.SetWorld(m_world);
     m_player.Init(terrain);
     // A-05：船控制器初始化（出生点浅水区）
     m_boat.Init(terrain);
+
+    // P1 V-07：出生点/码头优先取岛数据（island_01.ini 的 spawn/dock，与海图地标一致）；
+    //   若该点不在干燥沙滩 / 船位水深不够，退回下面沿 +Z 扫描的旧逻辑并打 WARN
+    bool usedIniSpawn = false;
+    if (m_world && m_world->IslandLoaded()) {
+        const IslandDesc& d = m_world->Desc();
+        const SurfaceInfo sp = m_world->QuerySurface(d.spawn.x, d.spawn.z);
+        const SurfaceInfo dk = m_world->QuerySurface(d.dock.x, d.dock.z);
+        if (sp.height > 0.2f && dk.depth > kBoatMinDepth) {
+            m_saveX = d.spawn.x;
+            m_saveZ = d.spawn.z;
+            m_boatSpawnX = d.dock.x;
+            m_boatSpawnZ = d.dock.z;
+            m_player.TeleportTo(m_saveX, m_saveZ, terrain);
+            m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
+            usedIniSpawn = true;
+            // 走进路线检查：出生点及朝岛心 2m/5m 处 QuerySurface 是否可走（沙滩坡度过陡会导致原地卡住）
+            const float cx = d.center.x, cz = d.center.z;
+            float cdx = cx - m_saveX, cdz = cz - m_saveZ;
+            const float clen = sqrtf(cdx * cdx + cdz * cdz);
+            if (clen > 1e-3f) { cdx /= clen; cdz /= clen; }
+            const SurfaceInfo s2 = m_world->QuerySurface(m_saveX + cdx * 2.0f, m_saveZ + cdz * 2.0f);
+            const SurfaceInfo s5 = m_world->QuerySurface(m_saveX + cdx * 5.0f, m_saveZ + cdz * 5.0f);
+            LogInfo("P1/V-07 出生点取自岛数据：角色 (%.1f, %.1f) h=%.2f walkable=%d  船 (%.1f, %.1f) depth=%.2f"
+                    " | 朝岛心 2m:h=%.2f,walkable=%d 5m:h=%.2f,walkable=%d",
+                    m_saveX, m_saveZ, sp.height, sp.walkable ? 1 : 0, m_boatSpawnX, m_boatSpawnZ, dk.depth,
+                    s2.height, s2.walkable ? 1 : 0, s5.height, s5.walkable ? 1 : 0);
+        } else {
+            LogWarn("P1/V-07 岛数据 spawn/dock 不可用（spawn h=%.2f dock depth=%.2f），退回扫描出生点",
+                    sp.height, dk.depth);
+        }
+    }
 
     // A-07：数据驱动出生点——沿 +Z（南）扫描地形高度场：
     //   角色生在「最后一个可走沙滩点」（h > 0.3 m）往回 3 m；
@@ -39,17 +76,19 @@ void GameSession::Init(const Terrain& terrain) {
         if (h > 0.3f) shoreZ = z;
         if (h < -1.0f && waterZ == 0.0f) waterZ = z;
     }
-    if (shoreZ > 0.0f && waterZ > 0.0f) {
-        m_saveX = 0.0f;
-        m_saveZ = waterZ - 2.5f;  // 出生点直接落在上船半径（2.6 m）内：出生按 F 即可上船
-        m_boatSpawnX = 0.0f;
-        m_boatSpawnZ = waterZ;
-        m_player.TeleportTo(m_saveX, m_saveZ, terrain);
-        m_boat.PlaceAt(0.0f, waterZ, terrain);
-        LogInfo("[A-07] 出生点：角色 (%.0f, %.0f)  船 (0, %.0f)  相距 %.1f m",
-                m_saveX, m_saveZ, waterZ, waterZ - m_saveZ);
-    } else {
-        LogInfo("[A-07] 出生点扫描失败（shoreZ=%.0f waterZ=%.0f），沿用默认", shoreZ, waterZ);
+    if (!usedIniSpawn) {
+        if (shoreZ > 0.0f && waterZ > 0.0f) {
+            m_saveX = 0.0f;
+            m_saveZ = waterZ - 2.5f;  // 出生点直接落在上船半径（2.6 m）内：出生按 F 即可上船
+            m_boatSpawnX = 0.0f;
+            m_boatSpawnZ = waterZ;
+            m_player.TeleportTo(m_saveX, m_saveZ, terrain);
+            m_boat.PlaceAt(0.0f, waterZ, terrain);
+            LogInfo("[A-07] 出生点：角色 (%.0f, %.0f)  船 (0, %.0f)  相距 %.1f m",
+                    m_saveX, m_saveZ, waterZ, waterZ - m_saveZ);
+        } else {
+            LogInfo("[A-07] 出生点扫描失败（shoreZ=%.0f waterZ=%.0f），沿用默认", shoreZ, waterZ);
+        }
     }
 
     // P0 V-05：--start=boat 真正生效——出生即在船上（Sailing 模式；角色站到船位、不显示）
@@ -64,6 +103,26 @@ void GameSession::Init(const Terrain& terrain) {
     LogInfo("GameSession 初始化（A-01 空壳 / A-02 动作映射 / A-04 角色 / A-05 船）：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d mode=%d",
             m_demoNav ? 1 : 0, m_demoUi ? 1 : 0, m_activeIsland, m_styleIndex, m_startOnBoat ? 1 : 0,
             static_cast<int>(m_mode));
+
+    // P1 V-10：开局「发现新岛」事件（横幅 + 音效占位）；海图数据由 Update 每帧挂到 NavState.map
+    if (m_world && m_world->IslandLoaded()) {
+        WorldEvent e{};
+        e.type = EventType::IslandDiscovered;
+        e.islandId = static_cast<uint8_t>(m_activeIsland);
+        e.x = m_nav.player.x;
+        e.z = m_nav.player.z;
+        e.param = 1.0f;
+        m_worldEvents.push_back(e);
+    }
+}
+
+// P1 V-10：取走本帧世界事件（启动发现岛 + GameSession 队列 + WorldRuntime 交互系统队列）
+void GameSession::DrainWorldEvents(std::vector<WorldEvent>& out) {
+    if (!m_worldEvents.empty()) {
+        out.insert(out.end(), m_worldEvents.begin(), m_worldEvents.end());
+        m_worldEvents.clear();
+    }
+    if (m_world) m_world->DrainEvents(out);
 }
 
 bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
@@ -104,15 +163,31 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         GameActions idle{};
         m_boat.Update(deltaSeconds, idle, terrain);
     } else if (!m_mapOpen) {
-        // E 边沿：上/下船（带规则判定）
+        // E 边沿：优先交互物触发（P1 V-11：石灯/岩石/石块），未命中再上/下船（带规则判定）
         if (m_actions.interactPressed) {
-            // 拒绝提示节流：0.5 s 最多一条，避免按住 E 刷屏（P0 V-06：去掉 static 局部，改成员）
-            const float dist = fabsf(m_player.Pose().z - m_boat.Pose().z);
-            if (m_mode == GameMode::OnFoot && dist > kBoardRadius && m_rejectCooldown > 0.0f) {
-                m_rejectCooldown -= deltaSeconds;
-            } else {
-                TryBoardOrLand(terrain);
-                m_rejectCooldown = 0.5f;
+            bool handled = false;
+            if (m_world && m_mode == GameMode::OnFoot) {
+                InteractableSystem& sys = m_world->Interactables();
+                const int idx = sys.NearestAvailable(m_player.Pose().x, m_player.Pose().z);
+                if (idx >= 0) {
+                    const InteractableDesc& d = sys.Desc(static_cast<uint16_t>(idx));
+                    m_player.FaceToward(d.x, d.z);   // V-11：触发时自动面向交互物
+                    const char* promptKey = InteractKindToPrompt(d.kind);
+                    if (sys.Trigger(static_cast<uint16_t>(idx), m_player.Pose())) {
+                        LogInfo("P1/V-11 交互触发：%s promptKey=%s", d.id.c_str(), promptKey ? promptKey : "?");
+                        handled = true;
+                    }
+                }
+            }
+            if (!handled) {
+                // 拒绝提示节流：0.5 s 最多一条，避免按住 E 刷屏（P0 V-06：去掉 static 局部，改成员）
+                const float dist = fabsf(m_player.Pose().z - m_boat.Pose().z);
+                if (m_mode == GameMode::OnFoot && dist > kBoardRadius && m_rejectCooldown > 0.0f) {
+                    m_rejectCooldown -= deltaSeconds;
+                } else {
+                    TryBoardOrLand(terrain);
+                    m_rejectCooldown = 0.5f;
+                }
             }
         }
         // R 边沿：重置场景（任何模式可用：角色回存档点、船回出生水域、模式归 OnFoot）
@@ -126,7 +201,7 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         }
     }
 
-    // 4) 同步 NavState（A 每帧填、C 消费）
+    // 4) 同步 NavState（A 每帧填、C 消费；P1 V-10：挂真实海图 + 交互物提示/目标）
     m_nav.timeSeconds += deltaSeconds;
     m_nav.mapOpen = m_mapOpen;
     m_nav.activeIsland = m_activeIsland;
@@ -138,18 +213,25 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     m_nav.canLand = (m_mode == GameMode::Sailing) &&
                     (fabsf(m_boat.Pose().speed) < kLandMaxSpeed) &&
                     (m_boat.Pose().depth > kLandMinDepth);
+    // P1 V-10：真实海图数据视图（WorldRuntime 烘焙后一直有效；未加载时 nullptr → C 画「加载中」占位）
+    m_nav.map = (m_world && m_world->IslandLoaded()) ? m_world->Map() : nullptr;
 
-    // P1 过渡（V-10 最小填充，只依赖 A 侧现有数据；WorldRuntime 接线后由交互物/关卡目标替换）：
-    //   ① 提示：步行且在上船半径内 → BOARD；航行且满足下船条件 → LAND（与 TryBoardOrLand 判定同源）；
-    //   ② 目标：步行侧指向船（回船导航），航行侧指向岛心（回岛导航）；
-    //   ③ viewYaw（罗盘对齐）由 Renderer 按相机视线方向写入；海图底图 / 事件横幅仍待 P1。
     const float pdx = m_player.Pose().x - m_boat.Pose().x;
     const float pdz = m_player.Pose().z - m_boat.Pose().z;
     m_nav.canBoard = (m_mode == GameMode::OnFoot) && (pdx * pdx + pdz * pdz <= kBoardRadius * kBoardRadius);
+
+    // 提示优先级（V-10/V-11）：交互物（LIGHT/BREAK/PUSH）> 上船 BOARD > 下船 LAND
+    int nearIdx = -1;
+    if (m_world && m_mode == GameMode::OnFoot) {
+        nearIdx = m_world->Interactables().NearestAvailable(m_player.Pose().x, m_player.Pose().z);
+    }
     m_nav.hasPrompt = false;
     m_nav.promptKey = nullptr;
     if (!m_mapOpen) {
-        if (m_mode == GameMode::OnFoot && m_nav.canBoard) {
+        if (nearIdx >= 0) {
+            m_nav.hasPrompt = true;
+            m_nav.promptKey = InteractKindToPrompt(m_world->Interactables().Desc(static_cast<uint16_t>(nearIdx)).kind);
+        } else if (m_mode == GameMode::OnFoot && m_nav.canBoard) {
             m_nav.hasPrompt = true;
             m_nav.promptKey = "BOARD";
         } else if (m_mode == GameMode::Sailing && m_nav.canLand) {
@@ -157,20 +239,60 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_nav.promptKey = "LAND";
         }
     }
+
+    // 目标（过渡占位，P2 目标链落地后替换）：步行侧 → 最近的 Available 交互物；无交互系统时指向船；
+    // 航行侧 → 岛心（回岛）
     const bool onFootSide = (m_mode == GameMode::OnFoot) ||
                             (m_mode == GameMode::Transition && m_transTo == GameMode::OnFoot);
-    if (onFootSide) {
-        m_nav.objectiveX = m_boat.Pose().x;
-        m_nav.objectiveZ = m_boat.Pose().z;
-    } else {
-        m_nav.objectiveX = 0.0f;   // 岛心（与岛体同心）
-        m_nav.objectiveZ = 0.0f;
+    float objX = 0.0f, objZ = 0.0f;
+    if (m_world && m_world->IslandLoaded()) {
+        objX = m_world->Desc().center.x;
+        objZ = m_world->Desc().center.z;
     }
+    if (onFootSide) {
+        if (m_world) {
+            const InteractableSystem& sys = m_world->Interactables();
+            const PlayerPose& pp = m_player.Pose();
+            float best = 1e30f;
+            bool found = false;
+            for (size_t i = 0; i < sys.Count(); ++i) {
+                if (sys.State(static_cast<uint16_t>(i)) != InteractState::Available) continue;
+                const InteractableDesc& d = sys.Desc(static_cast<uint16_t>(i));
+                float wx = 0.0f, wz = 0.0f;
+                m_world->InteractableWorldPos(static_cast<uint16_t>(i), wx, wz);
+                const float dd = hypotf(wx - pp.x, wz - pp.z);
+                if (dd < best) {
+                    best = dd;
+                    objX = wx;
+                    objZ = wz;
+                    found = true;
+                }
+            }
+            if (!found) { objX = m_boat.Pose().x; objZ = m_boat.Pose().z; }
+        } else {
+            objX = m_boat.Pose().x;
+            objZ = m_boat.Pose().z;
+        }
+    }
+    m_nav.objectiveX = objX;
+    m_nav.objectiveZ = objZ;
     const float refX = m_nav.onBoat ? m_nav.boat.x : m_nav.player.x;
     const float refZ = m_nav.onBoat ? m_nav.boat.z : m_nav.player.z;
     m_nav.objectiveIsland = m_activeIsland;
     m_nav.objectiveDist = hypotf(m_nav.objectiveX - refX, m_nav.objectiveZ - refZ);
     m_nav.objectiveBearing = BearingFromDir(m_nav.objectiveX - refX, m_nav.objectiveZ - refZ);
+
+    // P1 V-10：探索迷雾揭示（首帧或移动 ≥2 m 揭示半径 42 m）+ 附近地标标记已发现
+    if (m_world && m_world->IslandLoaded() && !m_mapOpen) {
+        const float rx = m_nav.onBoat ? m_nav.boat.x : m_nav.player.x;
+        const float rz = m_nav.onBoat ? m_nav.boat.z : m_nav.player.z;
+        if (!m_revealInit || hypotf(rx - m_lastRevealX, rz - m_lastRevealZ) >= 2.0f) {
+            m_world->RevealFog(rx, rz, 42.0f);
+            m_lastRevealX = rx;
+            m_lastRevealZ = rz;
+            m_revealInit = true;
+        }
+    }
     return false;   // P0 V-01：退出由 main 的 HandleBack 统一判定，不再经 GameSession 上报
 }
 
@@ -219,7 +341,27 @@ void GameSession::BeginTransition(GameMode to) {
 }
 
 void GameSession::ResetToSavePoint(const Terrain& terrain) {
-    m_player.TeleportTo(m_saveX, m_saveZ, terrain);
+    // P1 V-11：若已点燃石灯（存档点），回最近石灯旁（朝岛心偏 1.4 m 避让灯体碰撞）；否则回出生存档点
+    float tx = m_saveX, tz = m_saveZ;
+    bool usedLantern = false;
+    if (m_world) {
+        float lx = 0.0f, lz = 0.0f;
+        if (m_world->Interactables().LastSavePoint(lx, lz)) {
+            const float cx = m_world->Desc().center.x;
+            const float cz = m_world->Desc().center.z;
+            const float dx = cx - lx, dz = cz - lz;
+            const float len = sqrtf(dx * dx + dz * dz);
+            if (len > 1e-3f) {
+                tx = lx + dx / len * 1.4f;
+                tz = lz + dz / len * 1.4f;
+            } else {
+                tx = lx;
+                tz = lz;
+            }
+            usedLantern = true;
+        }
+    }
+    m_player.TeleportTo(tx, tz, terrain);
     m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
     // 强制归位：模式/过渡/海图/漫游全清（重置场景 = 回到刚开局状态）
     m_mode = GameMode::OnFoot;
@@ -229,8 +371,8 @@ void GameSession::ResetToSavePoint(const Terrain& terrain) {
     m_roam = false;
     m_teleported = true;
     m_sceneReset = true;
-    LogInfo("[A-07] R 重置场景：角色 (%.0f, %.0f) 船 (%.0f, %.0f) mode=OnFoot",
-            m_saveX, m_saveZ, m_boatSpawnX, m_boatSpawnZ);
+    LogInfo("[A-07] R 重置场景（%s）：角色 (%.1f, %.1f) 船 (%.1f, %.1f) mode=OnFoot",
+            usedLantern ? "石灯存档点" : "出生存档点", tx, tz, m_boatSpawnX, m_boatSpawnZ);
 }
 
 // ── P0.5：漫游镜头状态（Tab 开关；玩法冻结，相机由 Renderer → Camera::EnterRoamFromFollow 接管） ──

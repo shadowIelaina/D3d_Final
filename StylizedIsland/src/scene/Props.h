@@ -17,6 +17,7 @@ namespace si {
 class Uploader;
 class Terrain;
 class Vegetation;
+class WorldRuntime;
 
 // 48 字节/顶点：位置 12 + 法线 12 + 顶点色 16 + extra 8
 //   color.rgb = 显示色 albedo（材质基色 × 顶点 AO），color.a = Ramp LUT 行号（0 = Cel）
@@ -111,6 +112,12 @@ public:
     // 在 Load() 末尾调用，作为一件运行时网格追加（不进 props.siprop）。
     bool AppendHeroMesh();
 
+    // P1 V-08：交互物实体化（早于 CreateGpu 调用；须在 Place 之后）——
+    //   石灯复用 stone_lantern 网格 + 发光块（点燃后显形）；岩石 rock_block / 石块 stone_block 用程序化低模。
+    //   运行时状态变化由 SyncInteractables 同步到实例（已碎隐藏 / 已亮发光 / 石块推走）。
+    void SetupInteractables(const WorldRuntime& world, const Terrain& terrain);
+    bool SyncInteractables(const WorldRuntime& world, const Terrain& terrain, Uploader& uploader);
+
     // A-07：hero 动态实例驱动（PlayerPose）——scale ≤ 0 表示隐藏（驾船/上船过渡时）
     bool UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader);
 
@@ -134,6 +141,20 @@ private:
     void BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength);
     void CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
                       D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out);
+    bool AppendInteractableMeshes();   // P1 V-08：程序化 rock_block / stone_block / lantern_glow 网格
+    bool UploadInstances(uint32_t meshIndex, Uploader& uploader);   // 同步单个网格实例缓冲
+
+    // P1 V-08：交互物 → 道具实例绑定（body = 主体网格/实例；glow = 石灯发光块）
+    struct InteractBinding {
+        uint16_t sysIndex = 0;
+        uint8_t kind = 0;          // InteractKind
+        int bodyMesh = -1;
+        uint32_t bodyInst = 0;
+        int glowMesh = -1;
+        uint32_t glowInst = 0;
+        int lastState = -1;        // -1 = 尚未同步
+    };
+    std::vector<InteractBinding> m_interactBindings;
 
     std::vector<MeshData> m_meshes;
     std::vector<ContactVertex> m_contactVerts;

@@ -10,17 +10,24 @@
 namespace si {
 
 class Terrain;
+class WorldRuntime;
 struct GameActions;  // 前置声明（struct，与 GameInput.h 一致）
 
 class PlayerController {
 public:
     void Init(const Terrain& terrain);
 
+    // P1 V-07：世界运行时（QuerySurface 高度查询 + V-08 交互物 XZ 碰撞）；nullptr 时退回纯 Terrain
+    void SetWorld(const WorldRuntime* world) { m_world = world; }
+
     // A-07：传送（R 回存档点/下船放置/切岛），y = 地形高度，保持朝向
     void TeleportTo(float x, float z, const Terrain& terrain);
 
     // P0.5：进入漫游镜头时清速度（丢弃移动输入，不滑行；位置/朝向不变）
     void Stop() { m_pose.speed = 0.0f; }
+
+    // P1 V-11：交互时角色自动面向目标（XZ 平面，forward=(sin yaw, cos yaw)）
+    void FaceToward(float x, float z);
 
     // 每帧调用：消费 GameActions，更新 PlayerPose（输出给 GameSession/NavState/相机）
     void Update(float deltaSeconds, const GameActions& actions, const Terrain& terrain);
@@ -30,6 +37,7 @@ public:
 private:
     PlayerPose m_pose{};
     float m_yaw = 0.0f;  // 角色朝向（弧度；forward=(sin yaw, 0, cos yaw)）
+    const WorldRuntime* m_world = nullptr;   // 弱引用（Renderer 持有 WorldRuntime，生命周期更长）
 };
 
 }  // namespace si
