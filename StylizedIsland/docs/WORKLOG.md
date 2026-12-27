@@ -1152,3 +1152,22 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 启动冒烟（bin 复制到 `%LOCALAPPDATA%\si_p05_test2` 运行）：进程标题 `StylizedIsland - Wind Isle (M5)`、Responding=True；日志「启动开关注入：…（默认相机 Follow；TAB 漫游镜头）」「中文点阵就绪: 201 个汉字 × 3 档」（201 ≤ 468，新增「漫 游 镜 头 降 升 旋 转 复 位 返 还…」未超图集）。沙箱不能模拟按键，**Tab 进出 / 相机手感 / HUD 观感 / Esc 三层 / F9 待用户实机确认**（清单见 `DEMO_SCRIPT.md` §3.1）。
 
 **遗留（按计划）**：`WorldRuntime` 未接、`NavState` 真实字段空（P1）；`hero` 实例被 `Props::Place()` 清空（P1.5 H-04）；开场 / 结算运镜与结算面板落地时把其状态并入 `CanToggleRoam()`；退出漫游的 0.2~0.25 s 平滑回位未做（可选打磨）。
+
+### [C] 真实模式非漫游导航恢复（V-10 最小填充，2026-12-27 19:45）
+
+**用户反馈**：P0.5 漫游镜头已生效，但退出漫游回到非漫游（游玩）状态后，罗盘 / 提示 / 目标箭头等导航指示都没了。
+
+**根因（不是 P0.5 回归）**：P0 把默认入口从 `--demo-ui` 假数据切到真实模式 `GameSession::Nav()` 后，`GameSession` 只填了位姿 / `onBoat` / `canLand` / `mapOpen` / `activeIsland`；`showCompass` 在 `Init` 里是 `false`、`viewYaw=0`、`hasPrompt=false`、`objective=0`。`NavOverlay::Build` 里罗盘与屏外目标箭头只在 `state.showCompass` 为真时画、提示需 `hasPrompt && promptKey`，所以真实模式叠层一直什么都不画（该项在 `ROADMAP_V2.md` V-10 排期里，属尚未补全的 P1 数据字段）；P0.5 只是让漫游态有徽标可看，对比之下更明显。
+
+**改动（只依赖 A 侧现有数据，不碰 B/WorldRuntime）**：
+- `GameSession.cpp` Init：`m_nav.showCompass = true`（真实模式罗盘常开；海图/漫游由叠层按状态隐藏）。
+- `GameSession.cpp` Update：漫游早退分支清 `hasPrompt/promptKey`；同步段新增——
+  - `canBoard`：步行且与船 XZ 距离 ≤ `kBoardRadius`；
+  - `hasPrompt/promptKey`：非开图时，步行且 `canBoard` → `"BOARD"`；航行且 `canLand` → `"LAND"`（与 `TryBoardOrLand` 判定同源）；
+  - `objectiveIsland / objectiveX/Z/Dist/Bearing`：过渡占位——步行侧（含过渡到 OnFoot）指向船，航行侧指向岛心 (0,0)；参考点与叠层一致（`onBoat ? boat : player`）。P1 接 `WorldRuntime` 后换成真实目标链。
+- `Renderer.cpp` Frame：相机更新后（`!m_demoUi`）写 `nav.viewYaw = YawFromDir(cam.Forward().x, cam.Forward().z)`（契约 forward 约定；`Camera::Yaw()` 是轨道角不可直接用）。
+- 未改：`nav.map` 仍空（真实海图底图/迷雾/地标待 P1 V-07）、交互物 `LIGHT/BREAK/PUSH` 与事件横幅待 P1 V-08~V-11。
+
+**验证**：`build.ps1 -Configuration Release` exit 0、0 warning；`%LOCALAPPDATA%` 副本启动冒烟通过（进程 Responding、日志「默认相机 Follow；TAB 漫游镜头」、中文点阵 201 字 ≤ 468）。沙箱不能看画面，**罗盘朝向/目标菱形/`[E]` 上船与下船提示/屏外箭头实际显示待用户实机确认**。
+
+**文档**：README 文首/§1 P0 行/§7；STATUS 最后更新行 + 五-1h；本文件；记忆文件。

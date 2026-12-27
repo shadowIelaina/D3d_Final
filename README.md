@@ -14,7 +14,7 @@
   `assets/props.siprop`（纯色 + 顶点 AO，无贴图管线），不下载任何东西。素材来源与许可见 [docs/ASSETS.md](docs/ASSETS.md)
   （主角改用 KayKit Knight 的方案见 [docs/PLAN_HERO.md](docs/PLAN_HERO.md)，模型与许可已归档 `.workbuddy/hero_candidates/`，**尚未开工**）。
 
-> **当前阶段（最后更新：2026-12-27 19:25）**：渲染 M0~M5b 完成并实机确认；玩法 A/B/C 已合入 `main`。**P0 止血（V-01~V-06）已完成并经用户实机复测确认（18:51）**；**P0.5 漫游镜头（V-38~V-42）代码已完成**：`Tab` 开/关漫游镜头（开启后全部按键归 Orbit 自由相机：WASD 平移 / Shift 加速 / Q 降 E 升 / 拖拽旋转 / 滚轮推拉 / R 复位；冻结玩法但世界演出继续；隐藏罗盘/提示/箭头/横幅，只显示「漫游镜头」徽标 + 操作行）、`C` 切相机与 `toggleCameraPressed` 已移除、`Esc` 三层（海图 → 漫游 → 退出）、`E` 为唯一交互键、`R` 游玩回存档点 / 漫游复位相机、F1 面板显示漫游相机读数。**尚未联调**：`WorldRuntime` 未接入运行时（真实海图/交互物/事件待 P1）、`GameSession::Nav()` 的 `viewYaw/prompt/objective/map` 仍空。计划见 [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md) 与 [docs/PLAN_HERO.md](docs/PLAN_HERO.md)（KayKit Knight，未开工）；**下一步 P1 世界运行时接线（V-07~V-11）**。
+> **当前阶段（最后更新：2026-12-27 19:45）**：渲染 M0~M5b 完成并实机确认；玩法 A/B/C 已合入 `main`。**P0 止血（V-01~V-06）已完成并经用户实机复测确认（18:51）**；**P0.5 漫游镜头（V-38~V-42）代码已完成**：`Tab` 开/关漫游镜头（开启后全部按键归 Orbit 自由相机：WASD 平移 / Shift 加速 / Q 降 E 升 / 拖拽旋转 / 滚轮推拉 / R 复位；冻结玩法但世界演出继续；隐藏罗盘/提示/箭头/横幅，只显示「漫游镜头」徽标 + 操作行）、`C` 切相机与 `toggleCameraPressed` 已移除、`Esc` 三层（海图 → 漫游 → 退出）、`E` 为唯一交互键、`R` 游玩回存档点 / 漫游复位相机、F1 面板显示漫游相机读数。**真实模式导航补回（19:45，V-10 最小填充）**：非漫游态罗盘（朝向/刻度 + 目标菱形与距离）、`[E] 上船 / 下船` 提示、屏外目标箭头恢复显示——`viewYaw` 取相机视线方向，目标暂为「步行指向船 / 航行指向岛心」，属 WorldRuntime 接线前的过渡导航。**尚未联调**：`WorldRuntime` 未接入运行时（真实海图底图/迷雾/地标、交互物、事件横幅待 P1）、`nav.map` 仍空。计划见 [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md) 与 [docs/PLAN_HERO.md](docs/PLAN_HERO.md)（KayKit Knight，未开工）；**下一步 P1 世界运行时接线（V-07~V-11）**。
 >
 > **维护要求（后续所有参与者必读）**：每次提交 / 合并——不论代码、着色器、资产、数值、计划还是文档——都**必须**同时更新 **本文件 §1「当前状态」表** 和上面这行「最后更新：日期 + 一句进展」，并在 `docs/STATUS.md`、`docs/WORKLOG.md` 留下对应记录。提 PR 时按 [docs/COLLABORATION.md](docs/COLLABORATION.md) §7 的自检清单逐条勾选（其中「已更新 README §1 当前状态与文首最后更新行」为必做项）；**状态没同步的 PR 不合入**。
 
@@ -225,7 +225,7 @@ StylizedIsland/
 
 - **P0 止血已完成（2026-12-27 01:45，V-01~V-06；Release 编译 0 warning；18:51 用户实机复测确认可正常启动、Follow 相机/`E` 交互/`M` 海图/`Esc` 分层/`C` 过渡切 Orbit 等基本可用）**，合并后的遗留项（按 `docs/ROADMAP_V2.md` 排期推进）：
   - **B→A 的桥未接**：`WorldRuntime` 仍未接入 `Renderer`（`m_world = null` 占位），真实模式暂无交互物、事件与海图数据 → 阶段 P1（V-07~V-11）；
-  - **A→C 只接了外壳**：导航叠层已常驻并直接读 `GameSession::Nav()`，但 `GameSession` 目前只填位姿 / `onBoat` / `canLand` / `mapOpen` / `activeIsland`，`viewYaw / prompt / objective / map` 仍空 → 真实模式下罗盘目标、`[E]` 提示与 `M` 海图显示占位 /「海图数据加载中」，待 P1 补全（V-10）；
+  - **A→C 已接外壳 + 最小真实数据（19:45 补）**：导航叠层已常驻并直接读 `GameSession::Nav()`；`GameSession` 每帧填位姿 / `onBoat` / `canBoard` / `canLand` / `mapOpen` / `activeIsland` / **`showCompass=true` / `hasPrompt`+`promptKey`（`BOARD` / `LAND`）/ `objective`（步行→船、航行→岛心）**，`Renderer` 在相机更新后写入 **`viewYaw`（相机 `Forward` 换算）** → 非漫游态罗盘、`[E] 上船/下船` 提示、目标菱形/屏外箭头已恢复显示；**仍缺**：`map`（真实底图/迷雾/地标 → `M` 海图占位）、`WorldRuntime` 事件横幅与交互物（`LIGHT/BREAK/PUSH`）→ P1（V-07~V-11）；
 - **P0.5 漫游镜头已完成（2026-12-27 19:25，V-38~V-42；Release 编译 0 warning，启动冒烟通过，待实机确认）**：`Tab` 进出 Orbit 自由相机（冻结玩法 / 世界演出继续 / 隐藏罗盘提示箭头横幅 / 徽标 + 操作行 / F1 读数）、`C` 与 `toggleCameraPressed` 已移除、`R` 在漫游中复位相机、`Esc` 三层；进入条件与边界：海图打开 / 上下船过渡中忽略（后续开场 / 结算运镜、结果面板落 P2 时并入 `GameSession::CanToggleRoam`）。
   - 已知实现取舍：相机漫游键位（WASD/Shift/QE/拖拽/滚轮/R）由 `Camera::UpdateOrbit` 直接读原始输入（与 Follow 的右键/滚轮读法一致），`GameInput` 在 roam 态只输出 `roamTogglePressed` / `backPressed` 并把全部游玩动作置零（两套键位互斥）；退出漫游为瞬时原位恢复（0.2~0.25 s 平滑回位未做）。
   - `--island / --style` 已注入 `GameSession`，但地形与风格仍固定首岛默认（多岛加载待 P1）；`--start=boat` 已生效（出生即在船上、Sailing 模式）；

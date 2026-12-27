@@ -477,6 +477,12 @@ void Renderer::Frame(const FrameContext& ctx) {
     if (!nav.mapOpen) {
         m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
     }
+    // P1 过渡（V-10 最小填充）：真实模式罗盘对齐——viewYaw 取相机视线方向的地面投影
+    // （契约约定 forward = (sin viewYaw, 0, cos viewYaw)；Camera::Yaw() 是轨道角，须用 Forward 换算）
+    if (!m_demoUi) {
+        const XMFLOAT3 fwd = m_camera.Forward();
+        nav.viewYaw = YawFromDir(fwd.x, fwd.z);
+    }
 
     // 4.5) M5b TAA：Halton(2,3) 亚像素抖动（NDC，±0.5 px）加到投影矩阵上；关闭时抖动为 0 且重置历史。
     // 相位只在相机运动（未抖动 viewProj 与上一帧不同）时推进：相机静止时冻结在当前相位，

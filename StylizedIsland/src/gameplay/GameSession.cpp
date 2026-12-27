@@ -16,7 +16,9 @@ void GameSession::Init(const Terrain& terrain) {
     m_nav = NavState{};
     m_nav.activeIsland = m_activeIsland;
     m_nav.map = nullptr;
-    m_nav.showCompass = false;
+    // P1 过渡（V-10 最小填充）：真实模式罗盘常开（数据源改用 GameSession 后若为 false 会导致
+    // 非漫游态罗盘/目标箭头整个不画）；海图 / 漫游由叠层按 mapOpen / roam 自行隐藏
+    m_nav.showCompass = true;
     m_nav.promptKey = nullptr;
     m_nav.mapOpen = false;
     m_nav.mapZoom = 1.0f;
@@ -79,6 +81,9 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     if (m_roam) {
         m_nav.timeSeconds += deltaSeconds;
         m_nav.mapOpen = false;
+        // 漫游中叠层隐藏提示；清掉提示字段避免退出瞬间残留
+        m_nav.hasPrompt = false;
+        m_nav.promptKey = nullptr;
         return false;
     }
 
@@ -133,6 +138,39 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     m_nav.canLand = (m_mode == GameMode::Sailing) &&
                     (fabsf(m_boat.Pose().speed) < kLandMaxSpeed) &&
                     (m_boat.Pose().depth > kLandMinDepth);
+
+    // P1 过渡（V-10 最小填充，只依赖 A 侧现有数据；WorldRuntime 接线后由交互物/关卡目标替换）：
+    //   ① 提示：步行且在上船半径内 → BOARD；航行且满足下船条件 → LAND（与 TryBoardOrLand 判定同源）；
+    //   ② 目标：步行侧指向船（回船导航），航行侧指向岛心（回岛导航）；
+    //   ③ viewYaw（罗盘对齐）由 Renderer 按相机视线方向写入；海图底图 / 事件横幅仍待 P1。
+    const float pdx = m_player.Pose().x - m_boat.Pose().x;
+    const float pdz = m_player.Pose().z - m_boat.Pose().z;
+    m_nav.canBoard = (m_mode == GameMode::OnFoot) && (pdx * pdx + pdz * pdz <= kBoardRadius * kBoardRadius);
+    m_nav.hasPrompt = false;
+    m_nav.promptKey = nullptr;
+    if (!m_mapOpen) {
+        if (m_mode == GameMode::OnFoot && m_nav.canBoard) {
+            m_nav.hasPrompt = true;
+            m_nav.promptKey = "BOARD";
+        } else if (m_mode == GameMode::Sailing && m_nav.canLand) {
+            m_nav.hasPrompt = true;
+            m_nav.promptKey = "LAND";
+        }
+    }
+    const bool onFootSide = (m_mode == GameMode::OnFoot) ||
+                            (m_mode == GameMode::Transition && m_transTo == GameMode::OnFoot);
+    if (onFootSide) {
+        m_nav.objectiveX = m_boat.Pose().x;
+        m_nav.objectiveZ = m_boat.Pose().z;
+    } else {
+        m_nav.objectiveX = 0.0f;   // 岛心（与岛体同心）
+        m_nav.objectiveZ = 0.0f;
+    }
+    const float refX = m_nav.onBoat ? m_nav.boat.x : m_nav.player.x;
+    const float refZ = m_nav.onBoat ? m_nav.boat.z : m_nav.player.z;
+    m_nav.objectiveIsland = m_activeIsland;
+    m_nav.objectiveDist = hypotf(m_nav.objectiveX - refX, m_nav.objectiveZ - refZ);
+    m_nav.objectiveBearing = BearingFromDir(m_nav.objectiveX - refX, m_nav.objectiveZ - refZ);
     return false;   // P0 V-01：退出由 main 的 HandleBack 统一判定，不再经 GameSession 上报
 }
 
