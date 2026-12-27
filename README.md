@@ -102,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Run
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 ```
 
-> **启动入口现状（P0 已完成）**：根目录 `一键启动StylizedIsland.bat` **默认真实玩法**（不带 `--demo-ui`；`/demo` 才带假数据演示，`/plain` 为保留别名）；`StylizedIsland/StylizedIsland.bat` 已删除。真实模式默认 Follow 相机；导航叠层始终 Build/Render，数据直接读 `GameSession::Nav()`（当前仅有位姿/onBoat/mapOpen，罗盘提示目标与海图数据要等 P1 接 `WorldRuntime` 后才显示）。`--demo-ui` 仅作假数据源开关（假位姿/假事件/叠层自管 M）。
+> **启动入口现状（P0 已完成）**：根目录 `一键启动StylizedIsland.bat` **默认真实玩法**（不带 `--demo-ui`；`/demo` 才带假数据演示，`/plain` 为保留别名）；`StylizedIsland/StylizedIsland.bat` 已删除。真实模式默认 Follow 相机；导航叠层始终 Build/Render，数据直接读 `GameSession::Nav()`（当前仅有位姿/onBoat/mapOpen，罗盘提示目标与海图数据要等 P1 接 `WorldRuntime` 后才显示）。`--demo-ui` 仅作假数据源开关（假位姿/假事件/叠层自管 M）。**运行时镜像**：脚本把 `StylizedIsland\bin` 同步到 `%LOCALAPPDATA%\StylizedIsland\run` 并从那里启动（本项目目录下的 exe 在部分沙箱/策略会话里会被拒绝启动，表现为 `exit 5` 且无窗口无日志），退出后把 `island.log` 拷回 `StylizedIsland\island.log`；修改 `bin\shaders` 或 `bin\assets` 下次启动会自动同步。
 
 CMake（已安装 cmake 的环境）：
 

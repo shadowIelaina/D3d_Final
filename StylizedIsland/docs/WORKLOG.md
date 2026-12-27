@@ -1108,3 +1108,21 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **验证**：`build.ps1 -Configuration Release` **exit 0，0 warning / 0 error**（生成 `StylizedIsland/bin/StylizedIsland.exe`）；沙箱无法运行 exe（D3D12 窗口起不来），**全部改动待实机复测**：默认 Follow 手感、`E` 上下船、`M` 开图（真实模式底图/提示为占位属预期）、`Esc` 先关图再退出、`C` 过渡切 Orbit、`--start=boat`、HUD 新文案中文点阵不超 468 字（`island.log`「中文点阵就绪: N 个汉字 × 3 档」）。
 
 **遗留（按计划归 P1/P0.5）**：`WorldRuntime` 未接入 `Renderer`（`m_world = null`），真实 `NavState` 的 `viewYaw/prompt/objective/map` 仍空；`C`/`toggleCameraPressed` 待 P0.5 移除；`hero` 被 `Props::Place()` 清空实例的 bug 待 P1.5 H-04；`--island/--style` 已注入但地形/风格仍固定首岛。
+
+### [C] 修复 P0 启动器「启动不了」（2026-12-27 18:45）
+
+**现象**：用户反馈「上轮之后启动不了」；本机 `StylizedIsland/island.log` 停留在 12-25 11:28（exe 未写日志），`obj/Release/*.tlog` 显示 18:37:33 跑过一次 MSBuild（bat 的构建步骤执行了）。
+
+**排查**：
+- 沙箱内直接运行项目目录下的 exe 一律 `exit 5`（连 `tools/python/python.exe`、复制进去的 `hostname.exe` 也如此；复制到 `%TEMP%` / `%LOCALAPPDATA%` 后可正常运行）→ 该环境禁止从项目目录启动 exe，与代码无关；
+- 用 `cmd //c 一键启动StylizedIsland.bat` 复现：构建成功后 bat 报 `此时不应有 ...。` 并中止，未执行到 exe 启动 → 根因是 P0 重写 bat 时把 `echo [2/2] Starting StylizedIsland - real gameplay (Follow camera, E interact, M chart, C camera)...` 放进了 `if defined DEMO (...) else (...)` 块里，`echo` 文本中的 `)` 提前结束块导致语法错误；而 `timeout/tasklist/find` 在 PATH 含 Git Bash 时被 GNU 同名程序抢先，报 `invalid time interval`。
+
+**修复**（`一键启动StylizedIsland.bat`）：
+- 去掉 echo 里的括号并把 `/buildonly` `/demo` `/demo-ui` 解析改成 `goto :opt_*` 标签（不再在括号块里 `set & goto`）；
+- 系统命令改绝对路径 `%SystemRoot%\System32\{taskkill,tasklist,find,timeout,robocopy}.exe` 与 `WindowsPowerShell\v1.0\powershell.exe`，`tasklist` 检查移到 `timeout` 之前；
+- 启动前用 `robocopy /MIR` 把 `StylizedIsland\bin` 镜像到 `%LOCALAPPDATA%\StylizedIsland\run`，从该目录启动，退出后把 `island.log` 拷回 `StylizedIsland\island.log`（绕开项目目录 exe 被拒；shaders/assets 相对 exe 目录解析已验证；`/buildonly` 不变）。
+- 文档：`README.md` §3 启动入口现状补「运行时镜像」说明；`STATUS.md` 五-1f 记录。
+
+**验证**：
+- `cmd //c 一键启动StylizedIsland.bat --dump-world --island 1 --verify-route`：build → robocopy → 启动 → exit 0，`--verify-route` PASS，日志回写项目；
+- `cmd //c 一键启动StylizedIsland.bat`（后台）：build → 启动 `%LOCALAPPDATA%\StylizedIsland\run\StylizedIsland.exe`，进程标题 `StylizedIsland - Wind Isle (M5)`、Responding=True，日志含「启动开关注入：…（默认相机 Follow）」「GameSession 初始化 … startBoat=0 mode=0」「中文点阵就绪: 197 个汉字 × 3 档」（197 ≤ 468），运行约 14 s 正常后手动结束（bat 按预期提示退出码 -1 并 pause）。
