@@ -1126,3 +1126,9 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 **验证**：
 - `cmd //c 一键启动StylizedIsland.bat --dump-world --island 1 --verify-route`：build → robocopy → 启动 → exit 0，`--verify-route` PASS，日志回写项目；
 - `cmd //c 一键启动StylizedIsland.bat`（后台）：build → 启动 `%LOCALAPPDATA%\StylizedIsland\run\StylizedIsland.exe`，进程标题 `StylizedIsland - Wind Isle (M5)`、Responding=True，日志含「启动开关注入：…（默认相机 Follow）」「GameSession 初始化 … startBoat=0 mode=0」「中文点阵就绪: 197 个汉字 × 3 档」（197 ≤ 468），运行约 14 s 正常后手动结束（bat 按预期提示退出码 -1 并 pause）。
+
+### [C] P0 实机复测确认（2026-12-27 18:51）
+
+- 用户实机反馈：修复后的根 `一键启动StylizedIsland.bat` **已可正常启动，P0 本轮功能基本实现/可用**（默认 Follow 相机、`E` 交互、`M` 海图、`Esc` 分层、`C` 过渡切 Orbit 等）。
+- 同步文档状态：`README.md` 文首（最后更新 18:51）、§1 P0 行与 §7 已知限制标「已实机复测」；`STATUS.md` 最后更新行、三·三 P0 行、五-1e/1f 改写。
+- 遗留不变（按计划）：`WorldRuntime` 未接、真实 `NavState` 字段空（P1）；`hero` 实例被 `Props::Place()` 清空（P1.5 H-04）；**下一步 P0.5 漫游镜头（V-38~V-42）未开工**。

@@ -5,7 +5,7 @@
 
 > **维护要求**：任何提交 / 合并（代码、着色器、资产、计划、文档）都必须同步更新根目录 **`README.md` §1「当前状态」表 + 文首「最后更新」行**，并在本文件与 `docs/WORKLOG.md` 留下记录；提 PR 按 `COLLABORATION.md` §7 自检清单逐条勾选，状态没同步不合入。
 
-最后更新：2026-12-27 01:45（**路线 A（PR #4，`GameSession/GameInput/PlayerController/BoatController/Follow 相机`）、路线 B（PR #3，`WorldRuntime/MapBaker/Interactable/island_*.ini`）、路线 C（PR #1，`NavOverlay/UiText/BitmapFont/Audio`）已全部合入 `main`；P0 止血（V-01~V-06）已完成并通过 Release 编译（0 warning）**：叠层常驻 + 真实 `GameSession::Nav()` 数据源、`mapOpen` 单一状态机、根启动器默认真实模式 + 默认 Follow 相机、交互键统一 `E`、启动开关注入 `GameSession`、`MapBaker` warning 清零 + `tools/` 清理。**未联调**：`WorldRuntime` 未接入运行时、`NavState` 的 `viewYaw/prompt/objective/map` 仍空、`hero` 实例被 `Props::Place()` 清空待修；**下一步 P0.5 漫游镜头（`Tab`，V-38~V-42）未开工**。详见下文与 `docs/ROADMAP_V2.md`）
+最后更新：2026-12-27 18:51（**P0 止血（V-01~V-06）已完成，启动器修复后经用户实机复测确认**：根 `一键启动StylizedIsland.bat` 可正常启动，本轮功能基本可用；**路线 A（PR #4，`GameSession/GameInput/PlayerController/BoatController/Follow 相机`）、路线 B（PR #3，`WorldRuntime/MapBaker/Interactable/island_*.ini`）、路线 C（PR #1，`NavOverlay/UiText/BitmapFont/Audio`）已全部合入 `main`**：叠层常驻 + 真实 `GameSession::Nav()` 数据源、`mapOpen` 单一状态机、根启动器默认真实模式 + 默认 Follow 相机、交互键统一 `E`、启动开关注入 `GameSession`、`MapBaker` warning 清零 + `tools/` 清理。**未联调**：`WorldRuntime` 未接入运行时、`NavState` 的 `viewYaw/prompt/objective/map` 仍空、`hero` 实例被 `Props::Place()` 清空待修；**下一步 P0.5 漫游镜头（`Tab`，V-38~V-42）未开工**。详见下文与 `docs/ROADMAP_V2.md`）
 
 ---
 
@@ -125,7 +125,7 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | 路线 A（M8/M9） | 玩法骨架 + 航海：`GameSession/GameInput/PlayerController/BoatController/Camera Follow + SnapFollowBehind`、上下船、航迹泡沫 | ✅ 已合入 `main`（PR #4）；**未与 B/C 联调** |
 | 路线 B（M10 数据/M11 多岛） | `WorldRuntime/MapBaker/Interactable/island_01·02.ini/StylePack/QuerySurface`、`--dump-world --verify-route` | ✅ 已合入 `main`（PR #3）；**`WorldRuntime` 未接入运行时（`m_world = null`）** |
 | 路线 C（M12 导航与界面） | 罗盘 / `[E]` 提示 / 横幅 / 屏外箭头 / `M` 海图 / 音效占位 / 中文点阵 | ✅ 已合入 `main`（PR #1）并实机确认（`--demo-ui`） |
-| P0 止血 | V-01~V-06（见三·三） | ✅ 已完成（2026-12-27 01:45，0 warning），待实机复测 |
+| P0 止血 | V-01~V-06（见三·三） | ✅ 已完成（2026-12-27 01:45，0 warning）+ 用户实机复测确认（18:51，启动器修复后启动正常、本轮功能基本可用） |
 | **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed` | ⬜ **下一步** |
 | P1 世界运行时接线 | V-07~V-11：`WorldRuntime` 接入 `Renderer`、`NavState` 填全（`viewYaw/prompt/objective/map`）、交互物实体化、`E` 触发交互 | ⬜ 待开工（依赖 A 配合） |
 | P1.5 主角模型与动画 | KayKit Knight 离线烘焙 `hero.sihero`、`HeroAnim`、三 Pass 同源姿态、修 `Props::Place()` 清 hero 实例 bug（H-04） | ⬜ 计划完成（`PLAN_HERO.md`），未开工 |
@@ -138,8 +138,8 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 1b. **TAA 静止微抖（25 日修）**：TAA 的 16 相位 Halton 抖动在相机静止时仍逐帧循环，±0.5 px 的亚像素摆动看起来像“镜头在抖”。现在相位只在**相机运动**（未抖动 viewProj 与上一帧不同）时推进，静止即冻结，画面稳定；`T` 关掉 TAA 同样无抖动。
 1c. **M6 已回退**：不提供运行时环境/画质调参面板（场景固定）；`1/2/3` 与方向键改太阳的功能一并移除，`R` 在真实玩法下为回存档点（Follow 下相机同步回角色身后）。
 1d. **M7 待实机演练**：`F9` / `--test-device-lost` 的设备重建路径只在本机编译通过，尚未实机跑过；VRAM 读数是进程本地段总量（含驱动开销），不是单资源精确值。实录后把数字回填 `docs/PERFORMANCE.md` §8。
-1e. **P0 改动待实机复测（沙箱不能起 D3D12 窗口）**：Release 编译 0 warning，但默认 Follow 相机手感（Pitch 0.27/0.30、距离 6/15 m）、`E` 上/下船、`M` 开图（真实模式底图/提示为占位或「海图数据加载中」，属预期，P1 补）、`Esc` 先关图再退出、`C` 过渡期切 Orbit、`--start=boat` 出生在船上、HUD 新文案（新增汉字「冲 刺 轨 泛 蔽 调 整 止 退」等须确认图集 ≤ 468 字、`island.log` 的「中文点阵就绪: N 个汉字 × 3 档」）均需实机确认。已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；真实模式 `NavState` 的 `viewYaw/prompt/objective/map` 仍空（P1 V-10）；`hero` 实例被 `Props::Place()` 清空，主角可能不渲染（待实机确认，H-04 修）。
-1f. **启动脚本已修（2026-12-27 18:45）**：P0 重写的根 bat 在 `if defined DEMO (...) else (...)` 的 `echo` 文案里带了未转义括号，cmd 解析到该处报「此时不应有 ...」直接中止（build 已完成但 exe 从未启动、无日志）→ 已去掉括号并复测通过（离线 `--dump-world` exit 0、GUI 启动后进程正常响应、日志回写）。同时启动流程改为把 `bin\` 镜像到 `%LOCALAPPDATA%\StylizedIsland\run` 再启动（项目目录内 exe 在受限会话会被拒绝启动：`exit 5`、无窗口无日志），退出后把 `island.log` 拷回 `StylizedIsland\island.log`；`timeout/tasklist/find/robocopy/powershell` 改为 `%SystemRoot%\System32` 绝对路径，避免 Git Bash 的 PATH 抢先。
+1e. **P0 已实机复测（2026-12-27 18:51 用户确认：启动正常、本轮功能基本可用）**：Release 编译 0 warning；默认 Follow 相机（Pitch 0.27/0.30、距离 6/15 m）、`E` 上/下船、`M` 开图（真实模式底图/提示为占位或「海图数据加载中」，属预期，P1 补）、`Esc` 先关图再退出、`C` 过渡期切 Orbit、`--start=boat` 出生在船上、HUD 新文案（`island.log`「中文点阵就绪: 197 个汉字 × 3 档」≤ 468）均已跑通。已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；真实模式 `NavState` 的 `viewYaw/prompt/objective/map` 仍空（P1 V-10）；`hero` 实例被 `Props::Place()` 清空，主角是否渲染待 P1.5 H-04 修。
+1f. **启动脚本已修（2026-12-27 18:45）**：P0 重写的根 bat 在 `if defined DEMO (...) else (...)` 的 `echo` 文案里带了未转义括号，cmd 解析到该处报「此时不应有 ...」直接中止（build 已完成但 exe 从未启动、无日志）→ 已去掉括号并复测通过（离线 `--dump-world` exit 0、GUI 启动后进程正常响应、日志回写）。同时启动流程改为把 `bin\` 镜像到 `%LOCALAPPDATA%\StylizedIsland\run` 再启动（项目目录内 exe 在受限会话会被拒绝启动：`exit 5`、无窗口无日志），退出后把 `island.log` 拷回 `StylizedIsland\island.log`；`timeout/tasklist/find/robocopy/powershell` 改为 `%SystemRoot%\System32` 绝对路径，避免 Git Bash 的 PATH 抢先。**18:51 用户实机确认启动正常、本轮功能基本可用**。
 2. 相机默认 Follow 跟拍（右键环视 / 滚轮推拉），过渡期保留 `C` 切 Orbit 全景（P0.5 起由 `Tab` 漫游镜头取代）；**没有手柄支持**。
 3. 小船已可驾驶（路线 A：推进/舵/惯性/靠岸上下船/尾迹泡沫）；但 `WorldRuntime` 未接运行时尚无真实交互物与事件，`waterFx` 仍只有单个船位泡沫环 + 尾迹。
 4. **仍只加载单岛（日式神社岛）**：`island_02` 仅离线校验原型；`--island/--style` 已注入 `GameSession` 但地形/风格固定首岛默认；海图/罗盘 UI 已常驻，真实数据与收集/目标待 P1/P2；`R` 是内存重置（无落盘存档）。
