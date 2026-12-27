@@ -557,7 +557,7 @@ void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt, bool ha
 // ─────────────────────────────────────────────────────────────
 // 每帧排版
 // ─────────────────────────────────────────────────────────────
-void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t eventCount) {
+void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam) {
     m_bg.clear();
     m_chart.clear();
     m_fog.clear();
@@ -567,6 +567,17 @@ void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t
     const float H = state.screenH ? static_cast<float>(state.screenH) : 1080.0f;
     const float s = std::min(W / 1920.0f, H / 1080.0f);
     m_uiScale = s;
+
+    // P0.5：漫游镜头下一律不画罗盘 / 目标箭头 / [E] 提示 / 事件横幅 / 海图（不干扰取景），
+    //       清空未过期横幅与提示淡入避免退出漫游瞬间出现残影；只画「漫游镜头」徽标 + 操作行
+    if (roam) {
+        m_banners.clear();
+        m_promptAlpha = 0.0f;
+        m_pressValid = false;
+        m_dragging = false;
+        BuildRoam(W, H, s);
+        return;
+    }
 
     QueueEvents(state, events, eventCount);
     SyncMapTextures(state);
@@ -581,6 +592,41 @@ void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t
         BuildPrompt(state, W, H, s);
     }
     BuildBanners(state, W, H, s);
+}
+
+// ── P0.5 漫游镜头 HUD：顶部居中徽标 + 下方一行操作提示（按分辨率自适应缩放，不溢出屏宽） ──
+void NavOverlay::BuildRoam(float W, float H, float s) {
+    (void)H;
+    const float cx = W * 0.5f;
+    const float top = CompassTop(s);   // 默认 20*s；F1 调试面板展开时用面板下方留白（不互相遮挡）
+
+    // 徽标
+    const float badgeSc = 2.2f * s;
+    const float badgeW = TextWidth(badgeSc, UiText::RoamBadge) + 56.0f * s;
+    const float badgeH = 36.0f * s;
+    const float bx = cx - badgeW * 0.5f;
+    AddRect(m_fg, bx, top, badgeW, badgeH, 0xD80B1220u);
+    AddRect(m_fg, bx, top, badgeW, 2.0f * s, kColGoldBright);
+    AddRect(m_fg, bx, top + badgeH - 2.0f * s, badgeW, 2.0f * s, kColGoldBright);
+    AddRect(m_fg, bx, top, 3.0f * s, badgeH, kColGoldBright);
+    AddRect(m_fg, bx + badgeW - 3.0f * s, top, 3.0f * s, badgeH, kColGoldBright);
+    AddTextCentered(m_fg, cx, top + (badgeH - BitmapFont::kGlyphH * badgeSc) * 0.5f, badgeSc, kColGold,
+                    UiText::RoamBadge);
+
+    // 操作行：一行放下；720p 等窄屏按屏宽等比缩小（不换行、不溢出）
+    const char* ops = UiText::RoamKeys;
+    float sc = 1.5f * s;
+    float tw = TextWidth(sc, ops);
+    const float maxTw = W - 96.0f * s;
+    if (tw > maxTw && tw > 0.0f) {
+        sc *= maxTw / tw;
+        tw = TextWidth(sc, ops);
+    }
+    const float pw = tw + 44.0f * s;
+    const float ph = 30.0f * s;
+    const float y2 = top + badgeH + 8.0f * s;
+    AddRect(m_fg, cx - pw * 0.5f, y2, pw, ph, 0xB00B1220u);
+    AddTextCentered(m_fg, cx, y2 + (ph - BitmapFont::kGlyphH * sc) * 0.5f, sc, kColCream, ops);
 }
 
 void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint32_t eventCount) {

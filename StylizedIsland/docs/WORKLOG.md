@@ -1132,3 +1132,23 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 用户实机反馈：修复后的根 `一键启动StylizedIsland.bat` **已可正常启动，P0 本轮功能基本实现/可用**（默认 Follow 相机、`E` 交互、`M` 海图、`Esc` 分层、`C` 过渡切 Orbit 等）。
 - 同步文档状态：`README.md` 文首（最后更新 18:51）、§1 P0 行与 §7 已知限制标「已实机复测」；`STATUS.md` 最后更新行、三·三 P0 行、五-1e/1f 改写。
 - 遗留不变（按计划）：`WorldRuntime` 未接、真实 `NavState` 字段空（P1）；`hero` 实例被 `Props::Place()` 清空（P1.5 H-04）；**下一步 P0.5 漫游镜头（V-38~V-42）未开工**。
+
+### [C] P0.5 漫游镜头（V-38~V-42）实现（2026-12-27 19:25）
+
+**目标**：按 `ROADMAP_V2.md` P0.5 —— `Tab` 开关「漫游镜头」，开启后全部按键归 Orbit 自由相机，关闭回到游玩键位；`C` 切相机彻底移除；`Esc` 三层；`R` 游玩回存档点 / 漫游复位相机；HUD 只留徽标 + 操作行。
+
+**改动**：
+- `GameInput.h/.cpp`（V-38）：`Poll(raw, mapOpen, roam)`；`kRoamToggleVk = 0x09`（Tab，集中常量）；roam 态只输出 `roamTogglePressed / backPressed`，游玩动作全零（`M`/`E`/`R` 存档都不输出）；`GameActions` 删 `toggleCameraPressed`、加 `roamTogglePressed`；交互键保持 `E`。
+- `GameSession.h/.cpp`（V-38）：`m_roam` / `RoamMode()` / `CanToggleRoam()` / `SetRoam(bool)` / `ToggleRoam()`；`CanToggleRoam = !m_mapOpen && OnFoot|Sailing`（Transition 拒绝；P2 开场/结算运镜并入此判定）；`Update` 先处理 Tab（仅 `CanToggleRoam` 时翻转），roam 态只推进 `m_nav.timeSeconds`（世界演出继续）并 `return false`，冻结角色/船/交互/海图；进入时 `m_player.Stop()` + `m_boat.Stop()` 清速度；`ResetToSavePoint` 清 `m_roam`；`Init` 清 `m_roam`。日志 `[P0.5] 进入/退出漫游镜头`、`[P0.5] 漫游镜头忽略`。
+- `PlayerController.h` / `BoatController.h`：新增 `Stop()`（清速度/舵角；位置朝向不变）。
+- `Camera.h/.cpp`（V-39）：新增 `EnterRoamFromFollow(target, followYaw, followPitch, followDist)`（从当前 Follow 支点/偏航/俯仰/视距无缝接管 Orbit，存 `m_roamHome*`，清拖拽状态）、`ResetRoamHome()`（R 复位进入机位）、`ExitRoamToFollow()`（Follow 字段漫游期间未动 → 原位恢复）；`UpdateOrbit`：`kMinDistance` 45→3 m（进入 Follow 6 m 后滚轮不跳 45），加 `Q` 降 / `E` 升（`kRoamUpRate 0.65`，y 钳制 -20~400）、`R → ResetRoamHome`（不再 `Reset()` 全景）、Shift 2.5× 保留；`Mode::Orbit` 只由漫游进入。
+- `Renderer.h/.cpp`（V-39/V-41）：Init 重置 `m_prevRoam`；`Frame` 中 `roam = m_gameSession.RoamMode()`，漫游跳过 Follow 注入、进入边沿 `EnterRoamFromFollow` / 退出边沿 `ExitRoamToFollow`（日志 `[P0.5] 相机进入漫游 Orbit…` / `相机退出漫游 → Follow`）；删除 `C` 切相机块；`C` 旧 `m_prevGameMode` 自动 Follow 保留且 roam 中不切；`--demo-ui` 下漫游冻结 `AdvanceDemo`、`UpdateInput handleMapKeys = demoUi && !roam`、演示海图打开时强制 `SetRoam(false)`；`HandleBack()` Esc 三层（demo/真实海图 → 漫游 → 退出）；`ComposeHudData` 漫游时显示 `HudCamRoam` + `RoamBadge` + `RoamKeys`，游玩时按键行同步 `TAB 漫游镜头`、`M` 行去 `C`。
+- `NavOverlay.h/.cpp`（V-40）：`Build(state, events, count, bool roam = false)`；roam 时清空 `m_banners` / `m_promptAlpha` / 拖动状态并跳过 `QueueEvents` / `SyncMapTextures`，只画面板 `BuildRoam`（顶部居中金边「漫游镜头」徽标 + 一行操作行，窄屏按 `W-96s` 等比缩字不溢出）。`SetTopInsetPx` 仍生效（F1 展开时让位）。
+- `UiText.h`（V-40/V-42）：`HudKeyCam` 加 `TAB 漫游镜头`；`HudKeyMisc` 去 `C`、`ESC 关闭海图或退出`；新增 `RoamBadge`「漫游镜头」、`RoamKeys`、`HudCamRoam`（位置 x/y/z + 偏航/俯仰/距离）。
+- 文档（V-42）：`README.md`（文首 19:25、§1 路线 A / P0 / P0.5 行、§3 启动说明、§4 游玩表 + 漫游键位表、§7 已知限制）；`STATUS.md`（最后更新、一句话现状、按键表、demo 表、新增三·四 P0.5 进度表、四表 P0.5 行、五-1g/2）；`DEMO_SCRIPT.md`（最后更新、启动口径、新增 §3.1 漫游镜头验收表、异常处理两行）；本文件。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、0 warning。
+- 启动冒烟（bin 复制到 `%LOCALAPPDATA%\si_p05_test2` 运行）：进程标题 `StylizedIsland - Wind Isle (M5)`、Responding=True；日志「启动开关注入：…（默认相机 Follow；TAB 漫游镜头）」「中文点阵就绪: 201 个汉字 × 3 档」（201 ≤ 468，新增「漫 游 镜 头 降 升 旋 转 复 位 返 还…」未超图集）。沙箱不能模拟按键，**Tab 进出 / 相机手感 / HUD 观感 / Esc 三层 / F9 待用户实机确认**（清单见 `DEMO_SCRIPT.md` §3.1）。
+
+**遗留（按计划）**：`WorldRuntime` 未接、`NavState` 真实字段空（P1）；`hero` 实例被 `Props::Place()` 清空（P1.5 H-04）；开场 / 结算运镜与结算面板落地时把其状态并入 `CanToggleRoam()`；退出漫游的 0.2~0.25 s 平滑回位未做（可选打磨）。

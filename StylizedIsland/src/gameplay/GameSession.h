@@ -65,6 +65,13 @@ public:
     bool MapOpen() const { return m_mapOpen; }
     void SetMapOpen(bool v) { m_mapOpen = v; }
 
+    // P0.5：漫游镜头（Tab 开关）——开启后冻结玩法、所有按键归自由相机（Orbit）；
+    // 海图打开 / 上下船过渡中不允许进入（CanToggleRoam）
+    bool RoamMode() const { return m_roam; }
+    bool CanToggleRoam() const;
+    void SetRoam(bool on);
+    void ToggleRoam();
+
     // A-07：上下船过渡进度（Transition 模式下 0→1；其他模式恒为 1，供相机插值）
     float TransitionT() const {
         return (m_mode == GameMode::Transition) ? (1.0f - m_transTimer / kTransitionDuration) : 1.0f;
@@ -97,6 +104,7 @@ private:
     PlayerController m_player{};
     BoatController m_boat{};
     bool m_mapOpen = false;
+    bool m_roam = false;   // P0.5：漫游镜头（冻结玩法，相机 Orbit 自由机位）
 
     // A-07：上下船过渡（0.7 s，过渡期冻结操控，相机在角色/船目标点间插值）
     static constexpr float kTransitionDuration = 0.7f;

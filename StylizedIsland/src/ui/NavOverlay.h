@@ -47,7 +47,8 @@ public:
     void UpdateInput(const Input& input, NavState& state, float dt, bool handleMapKeys = true);
 
     // 把 NavState（+ 本帧世界事件）排版成顶点；需要时把海图 / 迷雾数据上传到 GPU 纹理
-    void Build(const NavState& state, const WorldEvent* events, uint32_t eventCount);
+    // P0.5：roam = true（漫游镜头）时隐藏罗盘 / 提示 / 目标箭头 / 横幅 / 海图，只画顶部「漫游镜头」徽标 + 操作行
+    void Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam = false);
 
     // 绘制到当前绑定的 RTV（HUD Pass 末尾，色调映射之后）
     void Render(ID3D12GraphicsCommandList* list, UploadArena& arena, DescriptorHeap& srvHeap, uint32_t screenW,
@@ -107,6 +108,7 @@ private:
     void BuildPrompt(const NavState& state, float W, float H, float s);
     void BuildBanners(const NavState& state, float W, float H, float s);
     void BuildMap(const NavState& state, float W, float H, float s);
+    void BuildRoam(float W, float H, float s);   // P0.5：漫游镜头徽标 + 操作行
 
     // ── 假数据源 ──
     void DemoInit();

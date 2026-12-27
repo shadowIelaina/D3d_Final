@@ -1,6 +1,6 @@
 #pragma once
-// 相机：默认斜俯视 45° 全景（Orbit）；支持键盘环绕平移、鼠标拖拽旋转、滚轮推拉。
-// A-03 新增 Follow 模式：跟随一个动态目标点（假位姿/后续角色/船），RMB 环绕、滚轮推拉、松手 1.2 s 回正。
+// 相机：默认 Follow 跟拍（P0 V-03）；P0.5 漫游镜头（Tab）切到 Orbit 自由相机：
+// 支持键盘平移/升降、鼠标拖拽旋转、滚轮推拉、R 回进入机位。
 // 约定 LH（左手坐标系），矩阵行主序，与 HLSL 的 row_major + mul(v, M) 一致。
 #include <DirectXMath.h>
 
@@ -10,7 +10,7 @@ class Input;
 
 class Camera {
 public:
-    enum class Mode : uint8_t { Orbit = 0, Follow = 1 };
+    enum class Mode : uint8_t { Orbit = 0, Follow = 1 };   // Orbit 只在漫游镜头中启用（P0.5）
 
     void Reset();
 
@@ -38,6 +38,15 @@ public:
     void SnapFollowBehind(float headingYaw, bool boating);
     void SetMode(Mode mode);
     Mode GetMode() const { return m_mode; }
+
+    // ── P0.5 漫游镜头（Tab）：从当前 Follow 机位无缝接管 Orbit，退出原位恢复 Follow ──
+    // target = 角色胸口 (pp.y+1.6) 或船中心 (bp.y+1.0)；followYaw/Pitch/Dist 取自当前 Follow 状态
+    void EnterRoamFromFollow(const DirectX::XMFLOAT3& target, float followYaw, float followPitch,
+                             float followDist);
+    // 漫游中 R：回到进入漫游时的机位（不涉及存档点）
+    void ResetRoamHome();
+    // 退出漫游：回到进入前的 Follow 状态（m_follow* 未被 UpdateOrbit 改动 → 原位恢复，无跳镜）
+    void ExitRoamToFollow();
 
     DirectX::XMMATRIX View() const;
     DirectX::XMMATRIX Proj() const;          // 含 TAA 亚像素抖动
@@ -94,6 +103,12 @@ private:
     bool m_wasRMBHeld = false;
     float m_headingYaw = 0.0f;      // 目标朝向 yaw（角色/船），回正目标
     bool m_boating = false;         // 航行模式标志（拉远 + 高俯视）
+
+    // ── P0.5 漫游镜头状态（R 复位到进入时的机位） ──
+    DirectX::XMFLOAT3 m_roamHomeTarget{0.0f, 0.0f, 0.0f};
+    float m_roamHomeYaw = 0.0f;
+    float m_roamHomePitch = 0.0f;
+    float m_roamHomeDistance = 0.0f;
 };
 
 }  // namespace si

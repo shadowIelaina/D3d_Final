@@ -6,8 +6,18 @@
 
 namespace si {
 
-GameActions GameInput::Poll(const Input& raw, bool mapOpen) const {
+GameActions GameInput::Poll(const Input& raw, bool mapOpen, bool roam) const {
     GameActions a;
+
+    // P0.5：Tab 开关在两种状态下都要能读到（能否切换由 GameSession 按海图/过渡态判定）
+    a.roamTogglePressed = raw.WasPressed(kRoamToggleVk);
+    a.backPressed = raw.WasPressed(VK_ESCAPE);
+
+    // ── 漫游镜头：所有游玩键位失效（E 升降 / WASD 平移 / 拖拽 / 滚轮 / R 复位由 Camera::UpdateOrbit 读原始输入），
+    //    这里只留 Tab（退出）与 Esc（HandleBack 分层）；M / E / R 存档都不输出 ──
+    if (roam) {
+        return a;
+    }
 
     // ── 移动轴（WASD；海图打开时冻结操控，不输出） ──
     if (!mapOpen) {
@@ -24,14 +34,12 @@ GameActions GameInput::Poll(const Input& raw, bool mapOpen) const {
         a.zoom = raw.Wheel();
 
         a.sprint = raw.IsDown(VK_SHIFT) != 0;
-        a.interactPressed = raw.WasPressed('E');      // P0 V-04：统一交互键 E（与 [E] 文案/契约一致；Orbit 的 Q/E 升降已移除）
-        a.toggleCameraPressed = raw.WasPressed('C');
-        a.resetPressed = raw.WasPressed('R');
+        a.interactPressed = raw.WasPressed('E');   // P0 V-04：统一交互键 E（与 [E] 文案/契约一致）
+        a.resetPressed = raw.WasPressed('R');      // 回最近存档点（漫游态不输出）
     }
 
-    // 海图开关与退出：任何时候都响应（C 的 NavOverlay 也要用）
+    // 海图开关：任何时候都响应（C 的 NavOverlay 演示源也要用；海图打开时 Tab 由 GameSession 忽略）
     a.toggleMapPressed = raw.WasPressed('M');
-    a.backPressed = raw.WasPressed(VK_ESCAPE);
     return a;
 }
 

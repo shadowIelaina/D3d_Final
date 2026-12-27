@@ -33,6 +33,14 @@ public:
     // A-07：把船摆到指定点（数据驱动出生点：第一个足深水域），朝向岛心
     void PlaceAt(float x, float z, const Terrain& terrain);
 
+    // P0.5：进入漫游镜头时清速度/舵角（不滑行；位置/朝向不变）
+    void Stop() {
+        m_speed = 0.0f;
+        m_rudder = 0.0f;
+        m_pose.speed = 0.0f;
+        m_pose.rudder = 0.0f;
+    }
+
     // 每帧调用：消费 GameActions，更新 BoatPose（输出给 GameSession/NavState/相机）
     void Update(float deltaSeconds, const GameActions& actions, const Terrain& terrain);
 

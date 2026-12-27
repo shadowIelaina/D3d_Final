@@ -12,8 +12,10 @@ namespace {
 constexpr int kVkShift = 0x10;       // VK_SHIFT（不引入 windows.h）
 constexpr float kMinPitch = 0.06f;   // 贴近水平
 constexpr float kMaxPitch = 1.50f;   // 近乎垂直俯视
-constexpr float kMinDistance = 45.0f;
+// P0.5：Orbit 现在只在漫游镜头启用——下限放到 3 m（从 Follow 的 6 m 机位进入后一滚轮不会跳到 45 m）
+constexpr float kMinDistance = 3.0f;
 constexpr float kMaxDistance = 1400.0f;
+constexpr float kRoamUpRate = 0.65f; // 漫游 Q/E 升降速度相对水平平移的比例
 constexpr float kFollowReturnDelay = 1.2f;  // 松手 1.2 s 后回正到目标朝向
 constexpr float kFollowMinDistance = 3.0f;
 constexpr float kFollowMaxDistance = 20.0f;
@@ -60,6 +62,44 @@ void Camera::SetMode(Mode mode) {
         m_returnTimer = kFollowReturnDelay;  // 不立即回正
         m_wasRMBHeld = false;
     }
+}
+
+// ── P0.5 漫游镜头：从当前 Follow 机位无缝接管 Orbit（支点/偏航/俯仰/视距全部沿用，不跳镜） ──
+void Camera::EnterRoamFromFollow(const XMFLOAT3& target, float followYaw, float followPitch, float followDist) {
+    m_mode = Mode::Orbit;
+    m_target = target;
+    m_yaw = followYaw;
+    m_pitch = std::clamp(followPitch, kMinPitch, kMaxPitch);
+    m_distance = std::clamp(followDist, kMinDistance, kMaxDistance);
+    m_followTarget = target;
+    // 进入机位存为 R 复位基准
+    m_roamHomeTarget = m_target;
+    m_roamHomeYaw = m_yaw;
+    m_roamHomePitch = m_pitch;
+    m_roamHomeDistance = m_distance;
+    // 拖动中切换（Tab）时清掉拖拽状态，避免沿用上次鼠标坐标甩镜头
+    m_dragging = false;
+    m_lastMouseX = 0.0f;
+    m_lastMouseY = 0.0f;
+    m_wasRMBHeld = false;
+}
+
+void Camera::ResetRoamHome() {
+    m_target = m_roamHomeTarget;
+    m_yaw = m_roamHomeYaw;
+    m_pitch = m_roamHomePitch;
+    m_distance = m_roamHomeDistance;
+    m_dragging = false;
+}
+
+void Camera::ExitRoamToFollow() {
+    if (m_mode != Mode::Orbit) return;
+    m_mode = Mode::Follow;
+    // m_followYaw / m_followPitch / m_followDistance / m_followTarget 在漫游期间未被 UpdateOrbit 改动
+    // → 下一帧 UpdateFollow 原位恢复进入前的跟拍机位（玩家位置/朝向未变，不跳镜）
+    m_returnTimer = kFollowReturnDelay;
+    m_wasRMBHeld = false;
+    m_dragging = false;
 }
 
 XMFLOAT3 Camera::EyePosition() const {
@@ -112,7 +152,7 @@ void Camera::UpdateOrbit(const Input& input, float deltaSeconds) {
         m_distance = std::clamp(m_distance * std::exp(-wheel * 0.13f), kMinDistance, kMaxDistance);
     }
 
-    // ── WASD / QE 平移（速度随视距缩放，远景也能快速移动） ──
+    // ── WASD 平移 + P0.5 漫游 Q/E 升降（速度随视距缩放，远景也能快速移动） ──
     float speed = 30.0f + m_distance * 0.55f;
     if (input.IsDown(kVkShift)) speed *= 2.5f;
     const float step = speed * deltaSeconds;
@@ -127,9 +167,13 @@ void Camera::UpdateOrbit(const Input& input, float deltaSeconds) {
     if (input.IsDown('S')) { m_target.x -= fx * step; m_target.z -= fz * step; }
     if (input.IsDown('A')) { m_target.x -= fz * step; m_target.z += fx * step; }
     if (input.IsDown('D')) { m_target.x += fz * step; m_target.z -= fx * step; }
-    // P0 V-04：Q/E 不再做 Orbit 升降（E 归交互键）；漫游镜头的 Q/E 升降见 P0.5
+    // P0.5：Q 降 / E 升（只属于漫游镜头；游玩态 E 是交互键，由 Play 模式分流）
+    if (input.IsDown('E')) m_target.y += step * kRoamUpRate;
+    if (input.IsDown('Q')) m_target.y -= step * kRoamUpRate;
+    m_target.y = std::clamp(m_target.y, -20.0f, 400.0f);
 
-    if (input.WasPressed('R')) Reset();
+    // P0.5：漫游中 R = 相机复位到进入漫游时的机位（不再回存档点 / 不再回默认全景）
+    if (input.WasPressed('R')) ResetRoamHome();
 }
 
 void Camera::UpdateFollow(const Input& input, float deltaSeconds) {

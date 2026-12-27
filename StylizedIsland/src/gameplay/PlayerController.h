@@ -19,6 +19,9 @@ public:
     // A-07：传送（R 回存档点/下船放置/切岛），y = 地形高度，保持朝向
     void TeleportTo(float x, float z, const Terrain& terrain);
 
+    // P0.5：进入漫游镜头时清速度（丢弃移动输入，不滑行；位置/朝向不变）
+    void Stop() { m_pose.speed = 0.0f; }
+
     // 每帧调用：消费 GameActions，更新 PlayerPose（输出给 GameSession/NavState/相机）
     void Update(float deltaSeconds, const GameActions& actions, const Terrain& terrain);
 

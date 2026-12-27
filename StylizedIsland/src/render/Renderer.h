@@ -72,7 +72,7 @@ public:
     // 每帧调用
     void Frame(const FrameContext& ctx);
 
-    // M8+ 启动开关注入（A-01；默认仍走 Orbit，画面与 M7 一致）
+    // M8+ 启动开关注入（A-01；真实玩法默认 Follow 相机，漫游镜头 Tab 进 Orbit）
     void SetLaunchConfig(const GameLaunchConfig& cfg) { m_launch = cfg; }
 
     // 设备丢失：重建全部 GPU 侧对象（CPU 侧地形数据 / 着色器编译器保留）
@@ -112,7 +112,7 @@ public:
         if (on) m_hudVisible = false;
     }
     bool DemoUi() const { return m_demoUi; }
-    // Esc 分层返回：海图打开时先关图并返回 true（不退出游戏）；否则返回 false（主循环退出）
+    // Esc 分层返回（P0.5 三层）：海图打开 → 先关图；否则在漫游镜头 → 先退漫游；否则返回 false（主循环退出）
     // [A 接线点] main.cpp 里：if (input.WasPressed(VK_ESCAPE) && !renderer.HandleBack()) window.RequestQuit();
     bool HandleBack();
 
@@ -221,6 +221,7 @@ private:
     // 玩法状态机（A-01；A-04/A-05/A-07 已接角色/船/上下船）
     GameSession m_gameSession;
     GameMode m_prevGameMode = GameMode::OnFoot;   // P0 V-06：原 static 局部，改成员避免跨 Renderer 实例残留
+    bool m_prevRoam = false;                     // P0.5：上一帧是否漫游（检测进出边沿，避免每帧重入相机）
 
     // CPU 侧对象（设备丢失后仍可复用）
     ShaderCompiler m_compiler;

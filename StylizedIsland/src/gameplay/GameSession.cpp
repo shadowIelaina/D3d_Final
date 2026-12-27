@@ -11,6 +11,7 @@ namespace si {
 void GameSession::Init(const Terrain& terrain) {
     m_mode = GameMode::OnFoot;
     m_mapOpen = false;
+    m_roam = false;
     // 默认导航状态：首岛、无提示、无海图（C 画占位）
     m_nav = NavState{};
     m_nav.activeIsland = m_activeIsland;
@@ -64,8 +65,22 @@ void GameSession::Init(const Terrain& terrain) {
 }
 
 bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
-    // 1) 动作映射（mapOpen 状态在本轮内还是上一帧的值，先翻译再翻状态）
-    m_actions = m_input.Poll(rawInput, m_mapOpen);
+    // 1) 动作映射（mapOpen / roam 状态在本轮内还是上一帧的值，先翻译再翻状态）
+    //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零
+    m_actions = m_input.Poll(rawInput, m_mapOpen, m_roam);
+
+    // 1.5) P0.5 漫游镜头：Tab 开关（海图打开 / 上下船过渡中忽略；后续开场·结算运镜同由 CanToggleRoam 拦）
+    if (m_actions.roamTogglePressed && CanToggleRoam()) {
+        SetRoam(!m_roam);
+    }
+
+    // 1.6) 漫游态：冻结玩法（角色/船/交互/R 存档/海图/M 全部不处理，不滑行），
+    //      只推进世界时钟（水波 / 风摆 / 云 / 罗盘横幅队列照常走）；相机由 Renderer 以 Orbit 自由驱动
+    if (m_roam) {
+        m_nav.timeSeconds += deltaSeconds;
+        m_nav.mapOpen = false;
+        return false;
+    }
 
     // 2) mapOpen 状态机（P0 V-01：开关由这里统一管；Esc 的「先关图再退出」由
     //    Renderer::HandleBack → SetMapOpen(false) 在 main 主循环先处理，这里不再管 Esc）
@@ -168,15 +183,44 @@ void GameSession::BeginTransition(GameMode to) {
 void GameSession::ResetToSavePoint(const Terrain& terrain) {
     m_player.TeleportTo(m_saveX, m_saveZ, terrain);
     m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
-    // 强制归位：模式/过渡/海图全清（重置场景 = 回到刚开局状态）
+    // 强制归位：模式/过渡/海图/漫游全清（重置场景 = 回到刚开局状态）
     m_mode = GameMode::OnFoot;
     m_transTo = GameMode::OnFoot;
     m_transTimer = 0.0f;
     m_mapOpen = false;
+    m_roam = false;
     m_teleported = true;
     m_sceneReset = true;
     LogInfo("[A-07] R 重置场景：角色 (%.0f, %.0f) 船 (%.0f, %.0f) mode=OnFoot",
             m_saveX, m_saveZ, m_boatSpawnX, m_boatSpawnZ);
 }
+
+// ── P0.5：漫游镜头状态（Tab 开关；玩法冻结，相机由 Renderer → Camera::EnterRoamFromFollow 接管） ──
+bool GameSession::CanToggleRoam() const {
+    return !m_mapOpen && (m_mode == GameMode::OnFoot || m_mode == GameMode::Sailing);
+}
+
+void GameSession::SetRoam(bool on) {
+    if (m_roam == on) return;
+    if (on && !CanToggleRoam()) {
+        LogInfo("[P0.5] 漫游镜头忽略：当前不可进入（mapOpen=%d mode=%d）", m_mapOpen ? 1 : 0,
+                static_cast<int>(m_mode));
+        return;
+    }
+    m_roam = on;
+    if (on) {
+        // 进入即清角色/船速度，丢弃当前移动输入（不滑行）；位置 / 朝向 / 存档点 / 阶段进度不变
+        m_player.Stop();
+        m_boat.Stop();
+        const PlayerPose& pp = m_player.Pose();
+        const BoatPose& bp = m_boat.Pose();
+        LogInfo("[P0.5] 进入漫游镜头：冻结玩法 mode=%d 角色(%.1f, %.1f) 船(%.1f, %.1f)",
+                static_cast<int>(m_mode), pp.x, pp.z, bp.x, bp.z);
+    } else {
+        LogInfo("[P0.5] 退出漫游镜头：回到游玩（Follow 相机，位置/朝向/进度不变）");
+    }
+}
+
+void GameSession::ToggleRoam() { SetRoam(!m_roam); }
 
 }  // namespace si

@@ -5,7 +5,7 @@
 
 > **维护要求**：任何提交 / 合并（代码、着色器、资产、计划、文档）都必须同步更新根目录 **`README.md` §1「当前状态」表 + 文首「最后更新」行**，并在本文件与 `docs/WORKLOG.md` 留下记录；提 PR 按 `COLLABORATION.md` §7 自检清单逐条勾选，状态没同步不合入。
 
-最后更新：2026-12-27 18:51（**P0 止血（V-01~V-06）已完成，启动器修复后经用户实机复测确认**：根 `一键启动StylizedIsland.bat` 可正常启动，本轮功能基本可用；**路线 A（PR #4，`GameSession/GameInput/PlayerController/BoatController/Follow 相机`）、路线 B（PR #3，`WorldRuntime/MapBaker/Interactable/island_*.ini`）、路线 C（PR #1，`NavOverlay/UiText/BitmapFont/Audio`）已全部合入 `main`**：叠层常驻 + 真实 `GameSession::Nav()` 数据源、`mapOpen` 单一状态机、根启动器默认真实模式 + 默认 Follow 相机、交互键统一 `E`、启动开关注入 `GameSession`、`MapBaker` warning 清零 + `tools/` 清理。**未联调**：`WorldRuntime` 未接入运行时、`NavState` 的 `viewYaw/prompt/objective/map` 仍空、`hero` 实例被 `Props::Place()` 清空待修；**下一步 P0.5 漫游镜头（`Tab`，V-38~V-42）未开工**。详见下文与 `docs/ROADMAP_V2.md`）
+最后更新：2026-12-27 19:25（**P0.5 漫游镜头（V-38~V-42）代码已完成**：`Tab` 开关 Orbit 自由相机（WASD/Shift 平移、Q 降 E 升、拖拽旋转、滚轮推拉、R 复位）、漫游冻结玩法但世界演出继续、HUD 隐藏罗盘/提示/箭头/横幅只显示「漫游镜头」徽标+操作行、F1 面板漫游读数、`Esc` 三层（海图→漫游→退出）、`C` 与 `toggleCameraPressed` 移除；Release 编译 0 warning、启动冒烟通过，**待实机确认**。此前：**P0 止血（V-01~V-06）已完成并经用户实机复测确认（18:51）**；**路线 A（PR #4）、路线 B（PR #3）、路线 C（PR #1）已合入 `main`**，叠层常驻 + 真实 `GameSession::Nav()` 数据源、启动器默认真实模式 + Follow 相机、交互键 `E`。**未联调**：`WorldRuntime` 未接（真实海图/交互物/事件待 P1）、`NavState` 的 `viewYaw/prompt/objective/map` 仍空、`hero` 实例被 `Props::Place()` 清空待修。详见下文与 `docs/ROADMAP_V2.md`）
 
 ---
 
@@ -13,7 +13,7 @@
 
 原生 **D3D12 + SM 6.x / DXC** 从零手写的程序化海岛 Demo，画风 = 二次元风格化（原神式 Cel 色阶 + 收敛高光）融合 **《风之杖 HD》**（卡通动态海水 + 圆润夸张道具比例）。**渲染里程碑 M0 ~ M5b 全部完成并实机确认**（HDR + SSAO + Bloom + ACES + TAA + 全屏深度/法线描边 + 地形细节法线 + 多尺度远海）。**M6（HUD 环境调参面板）经讨论取消并已回退**：后续按游戏做，场景固定、太阳/天空/雾/风/水参数写死，不做运行时环境调参；动态天气留到后续再议。**M7 性能收口代码与文档已完成**（`docs/PERFORMANCE.md`、HUD `VRAM` 读数、`F9` 设备丢失重建演练），待实机演练确认。
 
-**路线 A / B / C 已全部交付并合入 `main`**（A = 角色/相机/驾船，B = 世界数据/地图烘焙/交互物，C = 罗盘/海图 UI/音效占位），**合并后的 P0 止血（V-01~V-06）已完成**：默认真实玩法 + Follow 相机、交互键统一 `E`、导航叠层常驻并读 `GameSession::Nav()`、`mapOpen` 单一状态机。**但两条桥尚未真正接通**：`WorldRuntime` 未接入 `Renderer`（`m_world = null`），真实导航字段（`viewYaw/prompt/objective/map`）仍空 → 下一步 **P0.5 漫游镜头（`Tab`）**，随后 **P1 世界运行时接线（V-07~V-11）**，详见 `ROADMAP_V2.md`。
+**路线 A / B / C 已全部交付并合入 `main`**（A = 角色/相机/驾船，B = 世界数据/地图烘焙/交互物，C = 罗盘/海图 UI/音效占位），**P0 止血（V-01~V-06）已完成并实机复测确认**：默认真实玩法 + Follow 相机、交互键统一 `E`、导航叠层常驻并读 `GameSession::Nav()`、`mapOpen` 单一状态机。**P0.5 漫游镜头（V-38~V-42）代码已完成**（`Tab` 进出 Orbit 自由相机、`C` 切相机移除、`Esc` 三层、漫游 HUD 徽标/操作行与 F1 读数，待实机确认）。**但两条桥尚未真正接通**：`WorldRuntime` 未接入 `Renderer`（`m_world = null`），真实导航字段（`viewYaw/prompt/objective/map`）仍空 → 下一步 **P1 世界运行时接线（V-07~V-11）**，详见 `ROADMAP_V2.md`。
 
 ## 二、怎么跑
 
@@ -35,13 +35,13 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
 | WASD / Shift | 角色移动 / 冲刺（Sailing 时为船的推进与转向） |
 | 右键拖动 / 滚轮 | 相机环视 / 推拉（默认 Follow 跟拍角色/船；开图时冻结） |
 | **E** | **交互**：上船 / 下船（P0 V-04 统一；P1 起接点灯 / 击碎 / 推动） |
-| R | 回存档点 / 重置场景（Follow 下相机直接复位到角色身后） |
-| M | 开 / 关实时海图（开图冻结操控与相机；图内：滚轮缩放 0.5~3× / 左键放钉或拖动 / 右键删钉 / 方向键平移） |
-| C | **过渡期临时**：Orbit↔Follow 切换（P0.5 漫游镜头 `Tab` 落地后移除） |
+| R | 游玩态：回存档点 / 重置场景（Follow 下相机直接复位到角色身后）；**漫游态**：相机复位到进入漫游时的机位（不重置存档） |
+| M | 开 / 关实时海图（开图冻结操控与相机；图内：滚轮缩放 0.5~3× / 左键放钉或拖动 / 右键删钉 / 方向键平移；漫游态忽略） |
+| **TAB** | **进入 / 退出漫游镜头**（Orbit 自由相机：`WASD` 平移 / `Shift` 加速 / `Q` 降 `E` 升 / 左键或右键拖拽旋转 / 滚轮推拉 / `R` 相机复位 / `TAB` 或 `ESC` 返回；隐藏罗盘/提示/箭头/横幅；海图打开 / 上下船过渡中忽略） |
 | F1 / V | 显隐调试面板（`--demo-ui` 下默认收起；展开时罗盘/横幅自动下移让位） / 垂直同步 |
 | **O / B / N / T** | **描边 / Bloom / SSAO / TAA 开关（对比用）** |
 | F9 | 设备丢失恢复演练：重建全部 GPU 资源（调试用，不显示在 HUD） |
-| ESC | 分层：海图打开时先关图，再按才退出（`Renderer::HandleBack`） |
+| ESC | 三层：先关海图（若开）→ 再退漫游镜头（若在漫游）→ 最后退出（`Renderer::HandleBack`） |
 
 > 太阳/时段/雾/风/水等环境参数在代码里固定（`Renderer::RecomputeSun` 与各着色器常量），运行时没有调参入口；HUD 只显示性能数据（含 `VRAM … MB` 显存读数）+ 相机操作与上述开关提示。启动参数 `--test-device-lost` 会在运行中自动重建 GPU 资源 3 次（演练用）。
 
@@ -62,7 +62,8 @@ bin\StylizedIsland.exe --demo-ui       # 绕过脚本直接启动假数据演示
 | 左键（图内） | 原地点击 = 放图钉（上限 8）；按住拖动 = 平移海图 |
 | 右键（图内） | 删除光标 26 px 内最近的图钉（开图期间右键不再触发相机鼠标捕获） |
 | 方向键（图内） | 平移海图 |
-| ESC | 海图打开时先关图；关图后再按退出 |
+| ESC | 三层：海图打开时先关图 → 漫游中退漫游 → 再按退出 |
+| TAB | 进入 / 退出漫游镜头（`--demo-ui` 演示层在漫游中隐藏、假时钟冻结；M 演示海图打开时忽略） |
 | F1 | 展开 / 收起左上角调试面板（**默认收起**；叠层始终显示，面板展开时罗盘/横幅自动让到面板下方） |
 
 > `--demo-ui` 启动后左上角调试面板默认收起，画面为正常游戏状态（界面全中文）：**罗盘带贴屏幕顶部居中（top = 20·s）**，带下 `航向 xxx 西` 行、目标菱形 + `目标 xx 米` 标签、事件横幅在罗盘下方居中、`[E] 上船/点灯/…` 提示在屏中下，调试面板多一行「导航 : 演示界面」。演示假数据：假岛半径 192 m / 地图 504 m、玩家绕岛心 68 m 圆环行走并揭示迷雾（半径 104 m）、6 个地标（1 个已发现）、假船/假目标、5 段 `[E]` 提示轮换、48 s 一轮 7 条事件横幅。真实模式（默认）下叠层布局相同，但数据来自 `GameSession`（当前仅位姿/`onBoat`/`mapOpen`），没有「导航 : 演示界面」行。
@@ -115,7 +116,17 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | V-05 | 启动开关注入：`Renderer::Init` 在 `GameSession::Init` 前调 `SetDemoNav/SetDemoUi/SetActiveIsland/SetStyleIndex/SetStartOnBoat`；`--start=boat` 在 `GameSession::Init` 把角色/船放到船位并切 `Sailing` 模式；日志打印 `mode` | ✅ 编译通过，待实机（`--island/--style` 仅记录，多岛加载待 P1） |
 | V-06 | `MapBaker.cpp` 宽字符→窄日志路径改 `NarrowLogPath()` 消 `C4244`；`GameSession` 拒绝提示节流 `static s_rejectCooldown` → 成员 `m_rejectCooldown`；`Renderer` 的 `static s_prevMode` → 成员 `m_prevGameMode`；`tools/` 删除合并残留脚本/快照与 `__pycache__`，`tools/python/` 移出跟踪并加入 `.gitignore`（本机保留），旧 `.bat` 删除 | ✅ Release 编译 0 warning |
 
-> 下一步 **P0.5 漫游镜头（V-38~V-42，未开工）**：`Tab` 进入漫游（全部按键变 Orbit 自由相机、冻结玩法但世界演出继续、隐藏罗盘/提示/横幅）、Esc 三层（海图→漫游→退出）、`C` 与 `toggleCameraPressed` 移除；详见 `docs/ROADMAP_V2.md` P0.5。
+## 三·四、P0.5 漫游镜头进度（2026-12-27 19:25，`ROADMAP_V2.md` V-38~V-42）
+
+| 项 | 改动 | 状态 |
+|---|---|---|
+| V-38 | 模式与输入分流：`GameSession` 加 `m_roam` / `RoamMode()` / `CanToggleRoam()` / `SetRoam(bool)` / `ToggleRoam()`（`Init`/`ResetToSavePoint` 清零；进入时 `PlayerController::Stop()` + `BoatController::Stop()` 清速度不滑行）；`GameInput::Poll(raw, mapOpen, roam)`（roam 态只输出 `roamTogglePressed`/`backPressed`，游玩动作全零）；`GameActions` 删 `toggleCameraPressed`、加 `roamTogglePressed`；`kRoamToggleVk = 0x09`（Tab）集中常量；交互键保持 `E` | ✅ 编译通过，待实机（Tab 进出 / 漫游键位只动相机 / 角色船计时不动） |
+| V-39 | 相机接管：`Camera::EnterRoamFromFollow(target, followYaw, followPitch, followDist)`（沿用当前 Follow 支点/偏航/俯仰/视距，`kMinDistance` 45→3 m 避免进入后一滚轮跳 45 m）、`ResetRoamHome()`（R 回进入机位）、`ExitRoamToFollow()`（`m_follow*` 漫游期间不动 → 原位恢复不跳镜）；`UpdateOrbit` 加 `Q` 降 / `E` 升、`R→ResetRoamHome`、Shift 2.5×；`Renderer` 漫游时跳过 Follow 注入、移除 `C` 切相机、`R` 存档由 `GameSession` 分流（漫游态不触发） | ✅ 编译通过，待实机（无跳镜 / 漫游 R 不回存档 / 退出立即可控） |
+| V-40 | HUD：`UiText` 加 `RoamBadge`（漫游镜头）/ `RoamKeys`（操作行）/ `HudCamRoam`（F1 面板：漫游 + 相机位置 x/y/z + 偏航/俯仰/距离）；`NavOverlay::Build(..., bool roam)` 漫游时清横幅/提示、跳过罗盘/箭头/提示/海图，只画顶部徽标 + 操作行（窄屏按屏宽等比缩字不溢出）；`Renderer::ComposeHudData` 漫游时面板显示漫游读数与漫游操作行，游玩态按键行同步 `TAB 漫游镜头` | ✅ 编译通过，中文点阵 201 字 ≤ 468（`island.log` 实测），待实机核对 720p/1080p/1440p 观感 |
+| V-41 | 边界：`CanToggleRoam()` = 非海图打开且 `OnFoot/Sailing`（Transition 拒绝；后续开场/结算运镜与结算面板在 P2 并入此判定）；`Renderer::HandleBack()` Esc 三层（demo 海图 → 真实海图 → 漫游 → 退出）；`--demo-ui` 下假海图打开 / 漫游中忽略 M、demo 假时钟冻结；拖动状态在进入时（`m_dragging=false`）与漫游 Build（清 `m_pressValid/m_dragging`）重置；相机状态为 CPU 侧，F9 重建后保持 | ✅ 编译通过；启动冒烟（进程响应、日志正常）；**边界清单待实机手测** |
+| V-42 | 文档按键同步：`README.md`（文首 / §1 / §3 / §4 游玩+漫游键位表 / §7）、`STATUS.md`（本篇）、`DEMO_SCRIPT.md`（补漫游镜头用法）、`WORKLOG.md`；HUD `UiText::HudKeyCam/HudKeyMisc` 与 `C` 移除一致；`C` 切换文案已从源码注释/文档清理 | ✅ |
+
+> 实现取舍：漫游相机的键位（WASD/Shift/QE/拖拽/滚轮/R）由 `Camera::UpdateOrbit` 直接读原始 `Input`（与 Follow 的右键/滚轮读法一致）；`GameActions` 只新增 `roamTogglePressed`，不重复搬运相机轴。进入 / 退出为瞬时切换（`EnterRoamFromFollow` 与 `Follow` 状态完全对齐、退出原位恢复，无跳镜；0.2~0.25 s 平滑回位打磨未做）。**下一步 P1 世界运行时接线（V-07~V-11）**，详见 `docs/ROADMAP_V2.md` P1。
 
 ## 四、未完成（渲染/性能线 M0~M7 已收口；玩法三条路线已合入，以下按 `ROADMAP_V2.md` 排期）
 
@@ -126,7 +137,7 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 | 路线 B（M10 数据/M11 多岛） | `WorldRuntime/MapBaker/Interactable/island_01·02.ini/StylePack/QuerySurface`、`--dump-world --verify-route` | ✅ 已合入 `main`（PR #3）；**`WorldRuntime` 未接入运行时（`m_world = null`）** |
 | 路线 C（M12 导航与界面） | 罗盘 / `[E]` 提示 / 横幅 / 屏外箭头 / `M` 海图 / 音效占位 / 中文点阵 | ✅ 已合入 `main`（PR #1）并实机确认（`--demo-ui`） |
 | P0 止血 | V-01~V-06（见三·三） | ✅ 已完成（2026-12-27 01:45，0 warning）+ 用户实机复测确认（18:51，启动器修复后启动正常、本轮功能基本可用） |
-| **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed` | ⬜ **下一步** |
+| **P0.5 漫游镜头** | V-38~V-42：`Tab` 开关、游玩/漫游两套互斥键位、Esc 三层、移除 `C`/`toggleCameraPressed`、漫游 HUD 徽标/操作行与 F1 读数 | ✅ 代码已完成（2026-12-27 19:25，0 warning，启动冒烟通过）；待实机确认 |
 | P1 世界运行时接线 | V-07~V-11：`WorldRuntime` 接入 `Renderer`、`NavState` 填全（`viewYaw/prompt/objective/map`）、交互物实体化、`E` 触发交互 | ⬜ 待开工（依赖 A 配合） |
 | P1.5 主角模型与动画 | KayKit Knight 离线烘焙 `hero.sihero`、`HeroAnim`、三 Pass 同源姿态、修 `Props::Place()` 清 hero 实例 bug（H-04） | ⬜ 计划完成（`PLAN_HERO.md`），未开工 |
 | P2 第一关流程 | `GameFlow` 状态机、开场运镜、石灯存档、击碎岩石、推石块、登顶结算、8 收集物、重开复位（V-19） | ⬜ 待开工 |
@@ -140,7 +151,8 @@ GPU 分项（M7 实测，ms）：SHADOW 0.29 / SKY 0.10 / TERRAIN 0.58 / PROP 0.
 1d. **M7 待实机演练**：`F9` / `--test-device-lost` 的设备重建路径只在本机编译通过，尚未实机跑过；VRAM 读数是进程本地段总量（含驱动开销），不是单资源精确值。实录后把数字回填 `docs/PERFORMANCE.md` §8。
 1e. **P0 已实机复测（2026-12-27 18:51 用户确认：启动正常、本轮功能基本可用）**：Release 编译 0 warning；默认 Follow 相机（Pitch 0.27/0.30、距离 6/15 m）、`E` 上/下船、`M` 开图（真实模式底图/提示为占位或「海图数据加载中」，属预期，P1 补）、`Esc` 先关图再退出、`C` 过渡期切 Orbit、`--start=boat` 出生在船上、HUD 新文案（`island.log`「中文点阵就绪: 197 个汉字 × 3 档」≤ 468）均已跑通。已知取舍：迷雾重传走 `Uploader`（内部 `EndAndWait` 阻塞等 GPU），海图打开/迷雾变化时可能有一次性 ~1 ms 级提交抖动；真实模式 `NavState` 的 `viewYaw/prompt/objective/map` 仍空（P1 V-10）；`hero` 实例被 `Props::Place()` 清空，主角是否渲染待 P1.5 H-04 修。
 1f. **启动脚本已修（2026-12-27 18:45）**：P0 重写的根 bat 在 `if defined DEMO (...) else (...)` 的 `echo` 文案里带了未转义括号，cmd 解析到该处报「此时不应有 ...」直接中止（build 已完成但 exe 从未启动、无日志）→ 已去掉括号并复测通过（离线 `--dump-world` exit 0、GUI 启动后进程正常响应、日志回写）。同时启动流程改为把 `bin\` 镜像到 `%LOCALAPPDATA%\StylizedIsland\run` 再启动（项目目录内 exe 在受限会话会被拒绝启动：`exit 5`、无窗口无日志），退出后把 `island.log` 拷回 `StylizedIsland\island.log`；`timeout/tasklist/find/robocopy/powershell` 改为 `%SystemRoot%\System32` 绝对路径，避免 Git Bash 的 PATH 抢先。**18:51 用户实机确认启动正常、本轮功能基本可用**。
-2. 相机默认 Follow 跟拍（右键环视 / 滚轮推拉），过渡期保留 `C` 切 Orbit 全景（P0.5 起由 `Tab` 漫游镜头取代）；**没有手柄支持**。
+1g. **P0.5 漫游镜头待实机确认（2026-12-27 19:25）**：Release 编译 0 warning；沙箱启动冒烟通过（进程标题正常、响应、日志「默认相机 Follow；TAB 漫游镜头」、中文点阵 201 字 ≤ 468），但 Tab 进出漫游 / 无跳镜 / 漫游键位只动相机（角色船计时不动）/ 漫游中 `R` 不复位存档点 / `Esc` 三层 / HUD 无残影 / 720p·1080p·1440p 徽标操作行 / `--demo-ui` 下漫游 均需实机手测。已知取舍：退出漫游为瞬时原位恢复（未做 0.2~0.25 s 平滑）；漫游中 `E` 为升（不交互），`M`/交互/`R` 存档全部忽略；相机键位由 `Camera::UpdateOrbit` 直接读原始输入。
+2. 相机默认 Follow 跟拍（右键环视 / 滚轮推拉）；`Tab` 漫游镜头切 Orbit 自由相机（WASD 平移 / Shift 加速 / Q 降 E 升 / 拖拽旋转 / 滚轮推拉 / R 复位机位 / Tab 或 Esc 返回），`C` 切相机已移除；**没有手柄支持**。
 3. 小船已可驾驶（路线 A：推进/舵/惯性/靠岸上下船/尾迹泡沫）；但 `WorldRuntime` 未接运行时尚无真实交互物与事件，`waterFx` 仍只有单个船位泡沫环 + 尾迹。
 4. **仍只加载单岛（日式神社岛）**：`island_02` 仅离线校验原型；`--island/--style` 已注入 `GameSession` 但地形/风格固定首岛默认；海图/罗盘 UI 已常驻，真实数据与收集/目标待 P1/P2；`R` 是内存重置（无落盘存档）。
 5. 远海 / 掠射角 / 草簇 / 细高光已由 M5a 多尺度涌浪 + M5b TAA 与全屏描边处理；**地形细节法线在默认 400 m 机位基本看不见**（按像素足迹淡出，拉近才出现），这是设计如此。

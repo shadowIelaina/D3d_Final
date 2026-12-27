@@ -105,12 +105,13 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_gameSession.SetStartOnBoat(m_launch.startOnBoat);
     m_gameSession.Init(m_terrain);
 
-    // P0 V-03：默认相机改 Follow（在角色/船身后跟拍）；Orbit 保留给过渡期 C 键 / 后续漫游镜头
+    // P0 V-03 / P0.5：默认相机 Follow（在角色/船身后跟拍）；Orbit 自由相机只由 Tab 漫游镜头进入
     m_camera.Reset();
     m_camera.SnapFollowBehind(m_gameSession.Player().Pose().yaw, m_gameSession.Mode() == GameMode::Sailing);
     m_prevGameMode = m_gameSession.Mode();
+    m_prevRoam = false;
 
-    LogInfo("启动开关注入：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d（默认相机 Follow）",
+    LogInfo("启动开关注入：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d（默认相机 Follow；TAB 漫游镜头）",
             m_launch.demoNav ? 1 : 0, m_launch.demoUi ? 1 : 0, m_launch.island, m_launch.style,
             m_launch.startOnBoat ? 1 : 0);
 
@@ -377,11 +378,17 @@ void Renderer::Frame(const FrameContext& ctx) {
     NavState& nav = m_demoUi ? m_navState : m_gameSession.Nav();
     nav.screenW = m_width;
     nav.screenH = m_height;
-    if (m_demoUi) {
+    // P0.5：--demo-ui 的假海图打开时不允许进入漫游（与真实模式「海图打开时 Tab 忽略」一致）
+    if (m_demoUi && nav.mapOpen && m_gameSession.RoamMode()) {
+        m_gameSession.SetRoam(false);
+    }
+    const bool roam = m_gameSession.RoamMode();
+    // --demo-ui 演示层不参与漫游：漫游中冻结假时钟/假事件，且 M/Esc 不再由图内消费（Esc 交给 HandleBack 先退漫游）
+    if (m_demoUi && !roam) {
         m_navOverlay.AdvanceDemo(nav, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
     }
     // 真实模式 handleMapKeys=false：M/Esc 只由 GameSession/HandleBack 管，叠层只做图内交互（缩放/平移/图钉）
-    m_navOverlay.UpdateInput(*ctx.input, nav, ctx.deltaSeconds, m_demoUi);
+    m_navOverlay.UpdateInput(*ctx.input, nav, ctx.deltaSeconds, m_demoUi && !roam);
 
     // 4.1b) 路线 C-06 音效占位：本帧世界事件 → 占位音效；地图开合 / 上下船状态跳变 → UI 音
     //        （事件由 A / 假数据源写入 m_navEvents；Audio 自己记住上一次 mapOpen/onBoat，同值不重复触发）
@@ -392,7 +399,8 @@ void Renderer::Frame(const FrameContext& ctx) {
     // 4.2) 路线 A：先注入 boating/heading/target，再切 Follow——
     // 这样 SetMode(Follow) 能用最新的 headingYaw 直接对准船尾背后，不停错角度。
     // A-07：Transition 模式下在角色/船目标点间按进度插值（最短弧插值 yaw），相机平滑过桥不跳变。
-    if (m_gameSession.Mode() == GameMode::Transition) {
+    // P0.5：漫游镜头期间跳过 Follow 注入（玩法已冻结，相机由 Orbit 自由驱动）
+    if (!roam && m_gameSession.Mode() == GameMode::Transition) {
         const PlayerPose& pp = m_gameSession.Player().Pose();
         const BoatPose& bp = m_gameSession.Boat().Pose();
         const float t = m_gameSession.TransitionT();
@@ -410,12 +418,12 @@ void Renderer::Frame(const FrameContext& ctx) {
                                           fromPt.z + (toPt.z - fromPt.z) * t));
         m_camera.SetFollowBoating(toSailing);   // 相机拉远/拉近随过渡进度平滑收敛
         m_camera.SetFollowHeading(fromYaw + dyaw * t);
-    } else if (m_gameSession.Mode() == GameMode::Sailing) {
+    } else if (!roam && m_gameSession.Mode() == GameMode::Sailing) {
         const BoatPose& bp = m_gameSession.Boat().Pose();
         m_camera.SetFollowTarget(XMFLOAT3(bp.x, 1.0f, bp.z));
         m_camera.SetFollowBoating(true);
         m_camera.SetFollowHeading(bp.yaw);
-    } else {
+    } else if (!roam) {
         const PlayerPose& pp = m_gameSession.Player().Pose();
         m_camera.SetFollowTarget(XMFLOAT3(pp.x, pp.y + 1.6f, pp.z));
         m_camera.SetFollowBoating(false);
@@ -436,15 +444,32 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
     }
 
-    // A-03：C 键切换相机模式（过渡期保留；P0.5 漫游镜头接管后移除）
-    if (m_gameSession.Actions().toggleCameraPressed) {
-        m_camera.SetMode(m_camera.GetMode() == Camera::Mode::Orbit ? Camera::Mode::Follow
-                                                                   : Camera::Mode::Orbit);
+    // P0.5：漫游镜头进出边沿 —— 进入时 Orbit 从当前 Follow 机位无缝接管（支点/偏航/俯仰/视距沿用，不跳镜）；
+    //       退出时回到进入前的 Follow 状态（玩家冻结期间位姿未变 → 原位恢复）。R 在漫游中由 Camera 复位机位，
+    //       游玩态才由 GameSession 回存档点（见 GameInput 分流）
+    if (roam && !m_prevRoam) {
+        XMFLOAT3 followTarget;
+        if (m_gameSession.Mode() == GameMode::Sailing) {
+            const BoatPose& bp = m_gameSession.Boat().Pose();
+            followTarget = XMFLOAT3(bp.x, 1.0f, bp.z);
+        } else {
+            const PlayerPose& pp = m_gameSession.Player().Pose();
+            followTarget = XMFLOAT3(pp.x, pp.y + 1.6f, pp.z);
+        }
+        m_camera.EnterRoamFromFollow(followTarget, m_camera.Yaw(), m_camera.Pitch(), m_camera.Distance());
+        LogInfo("[P0.5] 相机进入漫游 Orbit：target=(%.1f, %.1f, %.1f) yaw=%.2f pitch=%.2f dist=%.1f",
+                followTarget.x, followTarget.y, followTarget.z, m_camera.Yaw(), m_camera.Pitch(),
+                m_camera.Distance());
+    } else if (!roam && m_prevRoam) {
+        m_camera.ExitRoamToFollow();
+        LogInfo("[P0.5] 相机退出漫游 → Follow（原位恢复）");
     }
+    m_prevRoam = roam;
 
     // A-05 收尾：mode 切换（上/下船）时自动切到 Follow 相机（P0 V-06：static 局部改成员）
+    // P0.5：漫游中不切（模式冻结不变）；C 切相机已移除，相机只在游玩 Follow / 漫游 Orbit 两态
     if (m_gameSession.Mode() != m_prevGameMode) {
-        m_camera.SetMode(Camera::Mode::Follow);
+        if (!roam) m_camera.SetMode(Camera::Mode::Follow);
         m_prevGameMode = m_gameSession.Mode();
     }
 
@@ -695,7 +720,7 @@ void Renderer::Frame(const FrameContext& ctx) {
                 topInset = panelBottom + 8.0f;
             }
             m_navOverlay.SetTopInsetPx(topInset);
-            m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()));
+            m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()), roam);
             m_navOverlay.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
         m_navEvents.clear();   // 本帧事件只消费一次（横幅队列在 NavOverlay 内）
@@ -807,33 +832,53 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
 
     // CAM YAW 卷绕到 [0, 360)，避免航行相机跟随 headingYaw 时一直累加（451°→91°）
-    float camYawDeg = m_camera.Yaw() * 57.29578f;
-    while (camYawDeg < 0.0f) camYawDeg += 360.0f;
-    while (camYawDeg >= 360.0f) camYawDeg -= 360.0f;
-    std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), camYawDeg,
-                  m_camera.Pitch() * 57.29578f);
-    m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+    const bool roaming = m_gameSession.RoamMode();
+    if (roaming) {
+        // P0.5：漫游镜头读数 —— 相机世界位置 + 偏航/俯仰/距离（取景/查阴影用）
+        const XMFLOAT3 cp = m_camera.Position();
+        float roamYawDeg = m_camera.Yaw() * 57.29578f;
+        while (roamYawDeg < 0.0f) roamYawDeg += 360.0f;
+        while (roamYawDeg >= 360.0f) roamYawDeg -= 360.0f;
+        std::snprintf(buf, sizeof(buf), UiText::HudCamRoam, cp.x, cp.y, cp.z, roamYawDeg,
+                      m_camera.Pitch() * 57.29578f, m_camera.Distance());
+        m_hudData.lines.push_back({buf, 0xFFFFC24Du});
+    } else {
+        float camYawDeg = m_camera.Yaw() * 57.29578f;
+        while (camYawDeg < 0.0f) camYawDeg += 360.0f;
+        while (camYawDeg >= 360.0f) camYawDeg -= 360.0f;
+        std::snprintf(buf, sizeof(buf), UiText::HudCam, m_camera.Distance(), camYawDeg,
+                      m_camera.Pitch() * 57.29578f);
+        m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
+    }
 
-    if (m_demoUi) {
+    if (m_demoUi && !roaming) {
         m_hudData.lines.push_back({UiText::HudDemoNav, 0xFFFFC24Du});
     }
-    m_hudData.lines.push_back({UiText::HudKeyCam, 0xFF8FA8C0u});
-    m_hudData.lines.push_back({UiText::HudKeyMisc, 0xFF8FA8C0u});
+    if (roaming) {
+        // P0.5：漫游态面板行（徽标 + 漫游操作行）；游玩态按键行见下
+        m_hudData.lines.push_back({UiText::RoamBadge, 0xFFFFC24Du});
+        m_hudData.lines.push_back({UiText::RoamKeys, 0xFF8FA8C0u});
+    } else {
+        m_hudData.lines.push_back({UiText::HudKeyCam, 0xFF8FA8C0u});
+        m_hudData.lines.push_back({UiText::HudKeyMisc, 0xFF8FA8C0u});
+    }
 }
 
-// 路线 C（P0 V-01）：Esc 分层返回 —— 单一状态机：
-//   真实模式读 GameSession::MapOpen()（关图调 SetMapOpen(false)，同源 WantsFreeCursor）
-//   --demo-ui 读叠层的 nav.mapOpen
+// 路线 C（P0 V-01）+ P0.5：Esc 分层返回（海图 → 漫游 → 退出）
+//   真实模式读 GameSession 的 mapOpen / roam（关图 SetMapOpen(false) / 退漫游 SetRoam(false)，同源 WantsFreeCursor）
+//   --demo-ui 读叠层的 nav.mapOpen，再退回 GameSession 漫游
 bool Renderer::HandleBack() {
     if (m_demoUi) {
         if (m_navState.mapOpen) {
             m_navState.mapOpen = false;
             return true;
         }
-        return false;
-    }
-    if (m_gameSession.MapOpen()) {
+    } else if (m_gameSession.MapOpen()) {
         m_gameSession.SetMapOpen(false);
+        return true;
+    }
+    if (m_gameSession.RoamMode()) {
+        m_gameSession.SetRoam(false);
         return true;
     }
     return false;
