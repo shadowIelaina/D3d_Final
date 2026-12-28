@@ -1,0 +1,108 @@
+#pragma once
+// ─────────────────────────────────────────────────────────────
+// GameFlow — P2 V-12：第一关流程状态机（纯逻辑 / 不碰 GPU / 可 --flow-sim 离线跑通）
+//
+// 阶段（ROADMAP_V2.md §四 P2）：
+//   Intro → ToLantern → ToRock → ToBlock → ToSummit → Cleared → Epilogue
+// 触发条件（全部由世界状态驱动，阶段只前进不后退）：
+//   · Intro     ：开场（V-14 运镜/跳过键的接入点）。停留 kFlowIntroSeconds 后进入 ToLantern
+//   · ToLantern ：石灯（Light）全部 Done → ToRock
+//   · ToRock    ：可击碎岩石（Break）全部 Done → ToBlock
+//   · ToBlock   ：石块（Push）推进到槽位 Done → ToSummit
+//   · ToSummit  ：山顶半径 + summit_requires 全部完成（由 InteractableSystem::CheckSummit 判定后传入
+//                 summitReached）→ Cleared
+//   · Cleared   ：登顶结算（V-15 的接入点）；上船（onBoat）后 → Epilogue「乘船离岛」
+//   · Epilogue  ：终态（第一关流程收尾）
+// 数据里缺某类交互物时对应阶段自动跳过（不卡流程）。
+// 契约：不新增 GameContract 字段——目标点走既有 NavState.objectiveX/Z，阶段变化发既有
+//       EventType::ObjectiveChanged（param = 新阶段下标，仅日志/自检用）。
+// ─────────────────────────────────────────────────────────────
+
+#include <cstdint>
+#include <vector>
+
+#include "gameplay/GameContract.h"
+#include "world/Interactable.h"
+
+namespace si {
+
+class WorldRuntime;
+
+enum class FlowStage : uint8_t {
+    Intro = 0,   // 开场（字幕/运镜）
+    ToLantern,   // 去点亮石灯
+    ToRock,      // 去击碎挡路的岩石
+    ToBlock,     // 把石块推到石座凹槽
+    ToSummit,    // 登上山顶鸟居
+    Cleared,     // 第一关通关（结算）
+    Epilogue,    // 乘船离岛
+};
+
+inline constexpr uint32_t kFlowStageCount = 7;
+
+// 开场停留时长（秒）：V-14 的 3 s 运镜 / 任意键跳过接进来后，由它来缩短/跳过这一段
+// （V-14 的运镜进度、淡入与字幕都读 StageSeconds()/IntroProgress()，与这里的时长同源）
+inline constexpr float kFlowIntroSeconds = 3.0f;
+
+const char* FlowStageName(FlowStage stage);   // 英文大写 ASCII（日志 / --flow-sim 用）
+
+class GameFlow {
+public:
+    // 绑定世界数据：交互系统（石灯/岩石/石块状态）+ 山顶（ToSummit 目标与判定半径）+ 码头（Epilogue 目标）
+    // sys == nullptr（未加载岛）时停在 Intro，目标点退化到 (0,0)
+    void Init(const InteractableSystem* sys, float summitX, float summitZ, float summitRadius, float dockX,
+              float dockZ);
+
+    // 每帧推进；返回 true = 本帧阶段发生变化。
+    // 玩家位姿不在参数里：位姿判定的结果由 CheckSummit（山顶半径 + 前置）折算成 summitReached 传入。
+    bool Update(float deltaSeconds, bool summitReached, bool onBoat);
+
+    // P2 V-19：关卡重开——流程回到开场（Intro），用时/阶段计时归零、待发事件丢弃。
+    //   交互物 / 收集 / 海图 / 存档点 / 角色与船的复位由 GameSession::RestartLevel 一并完成。
+    void Reset();
+
+    // 阶段变化事件（ObjectiveChanged，param = 新阶段下标），A 取走转给叠层/音频
+    void DrainEvents(std::vector<WorldEvent>& out);
+
+    FlowStage Stage() const { return m_stage; }
+    const char* StageName() const { return FlowStageName(m_stage); }
+    bool Inited() const { return m_inited; }
+    bool Cleared() const { return m_stage == FlowStage::Cleared || m_stage == FlowStage::Epilogue; }
+
+    // 当前阶段目标点（罗盘菱形 / 屏外箭头 / 海图目标共用同一个点）
+    void Objective(float& outX, float& outZ) const;
+
+    float Elapsed() const { return m_elapsed; }            // 开场到登顶的用时（秒，Cleared 后冻结；V-15 结算用）
+    float StageSeconds() const { return m_stageSeconds; }  // 当前阶段已停留秒数
+
+    // P2 V-14：开场是否仍在进行 + 运镜进度（0→1）；任意键跳过时调用 SkipIntro()
+    bool IntroActive() const { return m_stage == FlowStage::Intro; }
+    float IntroProgress() const {
+        if (m_stage != FlowStage::Intro) return 1.0f;
+        const float t = m_stageSeconds / kFlowIntroSeconds;
+        return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    }
+    // 任意键跳过开场：把开场计时补满，下一次 Update 直接进入 ToLantern（后续阶段判定不受影响）
+    void SkipIntro();
+
+private:
+    FlowStage m_stage = FlowStage::Intro;
+    bool m_inited = false;
+    uint8_t m_islandId = 1;
+    const InteractableSystem* m_sys = nullptr;
+    float m_summitX = 0.0f, m_summitZ = 0.0f, m_summitRadius = 8.0f;
+    float m_dockX = 0.0f, m_dockZ = 0.0f;
+    float m_elapsed = 0.0f;
+    float m_stageSeconds = 0.0f;
+    std::vector<WorldEvent> m_events;
+
+    void Enter(FlowStage next);
+    bool KindAllDone(InteractKind kind) const;                      // 该类交互物是否全部 Done（无该类 = true）
+    bool PendingPos(InteractKind kind, float& outX, float& outZ) const;   // 该类第一个未完成交互物的当前位置
+};
+
+// --flow-sim：无窗口模拟走完整条主线（点亮石灯 → 击碎岩石 → 推石块 → 登顶 → 乘船离岛），
+// 逐步校验「阶段 / 目标点 / 交互可达 / 最终 Cleared 与 Epilogue」；返回全程是否 PASS
+bool RunFlowSim(const WorldRuntime& world);
+
+}  // namespace si

@@ -111,7 +111,7 @@ float4 PSMain(PSInput input) : SV_Target {
     if (dot(N, V) < 0.0f) N = -N;
 
     float3 albedo = input.color.rgb * lerp(0.95f, 1.04f, input.tint);
-    const float shadow = SampleShadow(input.worldPos, N);
+    const float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     const float roughness = input.extra.x;
     float3 color = StylizedShade(albedo, N, V, shadow, roughness, 0.32f, gRamp, gPointClamp);
 

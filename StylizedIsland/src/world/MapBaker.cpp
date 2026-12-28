@@ -217,14 +217,21 @@ bool MapBaker::Bake(const Terrain& terrain, const IslandDesc& desc) {
     m_data.islandId = desc.id;
 
     uint32_t lmCount = 0;
+    uint32_t lmUnknownKind = 0;
     for (const LandmarkDesc& lm : desc.landmarks) {
         if (lmCount >= IslandMapData::kMaxLandmarks) break;
-        m_data.landmarks[lmCount] = LandmarkPin{lm.pos.x, lm.pos.z, 0, 0, static_cast<uint16_t>(lmCount)};
+        // B-13：kind 从岛数据真实落库（0~7 对齐 C 的标签表；未知 → kLandmarkKindUnknown，C 回退「地标」）
+        const uint8_t pinKind = LandmarkKindToPinKind(lm.kind);
+        if (pinKind == kLandmarkKindUnknown) ++lmUnknownKind;
+        m_data.landmarks[lmCount] = LandmarkPin{lm.pos.x, lm.pos.z, pinKind, 0, static_cast<uint16_t>(lmCount)};
         ++lmCount;
     }
     m_data.landmarkCount = lmCount;
 
     LogInfo("海图烘焙完成：%ux%u 底图 / %ux%u 迷雾 / span %.1f m / 地标 %u", M, M, F, F, span, lmCount);
+    if (lmUnknownKind > 0) {
+        LogWarn("海图烘焙：%u 个地标 kind 未知，C 侧回退「地标」标签（检查 island_XX.ini 的 kind=）", lmUnknownKind);
+    }
     return true;
 }
 
@@ -291,6 +298,14 @@ uint32_t MapBaker::MarkLandmarksDiscovered(float wx, float wz, float radius) {
         }
     }
     return newly;
+}
+
+// P2 V-19：关卡重开——探索进度归零（迷雾全未探明 + 地标全部未发现），底图像素保持烘焙结果
+void MapBaker::ResetExploration() {
+    std::fill(m_fogMask.begin(), m_fogMask.end(), static_cast<uint8_t>(0));
+    for (uint32_t i = 0; i < m_data.landmarkCount && i < IslandMapData::kMaxLandmarks; ++i) {
+        m_data.landmarks[i].discovered = 0;
+    }
 }
 
 MapBaker::VerifyResult MapBaker::Verify(const Terrain& terrain) const {

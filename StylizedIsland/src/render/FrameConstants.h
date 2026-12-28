@@ -30,6 +30,9 @@ struct alignas(16) PerFrameConstants {
     DirectX::XMFLOAT4X4 prevViewProj{};  // M5b TAA：上一帧未抖动 viewProj（历史重投影用）
     DirectX::XMFLOAT4 taaParams;   // M5b：x = 历史权重, y = 上一帧历史可用, z/w = 当前抖动 NDC x/y
     DirectX::XMFLOAT4 taaParams2;  // M5b：x/y = 上一帧抖动 NDC x/y, z = TAA 开关, w = 保留
+    // V-27：xyz = 第 0/1/2 级级联的「一个阴影纹素」对应的世界尺寸（米），w = 保留
+    // 接收端法线偏移 / 深度 bias 全部按纹素世界尺寸等比推导，换 kSize 或改级联半径都自动跟随
+    DirectX::XMFLOAT4 shadowParams2;
 };
 
 static_assert(offsetof(PerFrameConstants, invViewProj) == 64, "布局漂移");
@@ -41,6 +44,7 @@ static_assert(offsetof(PerFrameConstants, postParams) == 512, "布局漂移");
 static_assert(offsetof(PerFrameConstants, prevViewProj) == 528, "布局漂移");
 static_assert(offsetof(PerFrameConstants, taaParams) == 592, "布局漂移");
 static_assert(offsetof(PerFrameConstants, taaParams2) == 608, "布局漂移");
-static_assert(sizeof(PerFrameConstants) == 624, "布局漂移：需同步 shaders/common/SharedTypes.h");
+static_assert(offsetof(PerFrameConstants, shadowParams2) == 624, "布局漂移");
+static_assert(sizeof(PerFrameConstants) == 640, "布局漂移：需同步 shaders/common/SharedTypes.h");
 
 }  // namespace si

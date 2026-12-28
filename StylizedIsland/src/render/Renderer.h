@@ -18,6 +18,8 @@
 #include "core/SwapChain.h"
 #include "core/Uploader.h"
 #include "passes/CloudPass.h"
+#include "passes/CollectiblePass.h"
+#include "passes/DebrisPass.h"
 #include "passes/PostPass.h"
 #include "passes/PropPass.h"
 #include "passes/ShadowPass.h"
@@ -49,6 +51,13 @@ struct GameLaunchConfig {
     int island = 1;          // --island=N：目标岛 id（A-08 接线）
     int style = 0;          // --style=N：风格包索引（B-04 / A-08 接线）
     bool startOnBoat = false;// --start=boat：出生在船上（A-07 接线）
+    // V-27：离线性能回归 / 截帧（默认全关，不影响正常启动）
+    bool bench = false;          // --bench：固定机位 + 关 vsync，跑 N 帧统计逐 Pass 中位数
+    bool benchSweep = false;     // --bench-sweep：一次进程内跑 O/B/N/T 16 种组合
+    int benchView = 0;           // --bench-view=0..4（0 角色脚下 / 1 鸟居 / 2 远景 / 3 海面 / 4 天空）
+    int benchFrames = 240;       // --bench-frames=N：每组合采样帧数
+    int benchWarmup = 90;        // --bench-warmup=N：每组合预热帧数
+    int benchVsync = -1;         // --bench-vsync=0|1：默认 -1 = 关闭
 };
 
 // 每帧由主循环填充
@@ -130,6 +139,11 @@ public:
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }
     bool DebugLayerEnabled() const { return m_device.DebugLayerEnabled(); }
 
+    // V-27：性能回归（--bench）——主循环用它判断何时收工
+    bool BenchActive() const { return m_bench; }
+    bool BenchFinished() const { return m_benchDone; }
+    const std::string& BenchReport() const { return m_benchReport; }
+
 private:
     void CreateDeviceSide();
     void CreateSwapChainSide();
@@ -148,6 +162,21 @@ private:
 
     void ComposeHudData(double cpuMs, double fps, double totalSeconds);
     static std::string Narrow(const std::wstring& text);
+
+    // ── V-27 性能回归 / 截帧 ──
+    void BenchSetConfig(uint32_t config);     // 应用 O/B/N/T 组合并清空采样
+    void BenchApplyView();                    // 固定机位（角色脚下 / 鸟居 / 远景 / 海面 / 天空）
+    void BenchTick(uint32_t frameIndex);      // 读回逐 Pass 时间并按组合累计
+    void BenchFinish();                       // 汇总中位数并写 bench_report.txt
+    // P2 V-14/V-15：流程演出的机位（开场推镜 / 登顶环绕 / 面板关闭后的收束）——纯函数，
+    // 由 GameSession 的流程状态（IntroActive / Cine / CineSeconds）与当前 Follow 机位算出
+    struct CineCamPose {
+        DirectX::XMFLOAT3 eye{};
+        DirectX::XMFLOAT3 target{};
+    };
+    CineCamPose ComputeCinePose() const;
+    // 把机位（eye + target）喂给相机（换算成轨道参数；与 Follow/漫游同一套渲染数学）
+    void ApplyCinePose(const CineCamPose& pose);
 
     HWND m_hwnd = nullptr;
     uint32_t m_width = 0;
@@ -194,6 +223,8 @@ private:
     TerrainPass m_terrainPass;
     VegetationPass m_vegetationPass;
     PropPass m_propPass;
+    DebrisPass m_debrisPass;   // P1 V-08 收尾：击碎岩石的碎石 + 尘土粒子（无粒子时不提交 Draw）
+    CollectiblePass m_collectibles;   // P1 V-16：8 个收集点的低模小物件（悬浮自转 / 拾取缩没）
     WaterPass m_waterPass;
     CloudPass m_cloudPass;
     PostPass m_postPass;
@@ -228,12 +259,26 @@ private:
     bool m_worldReady = false;                   // 岛数据已载入且 BuildIslandCpu 完成
     GameMode m_prevGameMode = GameMode::OnFoot;   // P0 V-06：原 static 局部，改成员避免跨 Renderer 实例残留
     bool m_prevRoam = false;                     // P0.5：上一帧是否漫游（检测进出边沿，避免每帧重入相机）
+    bool m_prevCine = false;                     // P2 V-14/V-15：上一帧是否在流程演出（结束边沿拨回 Follow）
 
     // CPU 侧对象（设备丢失后仍可复用）
     ShaderCompiler m_compiler;
     bool m_compilerReady = false;
 
     HudData m_hudData;
+
+    // ── V-27 性能回归 / 截帧状态 ──
+    bool m_bench = false;
+    bool m_benchSweep = false;
+    bool m_benchDone = false;
+    uint32_t m_benchConfig = 0;        // 当前 O/B/N/T 组合（bit0..3）
+    uint32_t m_benchFrameNo = 0;       // 当前组合已渲染帧数
+    uint32_t m_benchCollected = 0;     // 当前组合已采集帧数
+    std::vector<float> m_benchPass[16];          // [pass] 采样
+    std::vector<float> m_benchTotals;            // 整帧（逐 Pass 之和）采样
+    std::vector<float> m_benchWall;              // 墙钟帧间隔采样（含提交/呈现）
+    double m_benchLastTick = 0.0;
+    std::string m_benchReport;
 };
 
 }  // namespace si

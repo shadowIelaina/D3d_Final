@@ -37,6 +37,16 @@ bool Input::WasReleased(int vk) const {
     return vk >= 0 && vk < kKeyCount && m_released[vk];
 }
 
+bool Input::AnyPressed() const {
+    for (int i = 0; i < kKeyCount; ++i) {
+        if (m_pressed[i]) return true;
+    }
+    for (bool p : m_mousePressed) {
+        if (p) return true;
+    }
+    return m_wheel != 0.0f;
+}
+
 void Input::OnMouseMove(int x, int y) {
     m_mouseX = static_cast<float>(x);
     m_mouseY = static_cast<float>(y);

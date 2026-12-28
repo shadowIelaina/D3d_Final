@@ -4,7 +4,7 @@
 //   · 冷蓝紫阴影 + 抬升的暗部
 //   · 收敛型风格化高光块（不是写实 GGX 尾巴）
 //   · 暖色边缘光（Rim）
-//   · CSM 3 级阴影采样（3×3 PCF + 法线偏移 + 边缘淡出）
+//   · CSM 3 级阴影采样（V-20：中心 0/1 判定 + 半影区 Poisson Disk + 每像素旋转）
 //   · 距离雾（与地平线色统一，产生空气透视）
 // 说明：本头文件按工程约定直接声明阴影资源（t2 / s1），
 //       对应 TerrainPass 根签名的 3 张连续 SRV 表与比较采样器。
@@ -21,6 +21,79 @@ SamplerComparisonState gShadowSampler : register(s1);
 // 冷色阴影基调（蓝紫），暗部不会脏
 static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 
+// ─────────────────────────────────────────────────────────────
+// V-20 Poisson Disk 软阴影参数（改这里即可调，无需动调用点）
+//   SI_SHADOW_POISSON_SAMPLES：半影区采样点数（8 / 12 / 16，取 16 点盘的前 N 个均匀子集）
+//   SI_SHADOW_KERNEL_NEAR/FAR：0 级 / 2 级核半径（纹素），1 级线性插值（近实远虚）
+//   SI_SHADOW_PROBE_SCALE    ：半影探针半径 = 核半径 × 该系数（>1 保证提前退出时
+//                               Poisson 盘内不可能还有遮挡，避免提前退出留下硬阶梯）
+// 运行时还可用 gFrame.shadowParams.z（核半径统一缩放）与 .w（1/阴影图边长）微调。
+// ─────────────────────────────────────────────────────────────
+#define SI_SHADOW_POISSON_SAMPLES 16
+#define SI_SHADOW_KERNEL_NEAR 1.0f
+#define SI_SHADOW_KERNEL_FAR 2.5f
+#define SI_SHADOW_PROBE_SCALE 1.25f
+
+// ─────────────────────────────────────────────────────────────
+// V-21 级联混合参数（改这里即可调，无需动调用点）
+//   SI_CASCADE_BLEND：级联交界混合带宽度，取「本级覆盖距离」的比例
+//     · 0        → 关闭混合，退回 V-20 的硬切换（A/B 对比用）
+//     · 0.12     → 默认：交界前 12% 距离内与下一级按距离 lerp
+//   混合带完全落在本级覆盖范围内：带首权重 = 0（与本级一致），走到 split 时权重 = 1
+//   （与下一级一致），越过 split 后换级且权重归 0 → 两端都连续，带首/带尾都不会留新硬边。
+// ─────────────────────────────────────────────────────────────
+#define SI_CASCADE_BLEND 0.12f
+
+// ─────────────────────────────────────────────────────────────
+// V-27 接收端阴影偏移（改这里即可调，无需动采样点）
+//   法线偏移 = 纹素世界尺寸 × (BASE + SLOPE × tanθ)
+//   深度 bias = 纹素世界尺寸 × tanθ × BIAS_TEXELS / 级联深度范围 + BIAS_CONST
+//   tanθ = sqrt(1-(N·L)²) / max(N·L, 0.05)（N·L 越小越掠射，需要越大偏移）
+//   · 两者都以「一个阴影纹素的真实世界尺寸」为单位（gFrame.shadowParams2 给出）：
+//     换 kSize（2048/4096）或改级联半径时自动等比缩放，不再出现某种视距下过/欠偏置。
+//   · BASE 太小 → 顺光面自阴影 acne（角色脚下、岩石顶面最先出现）
+//   · SLOPE 太小 → 掠射面 acne / 摩尔纹（地形缓坡、树冠底部）
+//   · BIAS_TEXELS/BIAS_CONST 太大 → 浮空 peter-panning（影子与物体根部脱开）
+// ─────────────────────────────────────────────────────────────
+#define SI_SHADOW_NORMAL_BASE 0.75f
+#define SI_SHADOW_NORMAL_SLOPE 0.85f
+#define SI_SHADOW_BIAS_TEXELS 1.60f
+#define SI_SHADOW_BIAS_CONST 0.00030f
+
+// ─────────────────────────────────────────────────────────────
+// V-23 三级阴影色阶 / V-24 阴影色相与明暗交界暖色带（改这里即可调）
+//   Ramp 行 0 的三个通道就是三级色阶（生成见 RampBaker::BuildPixels，参数在 StylePack::CelRamp）：
+//     R = 亮部（原 Cel 三阶，直射光走这条）
+//     G = 阴影部（CSM 影内部的两档转折 —— 阴影里也有体积和转折）
+//     B = 闭塞暗部（背光侧 + 被遮挡才走的最暗一档）
+//   SI_SHADOW_HUE_SHIFT ：阴影部色相往冷蓝紫（SI_SHADOW_TINT）偏多少（0 = 原环境色，1 = 纯冷蓝紫）
+//   SI_OCCLUSION_TINT   ：闭塞暗部色（比阴影部更深更冷；配合 Ramp 的 B 通道压低明度）
+//   SI_OCCLUSION_FACE_* ：闭塞暗部只在「明显背光」的半兰伯特区间启用，避免整片阴影被压黑
+//   SI_TERM_*           ：明暗交界暖色带（只乘直射光 → 只在太阳侧；窄且克制，不改整体明度）
+//   SI_RIM_IN_SHADOW    ：Rim 在 CSM 阴影里的保留比例（1 = 完全不管遮挡，0 = 只在受光侧）
+// 说明：阴影可见度 shadow 仍是连续乘积，所以 V-20 的软阴影边缘与 V-21 的级联混合不会被量化。
+// ─────────────────────────────────────────────────────────────
+#define SI_SHADOW_HUE_SHIFT 0.35f
+#define SI_OCCLUSION_TINT float3(0.33f, 0.40f, 0.68f)
+#define SI_OCCLUSION_FACE_LO 0.24f
+#define SI_OCCLUSION_FACE_HI 0.56f
+#define SI_TERM_POS 0.40f
+#define SI_TERM_WIDTH 0.14f
+#define SI_TERM_WARM float3(1.10f, 1.02f, 0.92f)
+#define SI_RIM_IN_SHADOW 0.35f
+
+// 16 点 Poisson Disk（标准盘采样序列，半径 ≤ 1；前 N 个按步长取子集也保持均匀）
+static const float2 kPoissonDisk16[16] = {
+    float2(-0.94201624f, -0.39906216f), float2(0.94558609f, -0.76890725f),
+    float2(-0.09418410f, -0.92938870f),  float2(0.34495938f, 0.29387760f),
+    float2(-0.91588581f, 0.45771432f),  float2(-0.81544232f, -0.87912464f),
+    float2(-0.38277543f, 0.27676845f),  float2(0.97484398f, 0.75648379f),
+    float2(0.44323325f, -0.97511554f),  float2(0.53742981f, -0.47373420f),
+    float2(-0.26496911f, -0.41893023f), float2(0.79197514f, 0.19090188f),
+    float2(-0.24188840f, 0.99706507f),  float2(-0.81409955f, 0.91437590f),
+    float2(0.19984126f, 0.78641367f),   float2(0.14383161f, -0.14100790f),
+};
+
 // 从 256×8 色阶表采样一行：t∈[0,1]，row 为行号
 float3 SampleRamp(Texture2D<float4> ramp, SamplerState rampSampler, float t, float row) {
     float u = saturate(t) * (255.0f / 256.0f) + 0.5f / 256.0f;
@@ -28,36 +101,112 @@ float3 SampleRamp(Texture2D<float4> ramp, SamplerState rampSampler, float t, flo
     return ramp.SampleLevel(rampSampler, float2(u, v), 0.0f).rgb;
 }
 
-// CSM：按视距选级联
-float SampleShadow(float3 worldPos, float3 N) {
-    float3 L = gFrame.sunDirection.xyz;
-    float viewDist = length(worldPos - gFrame.cameraPosition.xyz);
+// 每像素旋转角：interleaved gradient noise（Jorge Jimenez）。只依赖屏幕像素坐标、不含时间项，
+// 因此图案在相机静止时完全稳定（TAA 下不闪），也不会出现盘采样方向一致的重复条带。
+float ShadowDiskAngle(float2 pixel) {
+    return frac(52.9829189f * frac(dot(pixel, float2(0.06711056f, 0.00583715f)))) * 6.2831853f;
+}
 
-    uint cascade = 0;
-    if (viewDist > gFrame.cascadeSplits.x) cascade = 1;
-    if (viewDist > gFrame.cascadeSplits.y) cascade = 2;
+// 第 i 级级联的远距离（米）。第 4 个分量只在 4 级配置下写入，3 级时 ShadowPass 写 0、不参与选级
+float CascadeSplit(uint i) {
+    const float4 s = gFrame.cascadeSplits;
+    return (i == 0u) ? s.x : ((i == 1u) ? s.y : ((i == 2u) ? s.z : s.w));
+}
 
-    // 法线偏移：沿法线外推，小半径高频几何也能避免自阴影
-    float normalOffset = 0.05f + viewDist * 0.0012f;
+// 单级 CSM 采样（V-20 的三段式：中心 0/1 判定 + 仅半影区 Poisson Disk + 每像素旋转）
+// 返回该级的可见度 [0,1]（1 = 完全受光）；uv 越界（该级覆盖不到）直接算全亮
+float SampleCascade(float3 worldPos, float3 N, float2 pixel, uint cascade, uint cascadeCount, float viewDist) {
+    const float3 L = gFrame.sunDirection.xyz;
+
+    // V-27：偏移量以本级「一个纹素的世界尺寸」为单位等比推导（近级几毫米、远级十几毫米）
+    const float texelWorld = max(gFrame.shadowParams2[cascade], 1e-5f);
+    const float ndl = saturate(dot(N, L));
+    const float tanTheta = sqrt(max(1.0f - ndl * ndl, 0.0f)) / max(ndl, 0.05f);
+
+    // 法线偏移：沿法线外推。顺光面接近 0（不浮空），掠射面按 tanθ 增长（压 acne）
+    const float normalOffset = texelWorld * (SI_SHADOW_NORMAL_BASE + SI_SHADOW_NORMAL_SLOPE * tanTheta);
     float4 lp = mul(float4(worldPos + N * normalOffset, 1.0f), gFrame.lightViewProj[cascade]);
     float2 uv = lp.xy * float2(0.5f, -0.5f) + 0.5f;
     if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f) return 1.0f;
 
-    float bias = 0.0009f + 0.0026f * (1.0f - saturate(dot(N, L)));
-    float2 texel = gFrame.shadowParams.z / 2048.0f;
-    float sum = 0.0f;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            sum += gShadowMap.SampleCmpLevelZero(gShadowSampler,
-                                                 float3(uv + float2(x, y) * texel, cascade), lp.z - bias);
-        }
-    }
-    sum /= 9.0f;
+    // 深度范围与 ShadowPass 的正交投影一致（radius*4 + 200），由纹素世界尺寸反推级联半宽
+    const float cascadeRadius = texelWorld / (2.0f * gFrame.shadowParams.w);
+    const float depthRange = 4.0f * cascadeRadius + 200.0f;
+    const float bias =
+        texelWorld * tanTheta * SI_SHADOW_BIAS_TEXELS / depthRange + SI_SHADOW_BIAS_CONST;
+    const float compareDepth = lp.z - bias;
+    const float texelSize = gFrame.shadowParams.w;   // 1 / 阴影图边长（2048² → 1/2048，4096² → 1/4096）
+    // 核半径按级联递增（近实远虚），再乘 shadowParams.z 做统一缩放
+    const float kernel = lerp(SI_SHADOW_KERNEL_NEAR, SI_SHADOW_KERNEL_FAR,
+                              saturate((float)cascade / max((float)cascadeCount - 1.0f, 1.0f))) *
+                         gFrame.shadowParams.z;
+    const float2 radius = texelSize * kernel;
 
-    // 级联边缘淡出，避免出现硬矩形接缝
-    float2 e = smoothstep(float2(0.0f, 0.0f), float2(0.06f, 0.06f), uv) *
-               smoothstep(float2(0.0f, 0.0f), float2(0.06f, 0.06f), 1.0f - uv);
-    return lerp(1.0f, sum, e.x * e.y * gFrame.shadowParams.y);
+    // 级联边缘淡出 × 阴影强度（提前退出与半影采样都走同一个 fade，边界一致）
+    const float2 e = smoothstep(float2(0.0f, 0.0f), float2(0.06f, 0.06f), uv) *
+                     smoothstep(float2(0.0f, 0.0f), float2(0.06f, 0.06f), 1.0f - uv);
+    const float fade = e.x * e.y * gFrame.shadowParams.y;
+
+    // ── 1) 中心像素 0/1 判定 ──
+    const float center = gShadowMap.SampleCmpLevelZero(gShadowSampler, float3(uv, cascade), compareDepth);
+
+    // ── 2) 8 个半影探针（八边形，半径 = 核半径 × PROBE_SCALE）──
+    // 探针环完全包住 Poisson 盘，所以「全亮 / 全暗」时直接返回与展开采样结果一致，不会留硬阶梯
+    const float2 probeR = radius * SI_SHADOW_PROBE_SCALE;
+    const float d = 0.70710678f;   // cos45°
+    const float2 probeDirs[8] = {
+        float2(1.0f, 0.0f),  float2(d, d),   float2(0.0f, 1.0f),  float2(-d, d),
+        float2(-1.0f, 0.0f), float2(-d, -d), float2(0.0f, -1.0f), float2(d, -d),
+    };
+    float litSum = center;
+    [unroll] for (uint p = 0u; p < 8u; ++p) {
+        litSum += gShadowMap.SampleCmpLevelZero(gShadowSampler, float3(uv + probeDirs[p] * probeR, cascade),
+                                               compareDepth);
+    }
+    if (litSum > 8.5f) return 1.0f;                          // 完全受光：不付 Poisson 采样
+    if (litSum < 0.5f) return lerp(1.0f, 0.0f, fade);        // 完全遮挡：直接压到阴影强度
+
+    // ── 3) 半影区：整盘按每像素角度旋转后做 Poisson 采样 ──
+    const float angle = ShadowDiskAngle(pixel);
+    const float ca = cos(angle);
+    const float sa = sin(angle);
+    float sum = center;
+    [unroll] for (uint i = 0u; i < SI_SHADOW_POISSON_SAMPLES; ++i) {
+        const uint idx = (i * 16u) / SI_SHADOW_POISSON_SAMPLES;   // 8/12/16 点均可均匀取子集
+        const float2 q = kPoissonDisk16[idx] * radius;
+        sum += gShadowMap.SampleCmpLevelZero(gShadowSampler,
+                                            float3(uv + float2(q.x * ca - q.y * sa, q.x * sa + q.y * ca), cascade),
+                                            compareDepth);
+    }
+    sum /= float(SI_SHADOW_POISSON_SAMPLES + 1u);
+
+    return lerp(1.0f, sum, fade);
+}
+
+// CSM 选级 + V-21 交界混合
+// pixel 传 SV_Position.xy（像素坐标，用于每像素旋转）
+float SampleShadow(float3 worldPos, float3 N, float2 pixel) {
+    const float viewDist = length(worldPos - gFrame.cameraPosition.xyz);
+    const uint count = (uint)clamp(gFrame.shadowParams.x, 1.0f, (float)SI_MAX_CASCADES);
+
+    // 选级：viewDist 越过第 i 级远距离就进第 i+1 级
+    uint cascade = 0u;
+    [unroll] for (uint i = 1u; i < SI_MAX_CASCADES; ++i) {
+        if (i < count && viewDist > CascadeSplit(i - 1u)) cascade = i;
+    }
+
+    const float vis = SampleCascade(worldPos, N, pixel, cascade, count, viewDist);
+    // 最后一级之外没有更粗的级联可混，直接返回
+    if (SI_CASCADE_BLEND <= 0.0f || cascade + 1u >= count) return vis;
+
+    // 交界混合带：落在本级远端 BLEND 比例区间内时，与下一级按距离 lerp
+    const float nearD = (cascade == 0u) ? 0.0f : CascadeSplit(cascade - 1u);
+    const float farD = CascadeSplit(cascade);
+    const float band = max(farD - nearD, 0.001f) * SI_CASCADE_BLEND;
+    const float w = saturate((viewDist - (farD - band)) / band);
+    if (w <= 0.0f) return vis;
+
+    return lerp(vis, SampleCascade(worldPos, N, pixel, cascade + 1u, count, viewDist), w);
 }
 
 // 主光照：albedo 为线性色彩（视觉可接受的显示色），返回合光后的显示色
@@ -65,19 +214,39 @@ float SampleShadow(float3 worldPos, float3 N) {
 // 用它把色阶抬回中间档，阴影里也保持沙色（冷蓝紫暗阶只属于岩石/植被）。
 float3 StylizedShade(float3 albedo, float3 N, float3 V, float shadow, float roughness, float rimScale,
                      Texture2D<float4> ramp, SamplerState rampSampler, float celBias = 0.0f) {
+#ifdef SI_SHADOW_DEBUG
+    return float3(shadow, shadow, shadow);   // V-27 调试：直接把阴影可见度当灰度输出
+#endif
     float3 L = gFrame.sunDirection.xyz;
     float3 sun = gFrame.sunColor.rgb * gFrame.sunDirection.w;
 
     float ndl = dot(N, L);
     float halfLambert = saturate(ndl * 0.5f + 0.5f + celBias);
-    float cel = SampleRamp(ramp, rampSampler, halfLambert, 0.0f).r;
+    // V-23：行 0 三通道查表即得三级色阶（阶跃在 Ramp 生成时烘好，这里不另算阈值）
+    const float3 tier = SampleRamp(ramp, rampSampler, halfLambert, 0.0f).rgb;
 
-    float3 lit = albedo * cel * sun * shadow;
+    // V-24：明暗交界暖色带——取主交界略偏太阳侧，且**只乘直射光**，所以阴影侧不会被提亮
+    const float term = 1.0f - smoothstep(0.0f, SI_TERM_WIDTH, abs(halfLambert - SI_TERM_POS));
+    const float3 termTint = lerp(float3(1.0f, 1.0f, 1.0f), SI_TERM_WARM, term);
 
-    // 环境光：地平线色与冷蓝紫混合，再抬升暗部（原神暗部不脏不死黑）
-    float3 ambTint = lerp(gFrame.skyHorizon.rgb, SI_SHADOW_TINT, gFrame.ambientTint.a);
-    float3 ambient = albedo * ambTint * gFrame.sunColor.a;
-    ambient = lerp(ambient, albedo * ambTint * 1.55f, 0.35f);
+    // 亮部：直射走 R 色阶；shadow 保持连续乘积（V-20 软边 / V-21 级联混合不受影响）
+    float3 lit = albedo * tier.r * sun * shadow * termTint;
+
+    // 阴影部 → 闭塞暗部：同一个 shadow 连续过渡，软边与级联混合带上不会留新硬边
+    const float shadowMix = 1.0f - shadow;
+    const float occMask =
+        shadowMix * (1.0f - smoothstep(SI_OCCLUSION_FACE_LO, SI_OCCLUSION_FACE_HI, halfLambert));
+
+    // 环境光：受光侧与原版逐字一致（不动亮部观感）；阴影侧换成「冷色相 + 分档」的三级色带，
+    // 逐像素按同一个 shadow 连续混合 → 软边/级联混合带上不会留新硬边
+    const float3 ambTint = lerp(gFrame.skyHorizon.rgb, SI_SHADOW_TINT, gFrame.ambientTint.a);
+    const float3 shadeHue = lerp(ambTint, SI_SHADOW_TINT, SI_SHADOW_HUE_SHIFT);
+    const float3 shadeTone = lerp(shadeHue, SI_OCCLUSION_TINT, occMask) * lerp(tier.g, tier.b, occMask);
+    float3 ambientLit = albedo * ambTint * gFrame.sunColor.a;
+    ambientLit = lerp(ambientLit, albedo * ambTint * 1.55f, 0.35f);
+    float3 ambientTier = albedo * shadeTone * gFrame.sunColor.a;
+    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.55f, 0.35f);
+    const float3 ambient = lerp(ambientLit, ambientTier, shadowMix);
 
     // 风格化高光块：用 smoothstep 切出干净的亮斑（粗糙材质几乎不反光，避免噪点闪碎）
     float3 H = normalize(L + V);
@@ -86,9 +255,9 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float shadow, float roug
     spec = smoothstep(0.18f, 0.38f, spec) * (1.0f - roughness * roughness);
     float3 specular = sun * spec * 0.45f * shadow;
 
-    // 暖色边缘光
+    // 暖色边缘光（V-24：CSM 阴影里只保留一部分 → 高光块/Rim 只在受光侧起主导）
     float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
-    float3 rim = sun * fres * saturate(ndl + 0.55f) * 0.55f * rimScale;
+    float3 rim = sun * fres * saturate(ndl + 0.55f) * 0.55f * rimScale * lerp(SI_RIM_IN_SHADOW, 1.0f, shadow);
 
     return lit + ambient + specular + rim;
 }

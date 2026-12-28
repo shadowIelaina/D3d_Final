@@ -54,13 +54,22 @@ void RampBaker::BuildPixels(uint8_t* rgba) {
             uint8_t* p = rgba + (static_cast<size_t>(row) * kWidth + x) * 4;
 
             switch (row) {
-                case 0: {  // Cel 色阶：3 阶（参数来自 st.cel，默认 = 原硬编码）
+                case 0: {  // Cel 三级色阶（V-23）：R 亮部 / G 阴影部 / B 闭塞暗部
                     const CelRamp& c = st.cel;
-                    float v = c.baseLuminance;
-                    v += c.step1Amp * SoftStep(t, c.step1Pos, 0.0f, c.step1Soft);
-                    v += c.step2Amp * SoftStep(t, c.step2Pos, 0.0f, c.step2Soft);
-                    v += c.step3Amp * SoftStep(t, c.step3Pos, 0.0f, c.step3Soft);
-                    WritePixel(p, v, v, v);
+                    // R：亮部（原三阶，直射光走这条，亮部观感与改前逐通道一致）
+                    float lit = c.baseLuminance;
+                    lit += c.step1Amp * SoftStep(t, c.step1Pos, 0.0f, c.step1Soft);
+                    lit += c.step2Amp * SoftStep(t, c.step2Pos, 0.0f, c.step2Soft);
+                    lit += c.step3Amp * SoftStep(t, c.step3Pos, 0.0f, c.step3Soft);
+                    // G：阴影部（在 CSM 影内部还能再分出两档，阴影里也有转折）
+                    float shade = c.shadeBase;
+                    shade += c.shadeStep1Amp * SoftStep(t, c.shadeStep1Pos, 0.0f, c.shadeStep1Soft);
+                    shade += c.shadeStep2Amp * SoftStep(t, c.shadeStep2Pos, 0.0f, c.shadeStep2Soft);
+                    // B：闭塞暗部（最暗一档；背光 + 被遮挡时才用，不压黑普通阴影）
+                    float occ = c.occBase;
+                    occ += c.occStep1Amp * SoftStep(t, c.occStep1Pos, 0.0f, c.occStep1Soft);
+                    occ += c.occStep2Amp * SoftStep(t, c.occStep2Pos, 0.0f, c.occStep2Soft);
+                    WritePixel(p, lit, shade, occ);
                     break;
                 }
                 case 1: grad(p, st.water, t); break;    // 海水深度

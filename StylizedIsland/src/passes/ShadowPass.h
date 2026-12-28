@@ -1,5 +1,7 @@
 #pragma once
-// CSM 阴影 Pass：3 级级联（每级 2048²），正交包围球拟合 + 纹素对齐。
+// CSM 阴影 Pass：kCascadeCount 级级联（每级 kSize²），正交包围球拟合 + 纹素对齐。
+// V-21：级联数（kMaxCascades）与阴影图边长（kSize）是编译期配置，改这里即可对比 3/4 级与 2048²/4096²。
+// 着色器侧的级联混合带宽度在 StylizedLighting.hlsl 的 SI_CASCADE_BLEND（0 = 关闭）。
 // 渲染地形深度；M3 起在同一级联里追加绘制植被（树/灌木/岩石），M4 再追加道具的实例化深度。
 #include <DirectXMath.h>
 

@@ -16,12 +16,24 @@ struct GradientRow {
     std::array<float, 3> rgbTop;      // t=1 颜色
 };
 
-// Cel 3 阶色阶：起点亮度 + 三段阶跃的幅度与位置（对齐现版 SoftStep）
+// Cel 三级色阶（V-23）：一行 RGB = 三级，逐通道独立成阶（阶跃全是 SoftStep，保持卡通分段感）
+//   R 亮部    —— 直射光走的原 Cel 三阶（默认值即改前硬编码，亮部观感不变）
+//   G 阴影部  —— CSM 影里的两档转折（相对原环境光当量的倍率，<1 更暗、>1 更亮）
+//   B 闭塞暗部 —— 背光 + 被遮挡才走的最暗一档（比阴影部更深更冷）
 struct CelRamp {
+    // R：亮部（原三阶）
     float baseLuminance = 0.34f;       // 暗部起步亮度（现版 0.34）
     float step1Amp = 0.30f, step1Pos = 0.36f, step1Soft = 0.035f;
     float step2Amp = 0.28f, step2Pos = 0.66f, step2Soft = 0.030f;
     float step3Amp = 0.08f, step3Pos = 0.93f, step3Soft = 0.020f;
+    // G：阴影部（两档，幅度小 → 阴影里也有体积与转折；上限 1.0 = 不越过原环境光当量）
+    float shadeBase = 0.64f;
+    float shadeStep1Amp = 0.24f, shadeStep1Pos = 0.40f, shadeStep1Soft = 0.055f;
+    float shadeStep2Amp = 0.12f, shadeStep2Pos = 0.72f, shadeStep2Soft = 0.045f;
+    // B：闭塞暗部（最暗一档，扁而深，只在背光侧启用）
+    float occBase = 0.40f;
+    float occStep1Amp = 0.14f, occStep1Pos = 0.50f, occStep1Soft = 0.060f;
+    float occStep2Amp = 0.08f, occStep2Pos = 0.82f, occStep2Soft = 0.050f;
 };
 
 // 天空 / 雾 / 光照

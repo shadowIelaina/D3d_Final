@@ -51,6 +51,16 @@ public:
     // 退出漫游：回到进入前的 Follow 状态（m_follow* 未被 UpdateOrbit 改动 → 原位恢复，无跳镜）
     void ExitRoamToFollow();
 
+    // ── P2 V-14/V-15 流程演出（开场推镜 / 登顶环绕）──
+    // 直接给定机位（轨道 target + yaw/pitch/distance），与漫游 Orbit 共用渲染数学但**不吃输入**
+    // （演出期间调用方跳过 Update）；不写 m_roamHome*，不动 Follow 状态
+    void SetCinematicOrbit(const DirectX::XMFLOAT3& target, float yaw, float pitch, float distance);
+    // 演出收束：把模式与 Orbit 字段拨回当前 Follow 状态（机位与运镜终点一致，不跳镜）
+    void EndCinematic();
+    // 当前 Follow 状态对应的机位（eye/target）——演出运镜的收束终点 / 目标点
+    void FollowPose(DirectX::XMFLOAT3& outEye, DirectX::XMFLOAT3& outTarget) const;
+    bool Cinematic() const { return m_cinematic; }
+
     DirectX::XMMATRIX View() const;
     DirectX::XMMATRIX Proj() const;          // 含 TAA 亚像素抖动
     DirectX::XMMATRIX ViewProj() const;      // 含 TAA 亚像素抖动（场景渲染用）
@@ -113,6 +123,9 @@ private:
     float m_roamHomeYaw = 0.0f;
     float m_roamHomePitch = 0.0f;
     float m_roamHomeDistance = 0.0f;
+
+    // ── P2 V-14/V-15 演出机位（为 true 时调用方跳过 Update，机位由流程直接驱动） ──
+    bool m_cinematic = false;
 };
 
 }  // namespace si

@@ -26,7 +26,7 @@
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
-    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / R 回存档点 / TAB 漫游镜头") \
+    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / R 回存档点（通关后重开）/ TAB 漫游镜头") \
     X(HudKeyMisc, "M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / ESC 关闭海图或退出") \
     /* ── P0.5 漫游镜头（Tab 开关；徽标 + 操作行 + F1 面板读数） ── */                              \
     X(RoamBadge, "漫游镜头")                                                                          \
@@ -39,6 +39,7 @@
     X(PassSky, "天空")                                                                                \
     X(PassTerrain, "地形")                                                                            \
     X(PassProp, "道具")                                                                               \
+    X(PassDebris, "碎石")                                                                             \
     X(PassOutline, "描边")                                                                            \
     X(PassVeg, "植被")                                                                                \
     X(PassWater, "水面")                                                                              \
@@ -67,6 +68,27 @@
     X(PromptBreak, "击碎")                                                                            \
     X(PromptPush, "推动")                                                                             \
     X(PromptUse, "交互")                                                                              \
+    /* ── P2 V-13：顶部目标引导行（罗盘下方，随 GameFlow 阶段切换） ── */                              \
+    X(ObjectivePrefix, "当前目标 : ")                                                                 \
+    X(ObjectiveIntro, "登岛  -  神社之岛")                                                            \
+    X(ObjectiveLantern, "点亮石灯")                                                                   \
+    X(ObjectiveRock, "击碎挡路的岩石")                                                                \
+    X(ObjectiveBlock, "把石块推到石座凹槽")                                                           \
+    X(ObjectiveSummit, "登上山顶的鸟居")                                                              \
+    X(ObjectiveClear, "第一关通关")                                                                   \
+    X(ObjectiveLeave, "乘船离岛")                                                                     \
+    /* ── P2 V-14 开场运镜：字幕 + 首操作提示 + 跳过提示（淡入黑场由叠层绘制） ── */                       \
+    X(IntroTitle, "神社之岛  -  第一关  登岛")                                                        \
+    X(IntroHint, "WASD 移动  /  E 交互  /  Tab 漫游镜头")                                             \
+    X(IntroSkip, "任意键  跳过")                                                                      \
+    /* ── P2 V-15 登顶结算：金色横幅 + 结算面板（用时 / 收集 / 石灯） ── */                                \
+    X(ResultTitle, "第一关通关")                                                                      \
+    X(ResultTime, "用时   %02u 分 %04.1f 秒")                                                         \
+    X(ResultCollected, "收集   %u / %u")                                                              \
+    X(ResultLantern, "石灯   %s")                                                                     \
+    X(ResultLit, "已点亮")                                                                            \
+    X(ResultUnlit, "未点亮")                                                                          \
+    X(ResultClose, "[E] 关闭   -   [R] 重新开始本关")                                                 \
     /* ── 岛屿名 / 事件横幅（C-03） ── */                                                              \
     X(Isle1, "神社之岛")                                                                              \
     X(Isle2, "渔村之岛")                                                                              \
@@ -152,9 +174,9 @@ inline const char* PassLabel(const char* english) {
     };
     static constexpr Entry kTable[] = {
         {"SHADOW", PassShadow}, {"SKY", PassSky},       {"TERRAIN", PassTerrain}, {"PROP", PassProp},
-        {"OUTLINE", PassOutline}, {"VEG", PassVeg},     {"WATER", PassWater},     {"CLOUD", PassCloud},
-        {"TAA", PassTaa},         {"SSAO", PassSsao},   {"BLOOM", PassBloom},     {"POST", PassPost},
-        {"HUD", PassHud},
+        {"DEBRIS", PassDebris}, {"OUTLINE", PassOutline}, {"VEG", PassVeg},     {"WATER", PassWater},
+        {"CLOUD", PassCloud},   {"TAA", PassTaa},       {"SSAO", PassSsao},       {"BLOOM", PassBloom},
+        {"POST", PassPost},     {"HUD", PassHud},
     };
     for (const Entry& e : kTable) {
         if (std::strcmp(e.en, english) == 0) return e.zh;

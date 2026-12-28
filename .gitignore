@@ -19,3 +19,13 @@ tools/python/
 
 # 旧课程项目归档（未纳入本仓库）
 _resources/
+
+# AI 会话附件 / 工作区元数据（本机工具产物）
+.trae/
+.workbuddy/
+
+# Windows 快捷方式
+*.lnk
+
+# 根目录过期草稿（内容已过期，不入库）
+/StylizedIsland_B_后续工作计划.md

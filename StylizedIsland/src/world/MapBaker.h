@@ -33,6 +33,9 @@ public:
     // P1 V-10：把 (wx,wz) 半径内尚未发现的地标标记 discovered=1，返回新发现数
     uint32_t MarkLandmarksDiscovered(float wx, float wz, float radius);
 
+    // P2 V-19：关卡重开——迷雾掩码回到全未探明、地标发现标记清零（底图本身不重烘焙）
+    void ResetExploration();
+
     // 把底图导出为 BMP 供离线对照（路线 C 开工前的视觉验收）；失败返回 false
     // 注意：不写 PNG（需 zlib）；BMP 无压缩、零依赖，Windows 直接可打开
     bool SavePreviewBmp(const std::wstring& path) const;

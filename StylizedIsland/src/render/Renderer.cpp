@@ -1,15 +1,18 @@
-#include "render/Renderer.h"
+﻿#include "render/Renderer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 
 #include "core/Input.h"
 #include "core/Log.h"
 #include "ui/UiText.h"
 #include "gameplay/GameSession.h"
+#include "world/IniDoc.h"
 
 using namespace DirectX;
 
@@ -56,12 +59,62 @@ float Smooth01(float t) {
     t = Saturate(t);
     return t * t * (3.0f - 2.0f * t);
 }
+// P2 V-14/V-15：运镜机位插值（eye / target 分别 lerp）
+XMFLOAT3 Lerp3(const XMFLOAT3& a, const XMFLOAT3& b, float t) {
+    t = Saturate(t);
+    return XMFLOAT3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+}
+
+// P2 V-13：GameFlow 阶段 → 顶部目标引导行文案（界面文案唯一来源仍是 UiText.h）
+const char* ObjectiveTextForStage(FlowStage stage) {
+    switch (stage) {
+        case FlowStage::Intro: return UiText::ObjectiveIntro;
+        case FlowStage::ToLantern: return UiText::ObjectiveLantern;
+        case FlowStage::ToRock: return UiText::ObjectiveRock;
+        case FlowStage::ToBlock: return UiText::ObjectiveBlock;
+        case FlowStage::ToSummit: return UiText::ObjectiveSummit;
+        case FlowStage::Cleared: return UiText::ObjectiveClear;
+        case FlowStage::Epilogue: return UiText::ObjectiveLeave;
+        default: return nullptr;
+    }
+}
+
+// P1 V-08 收尾：碎石粒子参数可被岛 ini 的 [fx.debris] 覆盖（数量 / 初速 / 寿命 / 重力）。
+// 该节不属于世界数据，IslandDesc 的未知键白名单不涉及；缺省值全部来自 DebrisPass::Params 常量。
+void LoadDebrisParams(const std::wstring& iniPath, DebrisPass::Params& p) {
+    IniDoc ini;
+    if (!ini.Load(iniPath)) return;   // 岛 ini 已加载成功时不会走到这里；失败沿用代码常量
+
+    uint32_t u = 0;
+    float f = 0.0f;
+    if (ini.GetUInt("fx.debris", "count", u)) {
+        p.chunkCount = u < DebrisPass::kMaxChunks ? u : DebrisPass::kMaxChunks;
+    }
+    if (ini.GetUInt("fx.debris", "dust", u)) {
+        p.dustCount = u < DebrisPass::kMaxDust ? u : DebrisPass::kMaxDust;
+    }
+    if (ini.GetFloat("fx.debris", "speed", f) && f > 0.0f) p.speed = f;
+    if (ini.GetFloat("fx.debris", "life", f) && f > 0.0f) p.life = f;
+    if (ini.GetFloat("fx.debris", "gravity", f) && f >= 0.0f) p.gravity = f;
+    if (ini.GetFloat("fx.debris", "dust_life", f) && f > 0.0f) p.dustLife = f;
+    if (ini.GetFloat("fx.debris", "dust_rise", f) && f >= 0.0f) p.dustRise = f;
+}
 }  // namespace
 
 void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_hwnd = hwnd;
     m_width = width;
     m_height = height;
+
+    // V-27：性能回归 / 截帧（--bench / --bench-sweep / --shot）。默认全关，正常启动不受影响。
+    // bench 固定机位 + 默认关 vsync（< 4 ms 的帧在 60 Hz vsync 下会被强制拉成 16.7 ms，测不出真值）
+    m_bench = m_launch.bench;
+    m_benchSweep = m_launch.benchSweep;
+    if (m_bench) m_hudVisible = false;   // 回归测的是正常游戏画面（调试面板默认收起）
+    if (m_bench) {
+        m_vsync = (m_launch.benchVsync > 0);
+        m_hudVisible = false;   // 调试面板关掉：回归测的是正常游戏画面（导航叠层仍渲染）
+    }
 
     // 着色器编译器只依赖 dxcompiler.dll，与设备无关
     if (!m_compilerReady) {
@@ -75,6 +128,16 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     const uint32_t worldSeed = islandLoaded ? m_world.Desc().seed : kTerrainSeed;
     if (!islandLoaded) {
         LogWarn("P1/V-07 island_%02u.ini 加载失败，沿用硬编码首岛（seed %u）", islandId, kTerrainSeed);
+    }
+
+    // P1 V-08 收尾：击碎岩石的碎石粒子参数（代码常量缺省；岛 ini [fx.debris] 可覆盖）
+    {
+        DebrisPass::Params debrisParams{};
+        if (islandLoaded) LoadDebrisParams(WorldRuntime::IslandPath(islandId), debrisParams);
+        m_debrisPass.Configure(debrisParams);
+        LogInfo("碎石粒子参数：碎石 %u 块 / 尘土 %u 团 / 初速 %.2f m/s / 寿命 %.2f s / 重力 %.1f m/s2",
+                debrisParams.chunkCount, debrisParams.dustCount, debrisParams.speed, debrisParams.life,
+                debrisParams.gravity);
     }
 
     // 地形 CPU 生成只做一次（设备丢失后直接复用）
@@ -107,6 +170,7 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     m_camera.SetFollowTerrain(&m_terrain);   // 原神式自由视角：向上看时相机贴地/入水抬升用
     RecomputeSun();
 
+
     // 路线 C：导航叠层状态归零（地图关闭、无图钉、罗盘隐藏；--demo-ui 时由假数据源逐帧填充）
     m_navState = NavState{};
     m_navEvents.clear();
@@ -134,6 +198,17 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     }
     m_prevGameMode = m_gameSession.Mode();
     m_prevRoam = false;
+
+    // V-27：bench / 截帧跳过开场运镜（否则固定机位会被 Intro 运镜覆盖），并切到指定观察机位
+    if (m_bench) {
+        m_gameSession.SkipIntro();
+        static const char* kViewNames[] = {"hero", "torii", "far", "ocean", "sky"};
+        const int view = std::clamp(m_launch.benchView, 0, 4);
+        LogInfo("[V-27] bench 模式：view=%s frames=%d warmup=%d sweep=%d vsync=%d", kViewNames[view],
+                m_launch.benchFrames, m_launch.benchWarmup, m_benchSweep ? 1 : 0, m_vsync ? 1 : 0);
+        BenchSetConfig(m_benchSweep ? 0u : 15u);   // 单组合默认全开（O/B/N/T 都 1）
+        BenchApplyView();
+    }
 
     LogInfo("启动开关注入：demoNav=%d demoUi=%d island=%d style=%d startBoat=%d（默认相机 Follow；TAB 漫游镜头）",
             m_launch.demoNav ? 1 : 0, m_launch.demoUi ? 1 : 0, m_launch.island, m_launch.style,
@@ -194,6 +269,8 @@ void Renderer::CreateSceneResources() {
     m_terrainPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
     m_vegetationPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
     m_propPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_debrisPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
+    m_collectibles.Create(m_device.Get(), m_compiler, kSceneColorFormat, m_uploader);
     m_waterPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
     m_cloudPass.Create(m_device.Get(), m_compiler, kSceneColorFormat);
 
@@ -208,6 +285,8 @@ void Renderer::DestroySceneResources(bool waitForGpu) {
     m_postPass.Destroy();
     m_cloudPass.Destroy();
     m_waterPass.Destroy();
+    m_debrisPass.Destroy();
+    m_collectibles.Destroy();
     m_propPass.Destroy();
     m_vegetationPass.Destroy();
     m_terrainPass.Destroy();
@@ -369,6 +448,265 @@ void Renderer::RecomputeSun() {
 }
 
 // ─────────────────────────────────────────────────────────────
+// P2 V-14/V-15：流程演出机位（开场推镜 / 登顶环绕 / 面板关闭后的收束）
+//   · 全部由 GameSession 的流程状态 + 当前 Follow 机位算出（纯函数，不改任何状态）
+//   · 两种演出都用「eye + target」描述，再换算成相机轨道参数，与 Follow/漫游共用一套渲染数学
+// ─────────────────────────────────────────────────────────────
+Renderer::CineCamPose Renderer::ComputeCinePose() const {
+    CineCamPose pose{};
+    XMFLOAT3 followEye{};
+    XMFLOAT3 followTarget{};
+    m_camera.FollowPose(followEye, followTarget);
+
+    // ── V-14 开场：从海面/码头一侧的高处推进到角色落位（3 s，smoothstep 缓动） ──
+    if (m_gameSession.IntroActive()) {
+        const PlayerPose& pp = m_gameSession.Player().Pose();
+        float cx = 0.0f, cz = 0.0f;
+        if (m_worldReady) {
+            cx = m_world.Desc().center.x;
+            cz = m_world.Desc().center.z;
+        }
+        // 朝外海方向（角色/船相对岛心的朝向）：起点悬在近海海面上空，正对出生点与岛
+        float ox = pp.x - cx, oz = pp.z - cz;
+        const float len = std::sqrt(ox * ox + oz * oz);
+        if (len > 1e-3f) {
+            ox /= len;
+            oz /= len;
+        } else {
+            ox = 0.0f;
+            oz = 1.0f;
+        }
+        const XMFLOAT3 startTarget(pp.x, pp.y + 5.0f, pp.z);
+        const XMFLOAT3 startEye(pp.x + ox * 46.0f, pp.y + 30.0f, pp.z + oz * 82.0f);
+        const float t = m_gameSession.IntroProgress();
+        pose.eye = Lerp3(startEye, followEye, Smooth01(t));
+        pose.target = Lerp3(startTarget, followTarget, Smooth01(t * 1.25f));   // 视线先到位，镜头再收
+        return pose;
+    }
+
+    // ── P2 V-17 落水/越界/掉出世界的短表现：保持 Follow 机位 + 衰减轻晃（角色下沉由 hero 实例做） ──
+    if (m_gameSession.RespawnActive()) {
+        const float p = m_gameSession.RespawnProgress();
+        const float damp = (1.0f - p) * (1.0f - p);
+        pose.eye = followEye;
+        pose.target = followTarget;
+        pose.eye.x += std::sin(p * 57.0f) * 0.10f * damp;
+        pose.eye.y += std::sin(p * 43.0f + 1.3f) * 0.07f * damp;
+        pose.target.x += std::sin(p * 49.0f + 2.4f) * 0.05f * damp;
+        pose.target.z += std::sin(p * 37.0f + 0.6f) * 0.05f * damp;
+        return pose;
+    }
+
+    // ── V-15 登顶结算：环绕运镜（≈120°/3.6 s）→ 面板关闭后 0.55 s 收束回 Follow ──
+    const PlayerPose& pp = m_gameSession.Player().Pose();
+    const float cine = m_gameSession.CineSeconds();
+    const float orbitT = Saturate(cine / GameSession::kResultOrbitSeconds);
+
+    // 环绕基准 = 进入结算时的 Follow 机位（从当前视角接上，不跳镜）
+    const float dx = followEye.x - followTarget.x;
+    const float dy = followEye.y - followTarget.y;
+    const float dz = followEye.z - followTarget.z;
+    const float d0 = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const float yaw0 = (d0 > 1e-3f) ? std::atan2(dx, dz) : 0.0f;
+    const float pitch0 = (d0 > 1e-3f) ? std::asin(std::clamp(dy / d0, -1.0f, 1.0f)) : 0.27f;
+    const float dist0 = (d0 > 1e-3f) ? d0 : 6.0f;
+
+    auto orbitAt = [&](float t) {
+        CineCamPose p{};
+        const float e = Smooth01(t);
+        p.target = Lerp3(followTarget, XMFLOAT3(pp.x, pp.y + 1.35f, pp.z), e);
+        const float yaw = yaw0 + 2.1f * e;                    // 环绕扫过 ≈120°
+        const float pitch = pitch0 + (0.34f - pitch0) * e;
+        const float dist = dist0 + (8.6f - dist0) * e;
+        const float cp = std::cos(pitch);
+        const float sp = std::sin(pitch);
+        p.eye = XMFLOAT3(p.target.x + dist * cp * std::sin(yaw), p.target.y + dist * sp,
+                         p.target.z + dist * cp * std::cos(yaw));
+        return p;
+    };
+
+    pose = orbitAt(orbitT);
+    if (m_gameSession.Cine() == GameSession::CineKind::ResultReturn) {
+        const float r = Saturate(m_gameSession.CineReturnSeconds() / GameSession::kResultReturnSeconds);
+        const CineCamPose end = orbitAt(1.0f);
+        pose.eye = Lerp3(end.eye, followEye, Smooth01(r));
+        pose.target = Lerp3(end.target, followTarget, Smooth01(r));
+    }
+    return pose;
+}
+
+void Renderer::ApplyCinePose(const CineCamPose& pose) {
+    const float dx = pose.eye.x - pose.target.x;
+    const float dy = pose.eye.y - pose.target.y;
+    const float dz = pose.eye.z - pose.target.z;
+    const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < 1e-3f) return;
+    const float yaw = std::atan2(dx, dz);
+    const float pitch = std::asin(std::clamp(dy / dist, -1.0f, 1.0f));
+    m_camera.SetCinematicOrbit(pose.target, yaw, pitch, dist);
+}
+
+// ─────────────────────────────────────────────────────────────
+// V-27 性能回归 / 截帧
+// ─────────────────────────────────────────────────────────────
+namespace {
+// 中位数（拷贝排序，样本只有几百个，开销可忽略）
+float MedianOf(std::vector<float> v) {
+    if (v.empty()) return 0.0f;
+    const size_t mid = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + mid, v.end());
+    return v[mid];
+}
+}  // namespace
+
+void Renderer::BenchSetConfig(uint32_t config) {
+    m_benchConfig = config & 15u;
+    m_outlineVisible = (m_benchConfig & 1u) != 0;
+    m_bloomEnabled = (m_benchConfig & 2u) != 0;
+    m_ssaoEnabled = (m_benchConfig & 4u) != 0;
+    m_taaEnabled = (m_benchConfig & 8u) != 0;
+    m_taaHistoryValid = false;
+    m_taaPhase = 0;
+    m_benchFrameNo = 0;
+    m_benchCollected = 0;
+    m_benchTotals.clear();
+    m_benchWall.clear();
+    for (std::vector<float>& s : m_benchPass) s.clear();
+    m_benchLastTick = 0.0;
+}
+
+void Renderer::BenchApplyView() {
+    const PlayerPose& pp = m_gameSession.Player().Pose();
+    // V-27 默认（view=0）：俯视角色脚下——脚底与地面接触阴影、角色自阴影最容易暴露浮空/acne
+    XMFLOAT3 target(pp.x, pp.y + 0.35f, pp.z);
+    // 太阳方位 ≈0.72 rad，影子朝 -X-Z 方向投；机位放在 +X+Z 一侧朝里看，影子才会朝镜头铺开
+    float yaw = pp.yaw;
+    float pitch = 0.62f;
+    float dist = 3.4f;
+    switch (std::clamp(m_launch.benchView, 0, 4)) {
+        case 1: {   // 鸟居（山顶）：俯视柱脚与地面接触处，最容易看出浮空 / 接触阴影断开
+            float gx = -2.0f, gz = -14.0f;
+            if (m_worldReady) {
+                gx = m_world.Desc().summit.x;
+                gz = m_world.Desc().summit.z;
+            }
+            target = XMFLOAT3(gx, m_terrain.HeightAt(gx, gz) + 1.0f, gz);
+            yaw = 0.9f + 3.14159265f;
+            pitch = 0.42f;
+            dist = 9.0f;
+            break;
+        }
+        case 2: {   // 远景全景：整岛 + 三级级联同时入画
+            XMFLOAT3 c(0.0f, 18.0f, 0.0f);
+            if (m_worldReady) c = XMFLOAT3(m_world.Desc().center.x, 18.0f, m_world.Desc().center.z);
+            target = c;
+            yaw = 0.72f + 3.14159265f;
+            pitch = 0.58f;
+            dist = 150.0f;
+            break;
+        }
+        case 3: {   // 码头边海面：水面 + 船影 + 岸边道具
+            float gx = -22.0f, gz = 146.0f;
+            if (m_worldReady) {
+                gx = m_world.Desc().dock.x;
+                gz = m_world.Desc().dock.z;
+            }
+            target = XMFLOAT3(gx, 0.8f, gz);
+            yaw = 0.4f;
+            pitch = 0.26f;
+            dist = 13.0f;
+            break;
+        }
+        case 4: {   // 以天空为主：低对比度画面，用来验证 TAA 的读带宽/内容依赖
+            target = XMFLOAT3(pp.x, pp.y + 18.0f, pp.z);
+            yaw = pp.yaw;
+            pitch = -0.55f;   // 机位在目标下方 → 镜头抬头
+            dist = 6.0f;
+            break;
+        }
+        default: break;
+    }
+    m_camera.SetCinematicOrbit(target, yaw, pitch, dist);
+}
+
+void Renderer::BenchTick(uint32_t frameIndex) {
+    if (!m_bench || m_benchDone) return;
+    constexpr uint32_t kSlots = 16;
+
+    // 墙钟帧间隔：含等待该帧资源 + 提交 + 呈现（与看门狗/计时器口径一致，反映真实帧节奏）
+    const double now = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
+    const double wall = (m_benchLastTick > 0.0) ? (now - m_benchLastTick) : 0.0;
+    m_benchLastTick = now;
+
+    // 预热 + 3 帧读回延迟（Profiler 的 Collect 在本帧开头读回 3 帧前的数据）
+    const uint32_t firstSample = static_cast<uint32_t>(std::max(m_launch.benchWarmup, 0)) + 3u;
+    const uint32_t frameBudget = static_cast<uint32_t>(std::max(m_launch.benchFrames, 1));
+    if (m_benchFrameNo >= firstSample && m_benchCollected < frameBudget) {
+        const uint32_t passCount = std::min(m_profiler.PassCount(frameIndex), kSlots);
+        if (m_benchCollected == 0) {
+            // 首个采样帧确定 Pass 布局（各级固定 14 个槽）
+            for (uint32_t i = 0; i < passCount; ++i) m_benchPass[i].reserve(frameBudget);
+            m_benchTotals.reserve(frameBudget);
+            m_benchWall.reserve(frameBudget);
+        }
+        for (uint32_t i = 0; i < passCount; ++i) {
+            m_benchPass[i].push_back(m_profiler.PassMs(frameIndex, i));
+        }
+        m_benchTotals.push_back(m_profiler.TotalMs(frameIndex));
+        if (wall > 0.0 && wall < 1000.0) m_benchWall.push_back(static_cast<float>(wall));
+        ++m_benchCollected;
+    }
+    ++m_benchFrameNo;
+
+    if (m_benchCollected >= frameBudget) {
+        // 记录当前组合的结果
+        char line[512];
+        char cfg[8];
+        std::snprintf(cfg, sizeof(cfg), "%02u", m_benchConfig);
+        int written = std::snprintf(line, sizeof(line), "[BENCH] cfg=%s O=%u B=%u N=%u T=%u  total=%.3f  wall=%.3f  |",
+                                    cfg, (m_benchConfig & 1u) ? 1u : 0u, (m_benchConfig & 2u) ? 1u : 0u,
+                                    (m_benchConfig & 4u) ? 1u : 0u, (m_benchConfig & 8u) ? 1u : 0u,
+                                    MedianOf(m_benchTotals), MedianOf(m_benchWall));
+        for (uint32_t i = 0; i < kSlots && written > 0 && written < (int)sizeof(line); ++i) {
+            if (m_benchPass[i].empty()) continue;
+            const char* name = m_benchPass[i].size() ? m_profiler.PassName(frameIndex, i) : "";
+            if (name == nullptr || name[0] == '\0') continue;
+            written += std::snprintf(line + written, sizeof(line) - static_cast<size_t>(written), " %s=%.3f",
+                                     name, MedianOf(m_benchPass[i]));
+        }
+        m_benchReport += line;
+        m_benchReport += "\n";
+        LogInfo("%s", line);
+
+        if (m_benchSweep && m_benchConfig < 15u) {
+            BenchSetConfig(m_benchConfig + 1u);
+        } else {
+            BenchFinish();
+        }
+    }
+}
+
+void Renderer::BenchFinish() {
+    m_benchDone = true;
+    char head[256];
+    std::snprintf(head, sizeof(head), "# V-27 bench：view=%d frames=%d warmup=%d vsync=%d sweep=%d (单位 ms，中位数)\n",
+                  std::clamp(m_launch.benchView, 0, 4), m_launch.benchFrames, m_launch.benchWarmup,
+                  m_vsync ? 1 : 0, m_benchSweep ? 1 : 0);
+    m_benchReport = std::string(head) + m_benchReport;
+    std::ofstream out("bench_report.txt", std::ios::binary | std::ios::trunc);
+    if (out) {
+        out.write(m_benchReport.data(), static_cast<std::streamsize>(m_benchReport.size()));
+        out.close();
+        LogInfo("[V-27] bench 完成，结果写入 bench_report.txt");
+    } else {
+        LogWarn("[V-27] bench 结果写入 bench_report.txt 失败（工作目录不可写？）");
+    }
+}
+
+
+// ─────────────────────────────────────────────────────────────
 // 每帧
 // ─────────────────────────────────────────────────────────────
 void Renderer::Frame(const FrameContext& ctx) {
@@ -382,6 +720,7 @@ void Renderer::Frame(const FrameContext& ctx) {
 
     // 2) 读回上一轮已完成的 GPU 计时（此时数据一定就绪）
     m_profiler.Collect(frameIndex);
+    if (m_bench) BenchTick(frameIndex);
 
     // 3) 重置命令行与上传竞技场
     SI_CHECK(slot.allocator->Reset(), "CommandAllocator::Reset");
@@ -395,6 +734,12 @@ void Renderer::Frame(const FrameContext& ctx) {
     // P0 V-01/V-02：真实模式 GameSession 是玩法与 mapOpen 的唯一状态机；
     //               --demo-ui 只是数据源开关（假位姿 / 假事件 / 叠层管 M），叠层本身始终渲染
     m_gameSession.Update(ctx.deltaSeconds, *ctx.input, m_terrain);
+    // P2 V-19：关卡重开边沿——收集物可视条目整体重建（清掉「已拾取缩没」的残留），
+    //   交互物实例由下面的 SyncInteractables 按复位后的状态自动回位（石灯灭 / 岩石重现 / 石块回起点）
+    if (m_gameSession.ConsumeLevelRestart()) {
+        m_collectibles.Reset();
+        LogInfo("[V-19] 渲染侧复位：收集物可视条目重建");
+    }
     const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
 
     // 4.1) 路线 C：真实模式直接以 GameSession::Nav() 为叠层状态（C 的 UI 状态写回同一份，跨帧保持）；
@@ -407,6 +752,9 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_gameSession.SetRoam(false);
     }
     const bool roam = m_gameSession.RoamMode();
+    // P2 V-14/V-15：流程演出中（开场 3 s 运镜 / 登顶环绕与结算面板）——玩法已由 GameSession 冻结，
+    // 相机改由本次 Frame 末尾的 ComputeCinePose 直接驱动（不吃鼠标/键盘，也不做输入驱动的相机更新）
+    const bool cineBusy = m_gameSession.CineBusy();
     // P1 V-10：真实模式世界事件（交互触发 / 发现 / 存档…）→ m_navEvents → 横幅队列 + 占位音效
     if (!m_demoUi) {
         m_gameSession.DrainWorldEvents(m_navEvents);
@@ -414,7 +762,22 @@ void Renderer::Frame(const FrameContext& ctx) {
     // P1 V-08：交互物状态变化同步到道具实例（石灯点亮发光 / 岩石击碎消失 / 石块推走）
     if (m_worldReady) {
         m_props.SyncInteractables(m_world, m_terrain, m_uploader);
+        // P1 V-08 收尾：岩石击碎 → 原位置播碎石 + 尘土（岩石实例的隐藏逻辑不变；粒子播完自清）
+        for (const Props::BreakBurst& b : m_props.PendingBreaks()) {
+            m_debrisPass.SpawnBurst(b.x, b.y, b.z);
+            LogInfo("[FX] 岩石击碎 @(%.1f, %.1f, %.1f)：碎石 %u 块 + 尘土 %u 团", b.x, b.y, b.z,
+                    m_debrisPass.GetParams().chunkCount, m_debrisPass.GetParams().dustCount);
+        }
+        m_props.ClearPendingBreaks();
+        // P1 V-16：收集物外观——悬浮 / 缓慢自转 / 拾取缩没；拾取那一帧复用碎石池放一小簇金色闪屑
+        m_collectibles.Update(ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds), m_world, m_terrain);
+        for (const CollectiblePass::Burst& b : m_collectibles.PendingBursts()) {
+            m_debrisPass.SpawnPickupBurst(b.x, b.y, b.z);
+            LogInfo("[FX] 收集物拾取 @(%.1f, %.1f, %.1f)：金色闪屑 12 颗", b.x, b.y, b.z);
+        }
+        m_collectibles.ClearPendingBursts();
     }
+    m_debrisPass.Update(ctx.deltaSeconds, m_terrain);
     // --demo-ui 演示层不参与漫游：漫游中冻结假时钟/假事件，且 M/Esc 不再由图内消费（Esc 交给 HandleBack 先退漫游）
     if (m_demoUi && !roam) {
         m_navOverlay.AdvanceDemo(nav, m_navEvents, ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds));
@@ -501,12 +864,24 @@ void Renderer::Frame(const FrameContext& ctx) {
     // A-05 收尾：mode 切换（上/下船）时自动切到 Follow 相机（P0 V-06：static 局部改成员）
     // P0.5：漫游中不切（模式冻结不变）；C 切相机已移除，相机只在游玩 Follow / 漫游 Orbit 两态
     if (m_gameSession.Mode() != m_prevGameMode) {
-        if (!roam) m_camera.SetMode(Camera::Mode::Follow);
+        if (!roam && !cineBusy) m_camera.SetMode(Camera::Mode::Follow);
         m_prevGameMode = m_gameSession.Mode();
     }
 
+    // P2 V-14/V-15：演出机位——开场从海面/码头一侧推进到角色落位，登顶环绕 + 面板关闭后收束回 Follow。
+    // 演出结束的那一帧把相机拨回 Follow（运镜终点就是 Follow 机位，收束时不跳镜）。
+    if (cineBusy) {
+        ApplyCinePose(ComputeCinePose());
+    } else if (m_prevCine) {
+        m_camera.EndCinematic();
+    }
+    m_prevCine = cineBusy;
+
     // 4.3) 相机更新：开图时冻结相机输入（滚轮 / 左键归海图用，避免同时拖动相机）；关图恢复
-    if (!nav.mapOpen) {
+    // V-27：bench 模式用固定机位（每帧重设，避免被 Follow / 演出机位覆盖）→ 逐 Pass 计时可比
+    if (m_bench) {
+        BenchApplyView();
+    } else if (!nav.mapOpen && !cineBusy) {
         m_camera.Update(*ctx.input, ctx.deltaSeconds, aspect);
     }
     // P1 过渡（V-10 最小填充）：真实模式罗盘对齐——viewYaw 取相机视线方向的地面投影
@@ -558,7 +933,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         pfc.skyTop = m_skyTop;
         pfc.skyHorizon = m_skyHorizon;
         pfc.ambientTint = m_ambientTint;
-        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.35f, 0.0f);
+        // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
+        //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
+        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.0f,
+                                    1.0f / static_cast<float>(ShadowPass::kSize));
         pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
         pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);
         pfc.screenParams =
@@ -590,7 +968,9 @@ void Renderer::Frame(const FrameContext& ctx) {
             const bool heroVisible = (m_gameSession.Mode() == GameMode::OnFoot) ||
                                      (m_gameSession.Mode() == GameMode::Transition &&
                                       m_gameSession.TransitionTarget() == GameMode::OnFoot);
-            m_props.UpdateHeroInstance(hp.x, hp.y, hp.z, hp.yaw, heroVisible ? 1.2f : 0.0f, m_uploader);
+            // P2 V-17：落水/越界短表现期间角色加速下沉；其余时刻偏移为 0
+            m_props.UpdateHeroInstance(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z, hp.yaw,
+                                       heroVisible ? 1.2f : 0.0f, m_uploader);
         }
 
         // A-06 船尾航迹：BoatController 24 点环形缓冲 → b1 WakeConstantsCB（Water.hlsl 画渐隐弧形尾迹）
@@ -648,7 +1028,23 @@ void Renderer::Frame(const FrameContext& ctx) {
     // ── Pass 3：道具（地标/建筑/小帆船 + 接触阴影 + 细描边，共用主深度） ──
     m_profiler.BeginPass(list, frameIndex, 3, "PROP");
     m_propPass.Render(list, cbAddr, rtv, dsv, m_props, m_srvHeap, m_srvTableBase, m_width, m_height, m_outlineVisible);
+    // P1 V-16：收集物小物件（与道具同源 Ramp 着色 + 描边，写主深度 → 也吃全屏墨线）
+    m_collectibles.Render(list, cbAddr, rtv, dsv, slot.upload, m_srvHeap, m_srvTableBase, m_width, m_height,
+                          m_outlineVisible);
     m_profiler.EndPass(list, frameIndex, 3);
+
+    // ── Pass 4：碎石粒子（击碎岩石的碎块 + 尘土；无粒子时不提交任何 Draw，缓冲每帧从上传竞技场重建） ──
+    m_profiler.BeginPass(list, frameIndex, 4, "DEBRIS");
+    {
+        D3D12_VERTEX_BUFFER_VIEW chunkVb{};
+        D3D12_VERTEX_BUFFER_VIEW dustVb{};
+        uint32_t chunkVerts = 0;
+        uint32_t dustVerts = 0;
+        m_debrisPass.BuildVertices(camPos, slot.upload, chunkVb, chunkVerts, dustVb, dustVerts);
+        m_debrisPass.Render(list, cbAddr, rtv, dsv, chunkVb, chunkVerts, dustVb, dustVerts, m_srvHeap,
+                            m_srvTableBase, m_width, m_height);
+    }
+    m_profiler.EndPass(list, frameIndex, 4);
 
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（全屏描边读深度）。
     // 此时深度缓冲里只有地形 + 道具，不含植被/草：否则 1~2 px 粗的草叶会被当成深度不连续处整株描成墨色
@@ -658,11 +1054,11 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 4：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景；随后由 TAA 抗锯齿）。
+    // ── Pass 5：全屏深度/法线描边（Roberts Cross → 墨线 alpha 混合盖到 HDR 场景；随后由 TAA 抗锯齿）。
     //            植被 / 水面 / 云在它之后绘制，会自然覆盖落在它们背后的墨线，所以草簇与树冠不会被描成黑边 ──
-    m_profiler.BeginPass(list, frameIndex, 4, "OUTLINE");
+    m_profiler.BeginPass(list, frameIndex, 5, "OUTLINE");
     m_postPass.RenderOutline(list, cbAddr, m_srvHeap, m_depthSrvIndex, m_outlineVisible ? 0.85f : 0.0f);
-    m_profiler.EndPass(list, frameIndex, 4);
+    m_profiler.EndPass(list, frameIndex, 5);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（植被写主深度）
     {
@@ -671,10 +1067,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 5：植被（树/灌木/草簇/岩石，实例化 + 风场，与地形/道具共用主深度） ──
-    m_profiler.BeginPass(list, frameIndex, 5, "VEG");
+    // ── Pass 6：植被（树/灌木/草簇/岩石，实例化 + 风场，与地形/道具共用主深度） ──
+    m_profiler.BeginPass(list, frameIndex, 6, "VEG");
     m_vegetationPass.Render(list, cbAddr, rtv, dsv, m_vegetation, m_srvHeap, m_srvTableBase, m_width, m_height);
-    m_profiler.EndPass(list, frameIndex, 5);
+    m_profiler.EndPass(list, frameIndex, 6);
 
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（水面 Pass 要采样它做遮挡与水深）
     {
@@ -683,10 +1079,10 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 6：分层海水（全屏解析海面，alpha 混合到场景与后台缓冲） ──
-    m_profiler.BeginPass(list, frameIndex, 6, "WATER");
+    // ── Pass 7：分层海水（全屏解析海面，alpha 混合到场景与后台缓冲） ──
+    m_profiler.BeginPass(list, frameIndex, 7, "WATER");
     m_waterPass.Render(list, cbAddr, rtv, m_width, m_height, m_srvHeap, m_srvTableBase);
-    m_profiler.EndPass(list, frameIndex, 6);
+    m_profiler.EndPass(list, frameIndex, 7);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（云团要深度测试，下一帧地形也要清深度）
     {
@@ -695,14 +1091,14 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 7：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
-    m_profiler.BeginPass(list, frameIndex, 7, "CLOUD");
+    // ── Pass 8：云团 billboard（每帧 42 顶点上传，深度测试、不写深度） ──
+    m_profiler.BeginPass(list, frameIndex, 8, "CLOUD");
     {
         const D3D12_VERTEX_BUFFER_VIEW cloudVb =
             m_cloudPass.BuildBillboards(camPos, static_cast<float>(ctx.totalSeconds), slot.upload);
         m_cloudPass.Render(list, cbAddr, rtv, dsv, cloudVb, m_width, m_height);
     }
-    m_profiler.EndPass(list, frameIndex, 7);
+    m_profiler.EndPass(list, frameIndex, 8);
 
     // 主深度：DEPTH_WRITE → PIXEL_SHADER_RESOURCE（TAA / SSAO 采样深度重建世界点/法线）
     {
@@ -711,26 +1107,26 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToSrv);
     }
 
-    // ── Pass 8：TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 AABB clamp） ──
-    m_profiler.BeginPass(list, frameIndex, 8, "TAA");
+    // ── Pass 9：TAA（Halton 抖动投影 + 历史重投影 + 3×3 邻域 AABB clamp） ──
+    m_profiler.BeginPass(list, frameIndex, 9, "TAA");
     m_postPass.RenderTaa(list, cbAddr, m_srvHeap, m_depthSrvIndex, taaReset);
-    m_profiler.EndPass(list, frameIndex, 8);
-
-    // ── Pass 9：SSAO（半分辨率 AO + 深度双边模糊） ──
-    m_profiler.BeginPass(list, frameIndex, 9, "SSAO");
-    m_postPass.RenderSsao(list, cbAddr, m_srvHeap, m_depthSrvIndex);
     m_profiler.EndPass(list, frameIndex, 9);
 
-    // ── Pass 10：Bloom 金字塔（亮部预过滤 → 1/4、1/8、1/16 降采样 → 逐级上采样累加） ──
-    m_profiler.BeginPass(list, frameIndex, 10, "BLOOM");
-    m_postPass.RenderBloom(list, cbAddr, m_srvHeap);
+    // ── Pass 10：SSAO（半分辨率 AO + 深度双边模糊） ──
+    m_profiler.BeginPass(list, frameIndex, 10, "SSAO");
+    m_postPass.RenderSsao(list, cbAddr, m_srvHeap, m_depthSrvIndex);
     m_profiler.EndPass(list, frameIndex, 10);
 
-    // ── Pass 11：合成（TAA 结果 × SSAO + Bloom → ACES）→ 后台缓冲 ──
-    m_profiler.BeginPass(list, frameIndex, 11, "POST");
+    // ── Pass 11：Bloom 金字塔（亮部预过滤 → 1/4、1/8、1/16 降采样 → 逐级上采样累加） ──
+    m_profiler.BeginPass(list, frameIndex, 11, "BLOOM");
+    m_postPass.RenderBloom(list, cbAddr, m_srvHeap);
+    m_profiler.EndPass(list, frameIndex, 11);
+
+    // ── Pass 12：合成（TAA 结果 × SSAO + Bloom → ACES）→ 后台缓冲 ──
+    m_profiler.BeginPass(list, frameIndex, 12, "POST");
     m_postPass.RenderComposite(list, cbAddr, m_srvHeap, backRtv, m_width, m_height);
     m_postPass.RestoreTargets(list);   // 自持 RT 切回 RENDER_TARGET，供下一帧写入
-    m_profiler.EndPass(list, frameIndex, 11);
+    m_profiler.EndPass(list, frameIndex, 12);
 
     // 主深度：PIXEL_SHADER_RESOURCE → DEPTH_WRITE（下一帧地形要清深度）
     {
@@ -739,8 +1135,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         list->ResourceBarrier(1, &depthToWrite);
     }
 
-    // ── Pass 12：HUD（直接画在已色调映射的后台缓冲上，不经 HDR/TAA/Bloom） ──
-    m_profiler.BeginPass(list, frameIndex, 12, "HUD");
+    // ── Pass 13：HUD（直接画在已色调映射的后台缓冲上，不经 HDR/TAA/Bloom） ──
+    m_profiler.BeginPass(list, frameIndex, 13, "HUD");
     {
         ComposeHudData(ctx.cpuMs, ctx.fps, ctx.totalSeconds);
         m_hud.Build(m_hudData);
@@ -759,14 +1155,32 @@ void Renderer::Frame(const FrameContext& ctx) {
                 topInset = panelBottom + 8.0f;
             }
             m_navOverlay.SetTopInsetPx(topInset);
-            m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()), roam);
+            // P2 V-13：顶部目标引导行文案随 GameFlow 阶段切换（--demo-ui 假数据源不参与流程）
+            const char* objectiveText = m_demoUi ? nullptr : ObjectiveTextForStage(m_gameSession.Flow().Stage());
+            // P2 V-14/V-15：流程演出叠层（开场字幕 + 淡入黑场 / 登顶金色横幅 + 结算面板）
+            FlowUi flowUi{};
+            flowUi.introActive = m_gameSession.IntroActive();
+            flowUi.introProgress = m_gameSession.IntroProgress();
+            flowUi.introFade = 1.0f - Smooth01(flowUi.introProgress / 0.30f);   // 前 0.9 s 由黑场淡入
+            flowUi.resultActive = m_gameSession.ResultPanelVisible();
+            if (flowUi.resultActive) {
+                flowUi.resultAlpha =
+                    Saturate((m_gameSession.CineSeconds() - GameSession::kResultPanelDelay) / 0.35f);
+                flowUi.elapsedSeconds = m_gameSession.Flow().Elapsed();   // V-15：用时取 GameFlow::Elapsed()
+                flowUi.collected = m_gameSession.CollectedCount();        // 收集 x / 8 取世界运行时当前计数
+                flowUi.collectedTotal = m_gameSession.CollectibleTotal();
+                flowUi.lanternLit = m_gameSession.LanternLit();
+            }
+            m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()), roam,
+                               objectiveText, &flowUi);
             m_navOverlay.Render(list, slot.upload, m_srvHeap, m_width, m_height);
         }
         m_navEvents.clear();   // 本帧事件只消费一次（横幅队列在 NavOverlay 内）
     }
-    m_profiler.EndPass(list, frameIndex, 12);
+    m_profiler.EndPass(list, frameIndex, 13);
 
     // ── 提交 ──
+
     D3D12_RESOURCE_BARRIER toPresent =
         MakeTransition(backBuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     list->ResourceBarrier(1, &toPresent);
@@ -848,13 +1262,22 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     }
     const uint32_t propMeshes = m_props.ActiveMeshCount();
     const uint32_t propOutline = m_outlineVisible ? m_props.OutlineMeshCount() : 0;
+    // P1 V-08 收尾：碎石粒子只在击碎瞬间有内容（无粒子时该 Pass 不提交 Draw）
+    const uint32_t debrisChunks = m_debrisPass.AliveChunks();
+    const uint32_t debrisDust = m_debrisPass.AliveDust();
+    const uint32_t debrisDc = (debrisChunks > 0 ? 1u : 0u) + (debrisDust > 0 ? 1u : 0u);
+    const uint32_t debrisTris = debrisChunks * 8u + debrisDust * 2u;
+    // P1 V-16：收集物小物件（拾取缩没完成后不再提交 Draw）
+    const uint32_t collectibleTris = m_collectibles.TriangleCount();
+    const uint32_t collectibleDc = m_collectibles.DrawCallCount(m_outlineVisible);
     const uint32_t hudDc = m_hudVisible ? 1u : 0u;   // 调试面板收起（--demo-ui 默认）时 HUD 不提交绘制
     const uint32_t dcCount = 3u + 3u * vegShadowKinds + 3u * propMeshes + 1u + 1u + vegKinds +
-                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + 1u + 1u + postDc +
-                             hudDc + m_navOverlay.LastFrameDrawCalls();
+                             (m_props.ContactIndexCount() > 0 ? 1u : 0u) + propMeshes + propOutline + debrisDc +
+                             collectibleDc + 1u + 1u + postDc + hudDc + m_navOverlay.LastFrameDrawCalls();
     std::snprintf(buf, sizeof(buf), UiText::HudTris,
-                  terrainTris + vegTris + propTris + propExtraTris + cloudTris + postTris + hudTris, terrainTris,
-                  vegTris, propTris, dcCount);
+                  terrainTris + vegTris + propTris + propExtraTris + debrisTris + collectibleTris + cloudTris +
+                      postTris + hudTris,
+                  terrainTris, vegTris, propTris, dcCount);
     m_hudData.lines.push_back({buf, 0xFFBFF0FFu});
 
     std::snprintf(buf, sizeof(buf), UiText::HudPost, m_taaEnabled ? UiText::On : UiText::Off,

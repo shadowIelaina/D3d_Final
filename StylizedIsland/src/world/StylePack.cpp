@@ -8,8 +8,9 @@ StylePack StylePack::Shrine() {
     StylePack sp;
     sp.id = "shrine";
 
-    // ── Cel 行 0（逐字抄 RampBaker.cpp case 0）──
-    sp.cel = CelRamp{};   // 默认值即现版：base 0.34 / 三段 0.30@0.36 / 0.28@0.66 / 0.08@0.93
+    // ── Cel 行 0（逐字抄 RampBaker.cpp case 0，V-23 起为三级色阶的三通道）──
+    sp.cel = CelRamp{};   // 默认值即现版：亮部 0.34 / 0.30@0.36 / 0.28@0.66 / 0.08@0.93，
+                          // 阴影部 0.64 / 0.24@0.40 / 0.12@0.72，闭塞暗部 0.40 / 0.14@0.50 / 0.08@0.82
 
     // ── 行 1 海水（case 1）：浅碧 0.46,0.86,0.82 → 深蓝 0.03,0.20,0.56 ──
     sp.water = GradientRow{{0.46f, 0.86f, 0.82f}, {0.03f, 0.20f, 0.56f}};

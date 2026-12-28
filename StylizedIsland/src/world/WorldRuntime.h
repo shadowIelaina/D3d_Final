@@ -39,7 +39,16 @@ public:
     const InteractableSystem& Interactables() const { return m_interact; }
 
     // P1 V-07/V-10：把交互系统事件队列追加到 out（A 每帧转到 m_navEvents）
-    void DrainEvents(std::vector<WorldEvent>& out) { m_interact.DrainEvents(out); }
+    void DrainEvents(std::vector<WorldEvent>& out);
+
+    // ── B-09：收集物 ──
+    // 玩家每帧调用：进入某未拾取点半径即拾取，推 EventType::Collected（param = 拾取后的总数）；
+    // 已拾取的点不再触发，计数不重复。返回本次新拾取的数量。
+    uint32_t TryCollect(float x, float z);
+    size_t CollectibleCount() const { return m_desc.collectibles.size(); }
+    const CollectibleDesc& Collectible(uint16_t idx) const { return m_desc.collectibles[idx]; }
+    bool IsCollected(uint16_t idx) const;
+    uint32_t CollectedCount() const { return m_collectedCount; }
 
     // P1 V-10：探索迷雾揭示 + 附近地标标记已发现；返回新探明迷雾像素数
     uint32_t RevealFog(float wx, float wz, float radius);
@@ -49,6 +58,9 @@ public:
 
     // P1 V-08：玩家 XZ 碰撞（未碎岩石圆 / 石灯小圆 / 石块圆），true = 该点不可站立
     bool CollidesInteractable(float x, float z, float radius) const;
+
+    // P2 V-19：关卡重开——交互物回初始状态、收集清零、海图迷雾/地标发现回初始（地形与海图底图不重建）
+    void ResetLevel();
 
     // 数据自检输出（--dump-world）：字段、坐标范围、海图统计、QuerySurface 抽样、交互物
     void DumpWorld() const;
@@ -70,6 +82,12 @@ private:
     bool m_mapBaked = false;
     Terrain* m_terrain = nullptr;   // B-05：BuildIslandCpu 传入时保存，QuerySurface 用（弱引用，不拥有）
     InteractableSystem m_interact;  // B-06：交互物与事件
+
+    // B-09：收集物拾取状态（与 desc.collectibles 同下标）与独立事件队列
+    std::vector<uint8_t> m_collected;
+    uint32_t m_collectedCount = 0;
+    std::vector<WorldEvent> m_collectEvents;
+    void PushCollectEvent(uint16_t id, float x, float y, float z, float param);
 };
 
 }  // namespace si

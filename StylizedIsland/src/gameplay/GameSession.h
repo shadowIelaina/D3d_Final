@@ -8,6 +8,8 @@
 // 后续（A-05/A-07）在此接入 BoatController / 上下船过渡。
 // ─────────────────────────────────────────────────────────────
 #include "gameplay/GameContract.h"
+#include "gameplay/FallRespawn.h"
+#include "gameplay/GameFlow.h"
 #include "gameplay/GameInput.h"
 #include "gameplay/PlayerController.h"
 #include "gameplay/BoatController.h"
@@ -62,6 +64,48 @@ public:
     // 本帧动作（A-04/A-05/A-03 后续消费）
     const GameActions& Actions() const { return m_actions; }
 
+    // P2 V-12：第一关流程状态机（阶段 / 目标点 / 通关用时）；阶段变化事件已并入 DrainWorldEvents
+    const GameFlow& Flow() const { return m_flow; }
+
+    // ── P2 V-14 开场运镜 / V-15 登顶结算（流程演出；相机由 Renderer 按这些状态驱动，玩法冻结） ──
+    // 开场：流程仍在 Intro 阶段（3 s=kFlowIntroSeconds），期间不接收移动/交互/海图/漫游；任意键跳过
+    // （未加载岛时 GameFlow 不推进，这里直接视为无开场，避免把玩法永久冻住）
+    bool IntroActive() const { return m_flow.Inited() && m_flow.IntroActive(); }
+    float IntroProgress() const { return m_flow.IntroProgress(); }
+    void SkipIntro() { m_flow.SkipIntro(); }
+
+    // 登顶结算：Result（环绕运镜 + 金色横幅 + 面板）→ 面板按 E 关闭 → ResultReturn（镜头收束）→ None
+    // P2 V-17：Respawn = 落水/越界/掉出世界的短表现（角色下沉 + 镜头轻晃），结束后回当前存档点。
+    enum class CineKind : uint8_t { None = 0, Result = 1, ResultReturn = 2, Respawn = 3 };
+    static constexpr float kResultOrbitSeconds = 3.6f;     // 环绕运镜时长
+    static constexpr float kResultPanelDelay = 1.1f;       // 环绕开始后多久弹出结算面板
+    static constexpr float kResultReturnSeconds = 0.55f;   // 面板关闭后镜头收束回 Follow 的时长
+    CineKind Cine() const { return m_cine; }
+    float CineSeconds() const { return m_cineSeconds; }
+    // 收束阶段自己的计时（面板可能在环绕结束后很久才被关闭，收束时长必须从关闭那一刻起算）
+    float CineReturnSeconds() const { return m_cineReturnSeconds; }
+    bool CineBusy() const { return IntroActive() || m_cine != CineKind::None; }
+    bool ResultPanelVisible() const {
+        return m_cine == CineKind::Result && m_cineSeconds >= kResultPanelDelay;
+    }
+    // ── P2 V-17：落水/越界/掉出世界的短表现（Renderer 据此下沉 hero、轻晃 Follow 机位）──
+    bool RespawnActive() const { return m_cine == CineKind::Respawn; }
+    float RespawnProgress() const {
+        if (!RespawnActive()) return 1.0f;
+        const float t = m_cineSeconds / kFallRespawnSeconds;
+        return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    }
+    float RespawnSink() const {
+        if (!RespawnActive()) return 0.0f;
+        const float p = RespawnProgress();
+        return -kFallSinkDepth * p * p;   // 加速下沉
+    }
+
+    // 结算面板数据（用时取 GameFlow::Elapsed()；收集数取世界运行时当前计数）
+    uint32_t CollectedCount() const;
+    uint32_t CollectibleTotal() const;
+    bool LanternLit() const;
+
     // A-04：角色位姿（Follow 相机与 NavState 都读这个）
     const PlayerController& Player() const { return m_player; }
     PlayerController& Player() { return m_player; }
@@ -87,9 +131,20 @@ public:
     }
     GameMode TransitionTarget() const { return m_transTo; }
 
-    // A-07：R 重置场景（任何模式可用）——角色回存档点、船回出生水域、模式归 OnFoot、关海图；
-    // 存档点/船出生点由 Init 数据驱动扫描得出（B-06 存档系统落地后替换）
-    void ResetToSavePoint(const Terrain& terrain);
+    // A-07：存档点复位（R / P2 V-17 落水重生共用）——角色回存档点、船回出生水域、模式归 OnFoot、关海图；
+    // 存档点/船出生点由 Init 数据驱动扫描得出（坐标权威仍在 InteractableSystem::SavePoint）
+    void ResetToSavePoint(const Terrain& terrain, const char* cause = "R");
+
+    // P2 V-19：整关重开（R）——世界进度（交互物/收集/海图迷雾）+ 流程状态机 + 角色/船/存档点 +
+    //   演出状态全部回到刚启动；Renderer 消费 ConsumeLevelRestart 后用 Reset() 复位收集物可视。
+    void RestartLevel(const Terrain& terrain);
+
+    // P2 V-19：关卡重开边沿（Renderer 消费后清零 → 复位收集物视觉 / 作废 TAA）
+    bool ConsumeLevelRestart() {
+        const bool v = m_levelRestart;
+        m_levelRestart = false;
+        return v;
+    }
 
     // A-07：传送边沿（R 回存档点/切岛传送置位一次，Renderer 消费后清零 → 重置 TAA 历史防残影）
     bool ConsumeTeleported() {
@@ -125,8 +180,11 @@ private:
     float m_rejectCooldown = 0.0f;   // P0 V-06：上船拒绝提示节流（原 static 局部）
     bool m_teleported = false;
     bool m_sceneReset = false;
+    bool m_levelRestart = false;   // P2 V-19：整关重开边沿（Renderer 复位收集物视觉）
 
     // A-07：存档点与船出生水域（Init 时数据驱动扫描得出；B-06 存档系统落地后替换）
+    float m_spawnX = 0.0f;   // P2 V-19：出生点（重开回这里；存档点会被石灯改成灯位，不能复用）
+    float m_spawnZ = 30.0f;
     float m_saveX = 0.0f;
     float m_saveZ = 30.0f;
     float m_boatSpawnX = 0.0f;
@@ -136,6 +194,11 @@ private:
     void TryBoardOrLand(const Terrain& terrain);
     void BeginTransition(GameMode to);
 
+    // P2 V-17：落水/越界/掉出世界——判定（FallGuard）→ 短表现 → ResetToSavePoint（同一套坐标）
+    void BeginFallRespawn(FallReason reason);
+    FallGuard m_fall{};
+    FallReason m_respawnReason = FallReason::None;
+
     bool m_demoNav = false;
     bool m_demoUi = false;
     int m_activeIsland = 1;
@@ -144,10 +207,19 @@ private:
 
     // P1 V-07/V-10：世界运行时（弱引用，Renderer 持有）
     WorldRuntime* m_world = nullptr;
-    std::vector<WorldEvent> m_worldEvents;   // 待 Renderer 取走的事件（含启动发现岛）
+    std::vector<WorldEvent> m_worldEvents;   // 待 Renderer 取走的事件（含启动发现岛 / 流程阶段变化）
     float m_lastRevealX = 0.0f;
     float m_lastRevealZ = 0.0f;
     bool m_revealInit = false;   // 首帧强制揭示一次
+
+    // P2 V-12：第一关流程状态机（Intro → … → Epilogue），目标点供 NavState.objective* 使用
+    GameFlow m_flow;
+
+    // P2 V-14/V-15：流程演出（登顶结算的环绕运镜与面板；开场由 m_flow 的 Intro 阶段承载）
+    CineKind m_cine = CineKind::None;
+    float m_cineSeconds = 0.0f;
+    float m_cineReturnSeconds = 0.0f;   // ResultReturn 阶段已收束秒数（面板关闭那刻归零）
+    bool m_resultEntered = false;   // 结算演出只进一次（阶段不可回退，防重复触发）
 };
 
 }  // namespace si

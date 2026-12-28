@@ -84,7 +84,7 @@ core  ←─ render ←─ passes
 5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
    连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
 6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
-   slot 编号全局唯一（现有 0 SHADOW / 1 SKY / 2 TERRAIN / 3 PROP / 4 OUTLINE / 5 VEG / 6 WATER / 7 CLOUD / 8 TAA / 9 SSAO / 10 BLOOM / 11 POST / 12 HUD，新 Pass 插在中间要顺延后面的编号）。
+   slot 编号全局唯一（**当前 14 个，2026-12-28 实况**：`0 SHADOW / 1 SKY / 2 TERRAIN / 3 PROP / 4 DEBRIS / 5 OUTLINE / 6 VEG / 7 WATER / 8 CLOUD / 9 TAA / 10 SSAO / 11 BLOOM / 12 POST / 13 HUD`；`DEBRIS`（碎石/拾取闪屑粒子）插在道具之后、全屏描边之前，OUTLINE~HUD 因此顺延一位；**收集物 `CollectiblePass` 不占新槽**，与道具同用槽 3「PROP」，HUD 分项也不新增行。新 Pass 插在中间要顺延后面的编号，并同步 `UiText::PassLabel` 与 HUD 分项）。
    注意资源屏障：`RENDER_TARGET` ↔ `PIXEL_SHADER_RESOURCE` 成对切换；
    **M5 起场景 Pass（SKY..CLOUD）全部输出到 `PostPass` 持有的 HDR 场景目标（RGBA16F，`PostPass::SceneRtv()`），不再直接画后台缓冲**；
    `PostPass` 自己跟踪场景色 / SSAO / Bloom 各 RT 的状态（`Transition`），`Renderer` 只需在 CLOUD 之后把主深度切到 `PIXEL_SHADER_RESOURCE`、在 POST 之后切回 `DEPTH_WRITE`，并在 POST 末尾调用 `m_postPass.RestoreTargets(list)`；HUD 画在色调映射后的后台缓冲上。M5b 起 `PostPass` 自管两步：OUTLINE 在 **PROP 之后、VEG 之前**用 alpha 混合直接写场景 RT（此刻深度为 PSR，且缓冲里只有地形 + 道具，草/树不在深度里，所以不会被描黑边；植被/水面/云随后绘制会自然盖住其背后的墨线）；TAA 在 CLOUD 之后把场景 RT 切到 PSR，读写历史乒乓并翻转 `m_taaRead`。**不要把 OUTLINE 挪到 VEG 之后**，否则 1~2 px 草叶会整株被判成深度边并描成墨色。
@@ -130,10 +130,10 @@ core  ←─ render ←─ passes
   - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
   - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。
 - 海水（M4.5 起，`Water.hlsl`，全屏解析平面）：读 `t1` Ramp 行 1、`t3` 主深度、`gFrame.waterFx`。动态元素都在片元里：`SwellField(p,t,footWorld)`（**近/中/远三组**顺风方向波，按像素足迹 `w = 1 - smoothstep(0.09,0.30,foot·k)` 逐级交棒 → Cel 色带 0.94~1.08 + 波峰偏青 + 亮青边）、`VoronoiEdge()`（`cell = 34 m` 域扭曲格网 → 白沫线 + 深蓝暗环，`latticeFade` 120~340 m 近景点缀，`cov` 0.25~0.60 保持线条连续）、近/中两层 `WindStreak()` 顺风白浪（沿 `(0.86,0.50)` 拉长，`w = 0.022 + 0.30*foot*fv`，`fade` 0.055~0.14）+ 远海**波峰白冠线** `crestLine`（`|swellN-0.78|` 等值线，宽 `fwidth(swellN)*1.4`）× `breakup`、岸线同心环（`lapPhase`）、船泡沫环（`wfx`）；反射 `lerp(base*1.18, skyRefl, 0.34)` 保留海水本色，`WaterFog` 用 1.15 指数混向偏蓝 `seaHaze`。**教训**：不要把远处噪声白浪的阈值边宽按足迹放宽（值噪声梯度小 → 大片浅色糊斑），远海白沫用等值线细线 + 足迹淡出。**不要**把 `line` 当变量名（HLSL 保留字）。改完先用 `python` 按同一公式出预览（`%TEMP%\si_farwater_sim.py` 为默认机位整帧重放）再实机确认。
-- 后处理（M5 / M5b，`PostPass.cpp` ↔ `shaders/Post.hlsl` ↔ `Renderer::Frame` Pass 4 + 8~11）：
+- 后处理（M5 / M5b，`PostPass.cpp` ↔ `shaders/Post.hlsl` ↔ `Renderer::Frame` Pass 5 + 9~12（DEBRIS 插入后整体顺延一位；加 DEBRIS 之前为 Pass 4 + 8~11））：
   - `PostPass` 持有 9 张自管 RT（`kTargetCount`，SRV 从 `m_srvBase` 起连续 9 张，RTV 在自建 `m_rtvHeap`）：0 场景 HDR（RGBA16F，全分辨率）、1 SSAO 原始（R8_UNORM，半分辨率）、2 SSAO 模糊（R8_UNORM，半分辨率）、3..6 Bloom 4 级（RGBA16F，1/2、1/4、1/8、1/16）、7/8 **TAA 历史乒乓**（RGBA16F，全分辨率；`rgb` = 结果色，`a` = 归一化视深 `curW/2400`，天空/开阔海面记 0）。`ResolvedSrvIndex()` = 7 + `m_taaRead` 是 TAA 后的最新结果，Bloom 与合成读它。
   - 一个根签名挂 8 个 PSO：`PSOutline`（alpha 混合 SRC_ALPHA/INV_SRC_ALPHA，直接盖到场景 RT）、`PSTaa`、`PSSsao`、`PSSsaoBlur`、`PSBloomPrefilter`、`PSBloomDown`、`PSBloomUp`（加法混合 ONE/ONE）、`PSTonemap`（输出后台缓冲格式）；顶点统一用 `VSFullscreen`（`SV_VertexID` 全屏三角形）。
-  - **描边 `PSOutline`**（t0 = 主深度，**Pass 4，在 PROP 与 VEG 之间**）：深度重建世界点/视深/中心差分法线 → Roberts Cross 深度边（相对视深差 0.035~0.10）+ 法线折痕边（0.35~0.80，仅 80~240 m 内）；中心无几何或 `worldPos.y < 0.02` 直接 `discard`（避免地形网格边界在水里画出假线、海床线透出水面）；强度 0.85 由 `O` 键控制（同时控制几何描边壳），关掉时不发起 draw。因为它跑在植被之前，深度里没有草/树，细草叶与树冠不会被描边（首轮实机踩坑记录见 WORKLOG「M5b 首轮实机复核」）。
+  - **描边 `PSOutline`**（t0 = 主深度，**Pass 5，在 DEBRIS 与 VEG 之间**）：深度重建世界点/视深/中心差分法线 → Roberts Cross 深度边（相对视深差 0.035~0.10）+ 法线折痕边（0.35~0.80，仅 80~240 m 内）；中心无几何或 `worldPos.y < 0.02` 直接 `discard`（避免地形网格边界在水里画出假线、海床线透出水面）；强度 0.85 由 `O` 键控制（同时控制几何描边壳），关掉时不发起 draw。因为它跑在植被之前，深度里没有草/树，细草叶与树冠不会被描边（首轮实机踩坑记录见 WORKLOG「M5b 首轮实机复核」）。
   - **TAA `PSTaa`**（t0 = 场景 HDR，t1 = 上一帧历史，t2 = 主深度）：当前帧投影带 Halton(2,3) ±0.5 px 抖动（`Camera::SetJitter` 改投影 Z 行）；由深度重建世界点 → `prevViewProj`（未抖动）重投影 + `prevJitterUV` → 3×3 邻域 AABB clamp → 视深差 >4% / 越界 / `taaReset` 丢弃历史 → 位移 >24 px 时历史权重 0.9→0.5。**相位跟随相机**：`Renderer::Frame` 每帧比较未抖动 `viewProjNoJitter` 与 `m_prevViewProj`，只有相机移动时才推进 `m_taaPhase`（0..15），相机静止则冻结相位——否则静止画面逐帧 ±0.5 px 摆动会像“镜头在抖”（2026-12-25 修，见 WORKLOG「M6 取消 + TAA 静止微抖修复」）。**注意**：所有用 `gFrame.viewProj` 投影到屏幕的采样式 Pass（SSAO）与 `invViewProj` 反投影的 Pass（Sky/Water/TAA）都自动跟抖动一致；HUD 在色调映射之后，不受抖动影响。`Camera::ViewProjNoJitter()` 只给 `prevViewProj` 与相位判断用。
   - 根签名：`b0` 每帧常量（根 CBV）、`b1` 每 Pass 参数（4 个根常量，`SetGraphicsRoot32BitConstants`）、`t0`/`t1`/`t2` **三张各 1 个描述符的独立表**（调用方把任意 SRV 槽指给它们，所以一个着色器文件能服务所有后处理 Pass）、静态采样器 `s0` 线性 Clamp、`s1` 点 Clamp。
   - SSAO：由主深度重建世界点，`cross(ddy, ddx)` 求法线（放在天空早退之前，保证导数在统一控制流里）；世界半径 `clamp(distCam*0.006, 1, 4) * postParams.w`，12 采样黄金角半球 + 交错梯度噪声旋转，视距 550~950 m 淡出；再做 3×3 深度双边模糊。
@@ -144,7 +144,7 @@ core  ←─ render ←─ passes
 - 植被实例化输入布局（`VegetationPass.cpp` ↔ `shaders/Vegetation.hlsl`）：槽 0 为单株 `VegVertex`（48B：POSITION/NORMAL/COLOR/TEXCOORD），槽 1 为 `VegetationInstance`（48B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS/INSTYAW/INSTSCALE/INSTSWAY/INSTTINT/INSTKIND/INSTWIND）；阴影用 `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE。
 - 植被顶点约定：`color.a` = Ramp 行号（2 草 / 4 岩 / 6 树冠 / 7 树皮），`uv.x` = 植株内归一化高度（风场弯曲权重），`uv.y` = Ramp 渐变参数。
   主深度缓冲是 `R32_TYPELESS`：DSV=`D32_FLOAT`，SRV=`R32_FLOAT`，SRV 写在 `m_srvTableBase + 3`（Resize 时重写同槽位）。
-- Ramp LUT 行号约定：`0` Cel 3 阶、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
+- Ramp LUT 行号约定：`0` Cel 三级色阶（V-23：**R 亮部 / G 阴影部 / B 闭塞暗部**，逐通道成阶）、`1` 海水深度、`2` 草、`3` 沙、`4` 岩、`5` 岩崖、`6` 树冠、`7` 树皮。
 - 光照统一走 `common/StylizedLighting.hlsl` 的 `StylizedShade()` / `SampleShadow()` / `ApplyFog()`，
   **不要在单个 Pass 里另写一套**，否则风格会散。
 

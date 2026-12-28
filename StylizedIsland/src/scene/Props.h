@@ -118,6 +118,14 @@ public:
     void SetupInteractables(const WorldRuntime& world, const Terrain& terrain);
     bool SyncInteractables(const WorldRuntime& world, const Terrain& terrain, Uploader& uploader);
 
+    // P1 V-08 收尾：击碎岩石事件——SyncInteractables 检测到 Break 转 Done 时记下岩体中心，
+    // Renderer 每帧取走并在原位置播碎石粒子（岩石实例本身仍按原逻辑 scale=0 隐藏，互不影响）
+    struct BreakBurst {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    const std::vector<BreakBurst>& PendingBreaks() const { return m_pendingBreaks; }
+    void ClearPendingBreaks() { m_pendingBreaks.clear(); }
+
     // A-07：hero 动态实例驱动（PlayerPose）——scale ≤ 0 表示隐藏（驾船/上船过渡时）
     bool UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader);
 
@@ -153,8 +161,11 @@ private:
         int glowMesh = -1;
         uint32_t glowInst = 0;
         int lastState = -1;        // -1 = 尚未同步
+        float lastPushX = 0.0f;    // B-10：石块实例上次落点（多档推进时 Available 状态也会移动）
+        float lastPushZ = 0.0f;
     };
     std::vector<InteractBinding> m_interactBindings;
+    std::vector<BreakBurst> m_pendingBreaks;   // P1 V-08 收尾：待播粒子的击碎事件（Renderer 取走即清）
 
     std::vector<MeshData> m_meshes;
     std::vector<ContactVertex> m_contactVerts;

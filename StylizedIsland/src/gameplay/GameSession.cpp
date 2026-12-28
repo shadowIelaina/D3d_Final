@@ -15,6 +15,13 @@ void GameSession::Init(const Terrain& terrain) {
     m_roam = false;
     m_worldEvents.clear();
     m_revealInit = false;
+    // P2 V-14/V-15：流程演出状态归零（开场由 GameFlow 的 Intro 阶段承载，登顶结算由 m_cine 承载）
+    m_cine = CineKind::None;
+    m_cineSeconds = 0.0f;
+    m_resultEntered = false;
+    // P2 V-17：落水/越界/掉出世界的判定与豁免清零
+    m_fall.Reset();
+    m_respawnReason = FallReason::None;
     // 默认导航状态：首岛、无提示、无海图（C 画占位）
     m_nav = NavState{};
     m_nav.activeIsland = m_activeIsland;
@@ -98,6 +105,9 @@ void GameSession::Init(const Terrain& terrain) {
     } else {
         m_player.FaceToward(0.0f, 0.0f);
     }
+    // P2 V-19：记住出生点（重开回这里）；m_saveX/Z 之后会被点亮的石灯改写成灯位，不能当出生点用
+    m_spawnX = m_saveX;
+    m_spawnZ = m_saveZ;
 
     // P0 V-05：--start=boat 真正生效——出生即在船上（Sailing 模式；角色站到船位、不显示）
     if (m_startOnBoat) {
@@ -122,6 +132,14 @@ void GameSession::Init(const Terrain& terrain) {
         e.param = 1.0f;
         m_worldEvents.push_back(e);
     }
+
+    // P2 V-12：第一关流程状态机（山顶 / 码头取岛数据；目标链由交互物状态驱动）
+    if (m_world && m_world->IslandLoaded()) {
+        const IslandDesc& d = m_world->Desc();
+        m_flow.Init(&m_world->Interactables(), d.summit.x, d.summit.z, d.summitRadius, d.dock.x, d.dock.z);
+    } else {
+        m_flow.Init(nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
 }
 
 // P1 V-10：取走本帧世界事件（启动发现岛 + GameSession 队列 + WorldRuntime 交互系统队列）
@@ -138,9 +156,74 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     //    WASD 相对相机解释（W 朝屏幕里 / A·D 朝画面左右 / S 朝镜头走回来）
     m_player.SetViewYaw(m_nav.viewYaw);
 
+    // 0.5) B-10 收尾：推块每档 0.3 s 缓动的世界时钟——放在玩法冻结（漫游/开图）之前，
+    //      石块已经推出去的那一档要继续走完（落地那档补一次音效事件），不因开图/漫游卡在半路
+    if (m_world) m_world->Interactables().Update(deltaSeconds);
+
     // 1) 动作映射（mapOpen / roam 状态在本轮内还是上一帧的值，先翻译再翻状态）
     //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零
     m_actions = m_input.Poll(rawInput, m_mapOpen, m_roam);
+
+    // 1.2) P2 V-15：登顶结算演出（环绕运镜 + 金色横幅 + 结算面板）——期间冻结玩法，
+    //      只推进演出时钟；面板弹出后按 E 关闭 → 镜头收束 kResultReturnSeconds 后回到可控状态。
+    //      阶段机不受影响：结算结束后仍是 Cleared，上船后由 GameFlow 自行进入 Epilogue「乘船离岛」。
+    if (m_cine != CineKind::None) {
+        m_cineSeconds += deltaSeconds;
+        m_nav.timeSeconds += deltaSeconds;
+        m_nav.mapOpen = false;
+        m_nav.hasPrompt = false;
+        m_nav.promptKey = nullptr;
+        if (m_cine == CineKind::Respawn) {
+            // P2 V-17：下沉/轻晃表现结束 → 回当前存档点（与 R 共用 ResetToSavePoint 的同一套坐标）
+            if (m_cineSeconds >= kFallRespawnSeconds) {
+                const FallReason reason = m_respawnReason;
+                const char* cause = (reason == FallReason::Water)    ? "V-17 落水重生"
+                                    : (reason == FallReason::Bounds) ? "V-17 越界重生"
+                                                                     : "V-17 掉出世界重生";
+                m_cine = CineKind::None;
+                m_cineSeconds = 0.0f;
+                m_respawnReason = FallReason::None;
+                m_fall.OnRespawned();
+                ResetToSavePoint(terrain, cause);
+                LogInfo("[V-17] 重生完成（%s）：已回到当前存档点", FallReasonName(reason));
+            }
+        } else if (m_cine == CineKind::Result && ResultPanelVisible() && m_actions.interactPressed) {
+            m_cine = CineKind::ResultReturn;
+            m_cineReturnSeconds = 0.0f;   // 收束从关闭这一刻起算（面板可能开很久）
+            LogInfo("[V-15] 结算面板关闭（E）：镜头收束 %.2f s 后回到可控状态", kResultReturnSeconds);
+        } else if (m_cine == CineKind::Result && ResultPanelVisible() && m_actions.resetPressed) {
+            // P2 V-19：结算面板里按 R = 重开本关（面板文案「E 关闭 · R 重新开始本关」）
+            RestartLevel(terrain);
+            return false;
+        } else if (m_cine == CineKind::ResultReturn) {
+            m_cineReturnSeconds += deltaSeconds;
+            if (m_cineReturnSeconds >= kResultReturnSeconds) {
+                m_cine = CineKind::None;
+                LogInfo("[V-15] 结算结束：回到可控（用时 %.2f s，收集 %u / %u），可继续上船进入「乘船离岛」",
+                        m_flow.Elapsed(), CollectedCount(), CollectibleTotal());
+            }
+        }
+        m_nav.player = m_player.Pose();
+        m_nav.boat = m_boat.Pose();
+        return false;
+    }
+
+    // 1.4) P2 V-14：开场运镜（kFlowIntroSeconds = 3 s）——期间冻结玩法（不接收移动/交互/海图/漫游），
+    //      任意键（含鼠标键/滚轮）跳过；跳过与自然结束一样，只是让流程尽快离开 Intro，后续阶段判定不变。
+    if (IntroActive()) {
+        m_nav.timeSeconds += deltaSeconds;
+        m_nav.mapOpen = false;
+        m_nav.hasPrompt = false;
+        m_nav.promptKey = nullptr;
+        if (rawInput.AnyPressed()) m_flow.SkipIntro();
+        m_flow.Update(deltaSeconds, false, false);
+        m_flow.DrainEvents(m_worldEvents);
+        // 离开 Intro 的那一帧把视角参考换回角色朝向（否则首帧仍按运镜机位的视线解释 WASD）
+        if (!IntroActive()) m_nav.viewYaw = m_player.Pose().yaw;
+        m_nav.player = m_player.Pose();
+        m_nav.boat = m_boat.Pose();
+        return false;
+    }
 
     // 1.5) P0.5 漫游镜头：Tab 开关（海图打开 / 上下船过渡中忽略；后续开场·结算运镜同由 CanToggleRoam 拦）
     if (m_actions.roamTogglePressed && CanToggleRoam()) {
@@ -183,12 +266,17 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
                 const int idx = sys.NearestAvailable(m_player.Pose().x, m_player.Pose().z);
                 if (idx >= 0) {
                     const InteractableDesc& d = sys.Desc(static_cast<uint16_t>(idx));
-                    m_player.FaceToward(d.x, d.z);   // V-11：触发时自动面向交互物
+                    // B-10：推块会一档一档移动，面向「石块当前位置」而不是 ini 起点
+                    float fx = d.x, fz = d.z;
+                    m_world->InteractableWorldPos(static_cast<uint16_t>(idx), fx, fz);
+                    m_player.FaceToward(fx, fz);   // V-11：触发时自动面向交互物
                     const char* promptKey = InteractKindToPrompt(d.kind);
                     if (sys.Trigger(static_cast<uint16_t>(idx), m_player.Pose())) {
                         LogInfo("P1/V-11 交互触发：%s promptKey=%s", d.id.c_str(), promptKey ? promptKey : "?");
-                        handled = true;
                     }
+                    // 命中交互物就消费这次 E：推块缓动中再按 E 只是继续排队下一档（Trigger 返回 false
+                    // 时不能落到下面的上船分支，否则玩家在石块旁连按 E 会被判「上船拒绝」）
+                    handled = true;
                 }
             }
             if (!handled) {
@@ -202,14 +290,85 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
                 }
             }
         }
-        // R 边沿：重置场景（任何模式可用：角色回存档点、船回出生水域、模式归 OnFoot）
+        // R 边沿：通关后 = 整关重开（V-19）；未通关 = 回存档点（A-07）
         if (m_actions.resetPressed) {
+            if (m_flow.Cleared()) {
+                RestartLevel(terrain);
+                return false;   // 本帧其余玩法同步不必再做（下一帧从开场重新开始）
+            }
             ResetToSavePoint(terrain);
         }
         if (m_mode == GameMode::OnFoot) {
             m_player.Update(deltaSeconds, m_actions, terrain);
         } else {
             m_boat.Update(deltaSeconds, m_actions, terrain);
+        }
+    }
+
+    // 3.3) P2 V-17：落水 / 走出关卡边界 / 掉出世界 → 短表现后回当前存档点
+    //   判定用与行走同一份 QuerySurface（水深）与岛域边界；滞回/豁免在 FallGuard（纯逻辑，--flow-sim 覆盖）。
+    //   驾船在深水是正常玩法，开图/漫游/过渡冻结玩法 → 不判定；表现期间由上面的 Cine 分支接管。
+    if (m_mode == GameMode::OnFoot && !m_mapOpen && m_world && m_world->IslandLoaded()) {
+        const PlayerPose& pp = m_player.Pose();
+        const SurfaceInfo surface = m_world->QuerySurface(pp.x, pp.z);
+        const IslandDesc& desc = m_world->Desc();
+        const float half = desc.worldSize * 0.5f;
+        const bool outside = std::fabs(pp.x - desc.center.x) > half - kFallBoundsMargin ||
+                             std::fabs(pp.z - desc.center.z) > half - kFallBoundsMargin;
+        const bool below = !std::isfinite(pp.y) || pp.y < kFallVoidY;
+        const FallReason reason = m_fall.Update(deltaSeconds, surface.depth, outside, below);
+        if (reason != FallReason::None) {
+            BeginFallRespawn(reason);
+            m_nav.timeSeconds += deltaSeconds;
+            m_nav.mapOpen = false;
+            m_nav.hasPrompt = false;
+            m_nav.promptKey = nullptr;
+            m_nav.player = m_player.Pose();
+            m_nav.boat = m_boat.Pose();
+            return false;
+        }
+    } else {
+        m_fall.Reset();   // 驾船/过渡/开图/未加载岛：不累计（深水对船是正常状态）
+    }
+
+    // 3.4) B-09：收集物拾取（步行且未开图时按玩家位置判定；进半径即拾取并推 Collected(param=总数)）
+    if (m_world && m_world->IslandLoaded() && m_mode == GameMode::OnFoot && !m_mapOpen) {
+        m_world->TryCollect(m_player.Pose().x, m_player.Pose().z);
+    }
+
+    // 3.5) B-11：登顶判定（每帧 OnFoot 且未开图时判定；未满足 ini 前置不触发，满足后恰好触发一次）
+    //   山顶位置/半径/必经交互物全部来自岛数据（[route] summit / summit_radius / summit_requires）
+    if (m_world && m_world->IslandLoaded() && m_mode == GameMode::OnFoot && !m_mapOpen) {
+        const IslandDesc& desc = m_world->Desc();
+        if (m_world->Interactables().CheckSummit(m_player.Pose(), desc.summit.x, desc.summit.z, desc.summitRadius,
+                                                 desc.summitRequires)) {
+            LogInfo("[B-11] 登顶：岛 %u 山顶判定通过（半径 %.1f m，必经 %zu 个）", desc.id, desc.summitRadius,
+                    desc.summitRequires.size());
+        }
+    }
+
+    // 3.6) P2 V-12：第一关流程状态机推进——交互物状态（石灯/岩石/石块）+ 登顶判定 + 是否在船上，
+    //      决定当前阶段；阶段变化补一条 ObjectiveChanged（并入 m_worldEvents → 横幅/音效）。
+    //      开图时冻结（与玩法冻结同口径），漫游态已在上方提前 return。
+    if (!m_mapOpen) {
+        const bool onBoatNow = (m_mode == GameMode::Sailing) ||
+                               (m_mode == GameMode::Transition && m_transTo == GameMode::Sailing);
+        const bool summitReached =
+            (m_world && m_world->IslandLoaded()) && m_world->Interactables().SummitReached();
+        const bool stageChanged = m_flow.Update(deltaSeconds, summitReached, onBoatNow);
+        m_flow.DrainEvents(m_worldEvents);
+
+        // P2 V-15：登顶那一刻进入结算演出（环绕运镜 → 金色横幅 + 结算面板 → 按 E 关闭 → 回到可控）。
+        //          阶段机保持原样（Cleared），结算结束后的「上船 → 乘船离岛」仍由 GameFlow 判定。
+        if (stageChanged && m_flow.Stage() == FlowStage::Cleared && !m_resultEntered) {
+            m_resultEntered = true;
+            m_cine = CineKind::Result;
+            m_cineSeconds = 0.0f;
+            m_player.Stop();
+            m_boat.Stop();
+            LogInfo("[V-15] 登顶结算开始：环绕 %.2f s → 面板（用时 %.2f s / 收集 %u / %u / 石灯 %s）",
+                    kResultOrbitSeconds, m_flow.Elapsed(), CollectedCount(), CollectibleTotal(),
+                    LanternLit() ? "已点亮" : "未点亮");
         }
     }
 
@@ -252,39 +411,14 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         }
     }
 
-    // 目标（过渡占位，P2 目标链落地后替换）：步行侧 → 最近的 Available 交互物；无交互系统时指向船；
-    // 航行侧 → 岛心（回岛）
-    const bool onFootSide = (m_mode == GameMode::OnFoot) ||
-                            (m_mode == GameMode::Transition && m_transTo == GameMode::OnFoot);
+    // 目标（P2 V-12/V-13）：由 GameFlow 当前阶段给出——罗盘菱形 / 屏外箭头 / 海图目标共用同一个点，
+    //   阶段切换即换目标（点亮石灯 → 岩石 → 石块 → 山顶 → 码头）；未加载岛时退回船位兜底
     float objX = 0.0f, objZ = 0.0f;
-    if (m_world && m_world->IslandLoaded()) {
-        objX = m_world->Desc().center.x;
-        objZ = m_world->Desc().center.z;
-    }
-    if (onFootSide) {
-        if (m_world) {
-            const InteractableSystem& sys = m_world->Interactables();
-            const PlayerPose& pp = m_player.Pose();
-            float best = 1e30f;
-            bool found = false;
-            for (size_t i = 0; i < sys.Count(); ++i) {
-                if (sys.State(static_cast<uint16_t>(i)) != InteractState::Available) continue;
-                const InteractableDesc& d = sys.Desc(static_cast<uint16_t>(i));
-                float wx = 0.0f, wz = 0.0f;
-                m_world->InteractableWorldPos(static_cast<uint16_t>(i), wx, wz);
-                const float dd = hypotf(wx - pp.x, wz - pp.z);
-                if (dd < best) {
-                    best = dd;
-                    objX = wx;
-                    objZ = wz;
-                    found = true;
-                }
-            }
-            if (!found) { objX = m_boat.Pose().x; objZ = m_boat.Pose().z; }
-        } else {
-            objX = m_boat.Pose().x;
-            objZ = m_boat.Pose().z;
-        }
+    if (m_flow.Inited()) {
+        m_flow.Objective(objX, objZ);
+    } else {
+        objX = m_boat.Pose().x;
+        objZ = m_boat.Pose().z;
     }
     m_nav.objectiveX = objX;
     m_nav.objectiveZ = objZ;
@@ -352,26 +486,26 @@ void GameSession::BeginTransition(GameMode to) {
     LogInfo("[A-07] 开始过渡 → %s（%.1f s）", to == GameMode::Sailing ? "Sailing" : "OnFoot", kTransitionDuration);
 }
 
-void GameSession::ResetToSavePoint(const Terrain& terrain) {
-    // P1 V-11：若已点燃石灯（存档点），回最近石灯旁（朝岛心偏 1.4 m 避让灯体碰撞）；否则回出生存档点
+void GameSession::ResetToSavePoint(const Terrain& terrain, const char* cause) {
+    // P1 V-11 + G13 + P2 V-17：存档点坐标只有一份（`m_saveX/Z` ↔ `InteractableSystem`），
+    //   R 与落水重生共用 ResolveSaveStandPos 解析：
+    //     · 灯已点亮 → 灯位权威，写进 m_saveX/Z；
+    //     · 灯未点亮 → 出生点权威，写回交互系统（SetSavePoint）。
+    //   站位点：存档点与石灯重合时朝岛心偏 kLanternStandOffset 避让灯体；出生存档点原样落地。
     float tx = m_saveX, tz = m_saveZ;
     bool usedLantern = false;
     if (m_world) {
-        float lx = 0.0f, lz = 0.0f;
-        if (m_world->Interactables().LastSavePoint(lx, lz)) {
-            const float cx = m_world->Desc().center.x;
-            const float cz = m_world->Desc().center.z;
-            const float dx = cx - lx, dz = cz - lz;
-            const float len = sqrtf(dx * dx + dz * dz);
-            if (len > 1e-3f) {
-                tx = lx + dx / len * 1.4f;
-                tz = lz + dz / len * 1.4f;
-            } else {
-                tx = lx;
-                tz = lz;
-            }
-            usedLantern = true;
+        float cx = 0.0f, cz = 0.0f;
+        if (m_world->IslandLoaded()) {
+            cx = m_world->Desc().center.x;
+            cz = m_world->Desc().center.z;
         }
+        const SaveStandPos stand = ResolveSaveStandPos(m_world->Interactables(), m_saveX, m_saveZ, cx, cz);
+        m_saveX = stand.saveX;
+        m_saveZ = stand.saveZ;
+        tx = stand.standX;
+        tz = stand.standZ;
+        usedLantern = stand.fromLantern;
     }
     m_player.TeleportTo(tx, tz, terrain);
     // 第三人称转向：重置后同样面向岛心（相机 SnapFollowBehind 则回到角色背后）
@@ -389,13 +523,69 @@ void GameSession::ResetToSavePoint(const Terrain& terrain) {
     m_roam = false;
     m_teleported = true;
     m_sceneReset = true;
-    LogInfo("[A-07] R 重置场景（%s）：角色 (%.1f, %.1f) 船 (%.1f, %.1f) mode=OnFoot",
+    LogInfo("[A-07] 存档点复位（%s / %s）：角色 (%.1f, %.1f) 船 (%.1f, %.1f) mode=OnFoot", cause,
             usedLantern ? "石灯存档点" : "出生存档点", tx, tz, m_boatSpawnX, m_boatSpawnZ);
+}
+
+// ── P2 V-17：落水 / 越界 / 掉出世界 —— 进入短表现（角色下沉 + 镜头轻晃），结束后回存档点 ──
+void GameSession::BeginFallRespawn(FallReason reason) {
+    m_respawnReason = reason;
+    m_cine = CineKind::Respawn;
+    m_cineSeconds = 0.0f;
+    m_player.Stop();
+    m_boat.Stop();
+    const PlayerPose& pp = m_player.Pose();
+    LogInfo("[V-17] %s：角色 (%.1f, y=%.2f, %.1f) → %.2f s 下沉/镜头轻晃后回当前存档点",
+            FallReasonName(reason), pp.x, pp.y, pp.z, kFallRespawnSeconds);
+}
+
+// ── P2 V-19：整关重开（结算面板 R / 通关后 R）──
+//   世界进度（交互物状态 + 推块行程 + 收集 + 海图迷雾/地标）→ 流程状态机 → 角色/船/存档点/相机 →
+//   演出状态全部回到刚启动；不重建地形/植被/道具/海图底图。收集物可视由 Renderer 消费边沿后 Reset()。
+void GameSession::RestartLevel(const Terrain& terrain) {
+    if (m_world && m_world->IslandLoaded()) m_world->ResetLevel();
+
+    m_flow.Reset();
+    m_saveX = m_spawnX;
+    m_saveZ = m_spawnZ;
+    m_player.TeleportTo(m_spawnX, m_spawnZ, terrain);
+    if (m_world && m_world->IslandLoaded()) {
+        m_player.FaceToward(m_world->Desc().center.x, m_world->Desc().center.z);
+    } else {
+        m_player.FaceToward(0.0f, 0.0f);
+    }
+    m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
+
+    m_mode = GameMode::OnFoot;
+    m_transTo = GameMode::OnFoot;
+    m_transTimer = 0.0f;
+    m_mapOpen = false;
+    m_roam = false;
+    m_rejectCooldown = 0.0f;
+    m_teleported = true;    // 作废 TAA 历史
+    m_sceneReset = true;    // 相机回到角色背后（随后由开场运镜接管）
+    m_levelRestart = true;  // Renderer 复位收集物可视
+
+    // 演出状态复位：开场（Intro）由 GameFlow 重新驱动，结算面板/环绕/收束全部清空
+    m_cine = CineKind::None;
+    m_cineSeconds = 0.0f;
+    m_cineReturnSeconds = 0.0f;
+    m_resultEntered = false;
+    m_fall.Reset();                 // P2 V-17：落水判定与豁免清零
+    m_respawnReason = FallReason::None;
+    m_worldEvents.clear();
+    m_revealInit = false;
+    m_lastRevealX = 0.0f;
+    m_lastRevealZ = 0.0f;
+
+    LogInfo("[V-19] 关卡重开：角色回出生点 (%.1f, %.1f)，船回 (%.1f, %.1f)，流程回 INTRO，收集/交互/海图已清零",
+            m_spawnX, m_spawnZ, m_boatSpawnX, m_boatSpawnZ);
 }
 
 // ── P0.5：漫游镜头状态（Tab 开关；玩法冻结，相机由 Renderer → Camera::EnterRoamFromFollow 接管） ──
 bool GameSession::CanToggleRoam() const {
-    return !m_mapOpen && (m_mode == GameMode::OnFoot || m_mode == GameMode::Sailing);
+    // V-41：开场运镜 / 登顶结算演出期间忽略 Tab（演出进行中不切自由相机）
+    return !m_mapOpen && !CineBusy() && (m_mode == GameMode::OnFoot || m_mode == GameMode::Sailing);
 }
 
 void GameSession::SetRoam(bool on) {
@@ -420,5 +610,25 @@ void GameSession::SetRoam(bool on) {
 }
 
 void GameSession::ToggleRoam() { SetRoam(!m_roam); }
+
+// ── P2 V-15：结算面板数据（收集数 / 总数 / 石灯状态，全部取自世界运行时，不另存一份） ──
+uint32_t GameSession::CollectedCount() const {
+    return m_world ? m_world->CollectedCount() : 0;
+}
+
+uint32_t GameSession::CollectibleTotal() const {
+    return m_world ? static_cast<uint32_t>(m_world->CollectibleCount()) : 0;
+}
+
+bool GameSession::LanternLit() const {
+    if (!m_world) return false;
+    const InteractableSystem& sys = m_world->Interactables();
+    for (size_t i = 0; i < sys.Count(); ++i) {
+        const uint16_t idx = static_cast<uint16_t>(i);
+        if (sys.Desc(idx).kind != InteractKind::Light) continue;
+        if (sys.State(idx) == InteractState::Done) return true;
+    }
+    return false;
+}
 
 }  // namespace si

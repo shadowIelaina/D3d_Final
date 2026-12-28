@@ -1016,7 +1016,7 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **根因与修复**：
 
-1. **全部边沿按键失效（F/C/M/E）** — [main.cpp](file:///d:/GitHub%20Resource/D3d_Final/StylizedIsland/src/main.cpp) 主循环 `input.NewFrame()` 在 `window.PumpMessages()` **之后**调用，`PumpMessages` 刚灌进 `m_pressed` 的边沿立刻被 `NewFrame` 清零，`WasPressed` 永远 false（WASD 用 `IsDown` 不受影响，故只有边沿键失效）。修复：重构循环为 `NewFrame() → PumpMessages() → 读输入`。**教训：边沿状态的生命周期必须覆盖"收消息→消费"区间。**
+1. **全部边沿按键失效（F/C/M/E）** — [main.cpp](../src/main.cpp) 主循环 `input.NewFrame()` 在 `window.PumpMessages()` **之后**调用，`PumpMessages` 刚灌进 `m_pressed` 的边沿立刻被 `NewFrame` 清零，`WasPressed` 永远 false（WASD 用 `IsDown` 不受影响，故只有边沿键失效）。修复：重构循环为 `NewFrame() → PumpMessages() → 读输入`。**教训：边沿状态的生命周期必须覆盖"收消息→消费"区间。**
 2. **船出生点在岛内山坡** — `(0,0,60)` 处地形高度 32.7 m，船被埋进山里"消失"。修复：出生点改 `(0,0,200)`（岛半径 172 m 外水域），初始 `headingYaw = π` 朝岛心。
 3. **船 yaw 无限累加 + 与相机耦合** — `m_yaw` 被 `turnRate` 每帧累加不卷绕，模型矩阵用无限增大的 yaw 渲染视觉上"一直转"；HUD CAM YAW 直接显示相机 yaw 也不卷绕（451°）。修复（按用户规格）：`BoatController` 单独维护 `m_headingYaw`，`WrapAngle` 卷绕到 [-π,π)；移动 = `forward=(sin h,0,cos h)` 沿船头水平前进，A/D 只改 headingYaw（乘 dt）；模型 yaw 去掉拍脑袋负号改用 `bp.yaw`；HUD CAM YAW 卷绕到 [0,360)。
 4. **相机不在船尾正后方** — 两轮对拍（`heading+π` 与 `heading` 相机均落在船侧面）证明**船模型本地船头轴为 +X，与本地 +Z 差 90°**。修复：`BoatController.h` 新增 `BOAT_MODEL_YAW_OFFSET = -π/2`（`RotationY(ψ)` 作用于本地 +X 得 `(cos ψ,0,-sin ψ)`，令其等于 `(sin h,0,cos h)` 解得 `ψ = h-π/2`），Renderer 渲染 yaw = `bp.yaw + offset`；相机公式保持 `heading+π`（船尾正后方）；`SetFollowBoating` 状态切换时强制重置 Follow 距离/pitch/yaw（修复按 F 上船后相机停在旧 Orbit 位置）；航行 pitch 24°→17° 平视船头航线。
@@ -1260,3 +1260,622 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - `docs/WORKSTREAMS.md`：§4.4 键位表下加「键位现状（2026-12-28 14:20 起）」说明块（`E` 交互、`Tab` 漫游、原神式鼠标自由视角、相机相对移动、唯一可交互石灯），保留历史契约表原文。
 - `.workbuddy/memory/2026-12-28.md` 追加收口条。
 - 提交链：`eff6d96`（P0.5 导航恢复）→ `c0fd4d0`（P1 V-07~V-11）→ `83c3c01`（第三人称转向）→ `45246e3`（石灯唯一化+发光罩+原神式视角）→ `a82a638`（水平转向取反）→ 本次（文档收口 + HUD 文案）。
+
+---
+
+## 2026-12-28 15:05 [B] P0 批次一：地标 kind 落库 + 事件 islandId 去硬编码 + 登顶判定接线（B-13 / B-12 / B-11）
+
+> 口径补正（2026-12-28 18:00）：本节原标题写作「B-12 前半」，但正文与代码实际已含 B-12 的两项内容（`islandId` 去硬编码 + `ObjectiveChanged` 生产者），故统一为 B-12，不再区分「前半」。
+
+**范围**：`StylizedIsland_B_后续工作计划.md` §3 P0 首批（B-13 → B-12 → B-11，同一批 World 文件串行做）。按约束：收集物 **B-09 未动**，`NavState` 收集字段等契约 RFC，`GameContract.h` **零改动**；未提交、未推送，改动留在工作区。
+
+**改动**：
+- `IslandDesc.h/.cpp`（B-13 + B-11 数据）：新增 `LandmarkKindToPinKind()`——`kind` 字符串 → `LandmarkPin.kind` 的 0~7，顺序严格对齐 `NavOverlay.cpp` 的 `kLandmarkTags`（0 山顶 / 1 码头 / 2 石灯 / 3 木桥 / 4 泉水 / 5 瞭望台 / 6 洞穴 / 7 神社），同义词归并（`dock·pier·harbor·boat` → 码头；`well·spring` → 泉水；`lookout·lighthouse` → 瞭望台；`shrine·torii` → 神社），未知/空 → `kLandmarkKindUnknown = 8`（C 侧 `kind >= 8` 回退 `UiText::TagMark`「地标」）。新增 `summitRadius`（默认 10 m）、`summitRequires`；`[route]` 解析 `summit_radius` / `summit_requires`（逗号分隔、去首尾空白、空串 = 只看位置），`summit_radius <= 0` 记 ERROR；`WarnUnknownKeys` 的 route 白名单同步；`LogSummary` 打印山顶半径/前置清单/每个地标的 `pinKind`。
+- `MapBaker.cpp`（B-13）：图钉不再写 `0` 占位，落真实 `kind`；未知 kind 计数并 `LogWarn`（提示改 ini 的 `kind=`）。
+- `Interactable.h/.cpp`（B-12 + B-11 接口）：新增 `SetIslandId(uint32_t)` / `IslandId()` / `SummitReached()` 与成员 `m_islandId`（默认 1 兜底；越界钳到 255，因为 `WorldEvent.islandId` 是契约冻结的 `uint8_t`）；`PushEvent` 改用 `m_islandId`，删除写死的 `1`（原注释「B-07 多岛前固定岛 1」）；`Trigger` 末尾补 `ObjectiveChanged`（`param` = 触发后仍 `Available` 的数量，C 只按事件类型上屏，不改契约）；`CheckSummit` 的「只触发一次」与前置判定逻辑保持原样。
+- `WorldRuntime.cpp`：`BuildIslandCpu` 在 `Clear()` 后 `SetIslandId(m_desc.id)`；`DumpWorld` 逐钉打印 `kind` + 来源 `[kind]`（替换原「kind=0 占位」日志）并对未知 kind 打 WARN；`VerifyRoute` 新增第 9 项——`summit_radius > 0`、`summit_requires` 里每个 id 必须是已定义交互物，并打印山顶判定摘要。
+- `GameSession.cpp`（B-11 接线）：`Update` 新增 3.5 步——`OnFoot` 且未开图时每帧 `Interactables().CheckSummit(pose, desc.summit.x/z, desc.summitRadius, desc.summitRequires)`，判定通过打印 `[B-11] 登顶…`；事件进 `m_interact` 队列，同帧被 `Renderer` 的 `DrainWorldEvents` 取走 → 横幅 / 音效（C 侧已有分支，无需改 C）。
+- `assets/islands/island_01.ini` / `island_02.ini`：`[route]` 加 `summit_radius = 8` 与 `summit_requires = <本岛三交互物>`（点灯 → 击碎 → 推块全部完成后才算登顶；岛 02 用 `2_*` 三个 id）；island_01 头部补「kind 取值表」注释，方便手改 ini。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、**0 warning**（探针移除后重编干净）。
+- `--dump-world --island 1 --verify-route`：exit 0；`--dump-world 结果: PASS`、`--verify-route 结果: PASS`；图钉真实落库 `torii_01 kind=7 / well_01 kind=4 / bridge_01 kind=3 / boat_01 kind=1`，`登顶判定：山顶 (-2.0,-14.0) r=8.0 m，必经 3 个`，路线段 `spawn→dock 2 m`、`dock→summit 167 m` 覆盖率均 100%。
+- `--dump-world --island 2 --verify-route`：exit 0、双 PASS；图钉 `lighthouse_01 kind=5 / pier_01 kind=1 / shrine_02 kind=7 / boat_02 kind=1`。
+- GUI 启动冒烟（默认 `--island 1`，6 s 后杀进程）：进程存活、日志无 ERROR（`P1/V-07 世界就绪：岛 1「Shrine Isle」… 海图=已烘焙`、`出生点取自岛数据：(-22,149)`）。
+- **登顶判定运行时验证（临时探针 `SI_PROBE_SUMMIT=reach|done`，验证后已删除并重编）**：`reach`（只把角色传送到山顶、前置未完成）→ 日志 `[B-11]` 共 **0** 条（未满足前置不触发）；`done`（先按序 `Trigger` 三个交互物再传送）→ `1_block_01 已解锁（前置 1_rock_01 完成）` + `[B-11]` **恰好 1 条**（之后多帧判定未重复）。探针残留已 grep 确认清零（`PROBE|getenv` 无匹配）。
+- 未验证（沙箱不能手动跑图/看画面）：真人「点灯 → 击碎岩石 → 推石块 → 上山」整链的登顶横幅与音效、海图 4 个标签的实际观感、`ObjectiveChanged`「目标已更新」横幅节奏是否偏吵。
+
+**遗留 / 取舍**：`ObjectiveChanged` 只在交互完成时发（山顶只发 `SummitReached`，避免「登顶成功 → 目标已更新」连播两条横幅）；`boat` 与 `pier` 都映射到「码头」（C 的标签表没有「船位」），岛 02 会有两个「码头」钉；B-09 收集物与 `NavState` 收集字段（契约 RFC）未动；推块槽位（B-10）、多岛（B-16~B-20）、风格包（B-14）按计划后续。
+
+---
+
+## 2026-12-28 15:15 [B] B-10 推石块槽位与多档推进（ini `target` / `step`，进槽位才解锁登顶前置）
+
+**范围**：`StylizedIsland_B_后续工作计划.md` §3 P0 的 B-10（G3：推块无槽位、只瞬时推 1.6 m、沿岛心方向）。约束：`GameContract.h` **零改动**（`InteractableDesc` 不属契约，可自由扩展）；本机 `git` 不在 PATH（`git.exe` 在 VS 的 `Common7\IDE\CommonExtensions\...\Git\cmd`），**改动只留在工作区，未提交/未推送**。
+
+**问题**：P1 V-11 的推块是「按一次 E → 立刻 Done → 位置沿岛心方向瞬移 1.6 m」。第一关流程「把石块推到凹槽」既没有凹槽坐标可表达，也没有中途状态——一按就等于完成，`summit_requires` 引用它时「推块」这步等于白送。
+
+**改动（9 文件）**：
+- `src/world/Interactable.h/.cpp`（B-10 核心）：
+  - `InteractableDesc` 新增 `hasTarget / targetX / targetZ / pushStep`（缺省每档 `kPushStepDefault = 1.6 m`）；`InteractableSystem` 新增 `m_pushDist`（与 `m_items` 同下标的已推进米数）与 `PushProgress / PushTotalDist / PushWorldPos / PushStepsLeft`。
+  - `Trigger`：`kind=push && hasTarget` 时每按一次 E 只前进 `pushStep`（末档钳到槽位），**未到位保持 `Available`**，只发 `InteractableChanged(param=2)`（石块）——避免每档弹一次「目标已更新」；`total - after <= 0.01` 才转 `Done`，再走原有「解锁后续前置 + `ObjectiveChanged`」流程，因此 `summit_requires` 只有石块真正进槽位才满足。
+  - `NearestAvailable`：推块改用**当前推动位置**判定（石块每档都在动，仍按 ini 起点算会让玩家隔着 6 m 反复按 E）；事件坐标也带石块当前位置（C 只按类型上屏，坐标供音效/日志）。
+  - `LogSummary`：推块多打一行「槽位 (x, z) / 行程 / 每档 / 共几档 / 已推进 / 还差几档」。
+- `src/world/IslandDesc.cpp`：`[interact.xx]` 解析 `target = x, z` 与 `step = 米`——`target` 只对 `kind=push` 有效（其余 WARN 忽略）、格式非法 WARN、与 `pos` 相距 < 0.5 m（没有行程）WARN 并忽略；`step` 必须为正；未知键白名单同步加 `target`/`step`。
+- `src/world/WorldRuntime.cpp`：`InteractableWorldPos` 先问 `InteractableSystem::PushWorldPos`（有槽位 = 沿起点→槽位按进度插值），无槽位仍旧兜底「Done 后沿岛心推 1.6 m」（旧数据不再崩、行为不变）。`VerifyRoute` 扩三项：模拟交互链改成**反复触发直到收敛**（推块一档一档推完，最多 64 轮）；4b 检查「推块 Done 后世界位置必须 = 槽位（±0.05 m）且状态 Done」；10 检查槽位数据（岛域内 / 行程 0.5~24 m / 槽位不泡水 / 沿途 1 m 抽样 100% 陆地）；11 检查「整链模拟完成后 `summit_requires` 全部 Done」（直接验证「进槽位才能解锁登顶」）。
+- `src/scene/Props.h/.cpp`：`InteractBinding` 记 `lastPushX/Z`；`SyncInteractables` 对 push 不再只看状态位——**位置变化也同步**（否则多档推进时石块在画面上不动），实例高度仍取 `terrain.HeightAt`。
+- `src/gameplay/GameSession.cpp`：E 交互的 `FaceToward` 改朝石块当前位置（原朝 ini 起点）。
+- `assets/islands/island_01.ini`：`[interact.03] 1_block_01` 加 `target = 16.9, -44.9`（`(20,-50)` 朝山顶 `(-2,-14)` 方向 6 m 缓坡）+ `step = 1.6`；`island_02.ini`：`2_block_01` 加 `target = -24.4, -12.2`（`(-30,-10)` 朝山顶 `(20,-30)` 方向 6 m）+ `step = 1.6`。两处均写了注释说明「进槽位才 Done」。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、**0 warning**。
+- `--dump-world --island 1 --verify-route`：exit 0；`--dump-world PASS`、`--verify-route PASS`。日志新增：`[2] 1_block_01 (PUSH) … 槽位 (16.9, -44.9) 行程 5.97 m / 每档 1.60 m（共 4 档，已推进 0.00 m，还差 4 档）`；模拟链 `推块 1_block_01 推进 0.00 → 1.60 → 3.20 → 4.80 / 5.97 m（还差 3/2/1 档）` → `已进入槽位 (16.9, -44.9)`；`推块槽位 1_block_01：行程 6.0 m / 每档 1.6 m / 槽位 h=32.70 / 沿途陆地 100%`；`登顶判定：山顶 (-2.0,-14.0) r=8.0 m，必经 3 个` 且第 11 项「整链后前置全部 Done」无 FAIL。
+- `--dump-world --island 2 --verify-route`：exit 0、双 PASS；`2_block_01` 槽位 `(-24.4, -12.2)`、行程 6.02 m、共 4 档、槽位 h=45.13、沿途陆地 100%。
+- GUI 启动冒烟（默认 `--island 1`，8 s 后结束）：日志到「渲染器初始化完成」，`交互物实体 1_block_01 [3] @(20.0, -50.0) h=29.09`；无 ERROR（仅既有的「D3D12 调试层不可用」WARN）。
+- **未验证（沙箱不能手动跑图）**：真人从 `(20,-50)` 连按 4 次 E 把石块推进凹槽的手感（每档石块位移视觉、玩家是否需要跟着走）、进槽位后上山恰好触发 1 次登顶横幅、音效。
+
+**遗留 / 取舍**：
+- **未做 0.3 s 缓动**（计划 B-10 原文提到）：当前每档是瞬时位移，靠 `SyncInteractables` 逐档重传实例缓冲；缓动需要 `WorldRuntime` 每帧 tick + `Props` 连续同步，属观感打磨，放到 P2 流程串联时再做。
+- 推块每档都会发一次 `InteractableChanged(param=2)`：C 的 `Sfx::BlockPushed` 每档响一次（横幅同文案 3 s 去重、队列同文案不叠加，不会刷屏），节奏是否偏吵待实机确认后决定是否只在大档响。
+- 石块推行方向是「起点→槽位」直线，不做绕障/可推离路线；`VerifyRoute` 用 1 m 抽样陆地率 100% 卡数据，槽位配置错了会直接 FAIL。
+- B-09 收集物、`NavState` 收集字段（契约 RFC）、多岛（B-16~B-20）、风格包（B-14）仍未动。
+
+---
+
+## 2026-12-28 15:30 [B] B-10 收尾：推块每档 0.3 s 缓动 + 存档点双向同步（G13）
+
+**范围**：`StylizedIsland_B_后续工作计划.md` 的 B-10「0.3 s 缓动 + 到位音效」与 G13「`ResetToSavePoint` 的 `m_saveX/Z` 与 `LastSavePoint` 未双向同步」。约束：`GameContract.h` **零改动**（`InteractableDesc`/`InteractableSystem` 不属契约）；本机 `git` 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**问题**：
+1. 推块每档是**瞬时位移 1.6 m**（`Trigger` 直接改 `m_pushDist`，`Props::SyncInteractables` 下一帧把实例挪过去），手感突兀；且音效点跟着「按下 E 的那一帧」响，与石块真正落位错开。
+2. 存档点存在两份坐标：`GameSession::m_saveX/Z`（出生点）与 `InteractableSystem::m_saveX/Z`（灯位），点灯后两者不一致，一旦接「落盘存档」就会写出过期坐标。
+
+**改动（4 文件）**：
+- `src/world/Interactable.h/.cpp`（核心）：
+  - 新增 `kPushEaseDuration = 0.3f` 与逐档缓动状态 `m_pushVis/m_pushFrom/m_pushSegEnd/m_pushAnimT/m_pushAnim`：`m_pushDist` 仍是**逻辑进度（已排队到哪一档）**，`m_pushVis` 是**视觉进度（缓动中的渲染位置）**，`PushWorldPos` 改用后者（渲染、碰撞、`NearestAvailable`、目标箭头全部跟着缓动走）。
+  - `Trigger`（带槽位推块）：只写逻辑进度并起一段缓动（起点 = 当前视觉位置）；**缓动期间再按 E 只是往 `m_pushDist` 排队下一档**，视觉连续、不跳档；逻辑已到槽位但缓动未落地时返回 `false`（由 A 侧消费掉这次 E，不落到上船分支）。
+  - 新增 `Update(dt)`：smoothstep（`k²(3-2k)`）逐档插值，本帧可跨越多个排队档；**每档落地把 `m_pushVis` 直接写成段终点**（不靠插值累积，槽位落点保持精确），并补一次 `InteractableChanged(param=2)`——这就是「每档到位一个音效点」（C 的 `BlockPushed`）；最后一档落地才走 Done 流程。
+  - 把原 `Trigger` 尾部的 Done 逻辑（状态置 Done / `SavePoint` / `InteractableChanged` / 解锁后续前置 / `ObjectiveChanged`）抽成私有 `CompleteInteraction(idx)`，`Trigger` 与 `Update` 共用。
+  - 新增 `SetSavePoint(x, z)`（G13 反向同步入口）与 `PushAnimating(idx)`（自检用）。
+- `src/world/WorldRuntime.cpp`：`VerifyRoute` 的模拟链每轮触发后 `sim.Update(kPushEaseDuration * 64)` 把缓动快进落地——否则「Done 后位置 = 槽位 ±0.05 m」会因为还停在起点而误报。
+- `src/gameplay/GameSession.cpp`：
+  - `Update` 开头（玩法冻结之前）每帧 `m_world->Interactables().Update(dt)`：石块已经推出去的那一档要走到位，不因开图/漫游卡在半路。
+  - `E` 命中交互物即 `handled = true`（此前只在 `Trigger` 返回 true 时置位），避免缓动中连按 E 掉进 `TryBoardOrLand` 记「上船拒绝」。
+  - `ResetToSavePoint` 做**双向同步**：`LastSavePoint` 有灯 → 灯位写进 `m_saveX/Z`；无灯 → `SetSavePoint(m_saveX, m_saveZ)` 把出生存档点写回交互系统。站位偏移改为按「存档点是否与某盏石灯重合（< 0.5 m）」判定，因此出生点存档不会被误加 1.4 m 避让偏移。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、**0 warning**。
+- 临时探针（`%TEMP%\si_probe`，`cl /utf-8` 直接编 `Interactable.cpp + Log.cpp + probe`，跑完已删除）：19 项全 PASS——单档按下瞬间位置不动 → 0.15 s 中间态 0.80 m → 0.30 s 精确 1.60 m；缓动中连按 3 次，逐帧单调、60 fps 单帧位移 ≤ 0.133 m（无跳档）、最终精确 6.000 m 且 `Done`；4 档各 1 次 `InteractableChanged(param=2)`、整链只 1 次 `ObjectiveChanged`；`LastSavePoint` ↔ `SetSavePoint` 双向一致。
+- `--dump-world --island 1 --verify-route`：exit 0、双 PASS；日志逐档 `推进 0.00 → 1.60 / 5.97 m（还差 3 档，缓动 0.30 s/档）` → `到位 1.60 / 5.97 m` → … → `已进入槽位 (16.9, -44.9)`。
+- `--dump-world --island 2 --verify-route`：exit 0、双 PASS；`2_block_01` 同样 4 档落地进槽位 `(-24.4, -12.2)`，槽位 h=45.13、沿途陆地 100%。
+- GUI 启动冒烟（8 s）：日志到「渲染器初始化完成: 1920x1080」、3 个交互物实体坐标正常、无 ERROR（仅既有「D3D12 调试层不可用」WARN）。
+
+**遗留 / 取舍**：
+- **未实机验证**：真人连按 E 推块的缓动手感（0.3 s/档、连按时是否变成「排队走完」）、每档 `BlockPushed` 是否偏吵、`R` 回石灯/出生点的观感。
+- 缓动是纯视觉/表现层：`m_pushDist` 立刻前进，因此碰撞半径跟着视觉位置（`PushWorldPos`）走，逻辑与画面一致；玩家若贴着石块推，石块会「走一步、停一下」，未做玩家跟随。
+- 音效点从「按下 E 那一帧」改到「每档落地那一帧」；横幅同文案 3 s 去重、队列同文案不叠加，连按不会刷屏。
+- `R` 重置仍不清 `m_pushDist`（石块位置只在 `BuildIslandCpu` 重建时归零），属既有取舍，未在本轮扩大范围。
+- B-09 收集物、多岛（B-16~B-20）、风格包（B-14）仍未动。
+
+
+---
+
+## 2026-12-28 16:00 [渲染] P3 V-20：Poisson Disk 软阴影（中心 0/1 判定 + 半影区采样 + 每像素旋转）
+
+**范围**：`ROADMAP_V2.md` P3 第一步 V-20（`docs/STATUS.md` 三·九）。约束：本机 git 不在 PATH（VS 自带 git），**改动只留在工作区，未提交/未推送**；**未动路线 A 的 `WaterPass` 根签名/描述符**（V-25 另行协同）。
+
+**做法（严格按 ROADMAP「先中心 0/1，再只在半影区展开」）**：
+- `shaders/common/StylizedLighting.hlsl` `SampleShadow` 重写为三段：
+  1. **中心像素 0/1 判定**：先采 1 个中心比较样本；再取 **8 个八边形探针**（半径 = 核半径 × `SI_SHADOW_PROBE_SCALE = 1.25`）。9 个样本全亮 → 直接 `return 1.0`；全暗 → 直接 `return lerp(1, 0, fade)`，**完全受光/完全遮挡不付 Poisson 代价**（探针环包住整盘，所以提前退出的结果与展开采样一致，不留硬阶梯）。
+  2. **只在半影区展开 16 点 Poisson Disk**（`kPoissonDisk16` 标准盘序列）：`SI_SHADOW_POISSON_SAMPLES` 支持 8/12/16，按 `(i*16)/N` 取均匀子集；**整盘按每像素角度旋转**，角度来自 **interleaved gradient noise**（`ShadowDiskAngle`，只读 `SV_Position.xy`，无时间项）→ 消除重复条带，且在相机静止时图案完全固定、TAA 下不闪。
+  3. **核半径按级联递增**：`SI_SHADOW_KERNEL_NEAR = 1.0` / `SI_SHADOW_KERNEL_FAR = 2.5` texel（1 级线性插值），再乘 `gFrame.shadowParams.z`（统一缩放，默认 1.0）；纹素尺寸改用 `gFrame.shadowParams.w = 1/2048`（替掉着色器里写死的 2048）。
+- 保留原 `normalOffset`（0.05 + viewDist·0.0012）与 `bias`（0.0009 + 0.0026·(1−N·L)）、级联边缘 0.06 淡出与 `shadowParams.y` 阴影强度；淡出/强度对提前退出和半影采样走同一个 `fade`，边界一致。
+- 调用点补像素坐标（3 处）：`Terrain.hlsl` / `Vegetation.hlsl` / `Prop.hlsl` → `SampleShadow(worldPos, N, input.position.xy)`。
+- `src/render/Renderer.cpp`：`pfc.shadowParams = (级联数, 0.92, 1.0, 1/2048)` —— z 从旧的「PCF 半径 1.35」改为「Poisson 核半径缩放 1.0」，w 从「未用 0」改为纹素尺寸；`shaders/common/SharedTypes.h` 注释同步。**常量缓冲布局/大小 624 B 不变**（复用既有字段）。
+
+**性能实测（同一台机 RTX 4060 Laptop / 1920×1080 / VSync 开 / 默认出生 Follow 机位静止 / Release，120 帧均值，临时 `SI_PROBE_PERF` 探针，验证后已删除并重编）**：
+
+| 项 | 旧 3×3 PCF | 新 Poisson Disk | 差 |
+|---|---|---|---|
+| 整帧 GPU | 2.26 ~ 2.33 ms（中位 **2.29**） | 2.23 ~ 2.31 ms（中位 **2.28**） | ≈ **−0.01 ~ +0.02 ms（噪声内）** |
+| TERRAIN | 0.74 | 0.75 | +0.01 |
+| PROP | 0.07 | 0.08 | +0.01 |
+| SHADOW / SKY / OUTLINE / VEG / WATER / TAA / SSAO / BLOOM / POST | 0.12 / 0.09 / 0.28 / 0.15 / 0.10 / 0.39~0.43 / 0.21 / 0.05 / 0.05 | 同列基本一致（SHADOW 0.12、OUTLINE 0.28、TAA 0.39~0.43） | 0 |
+
+> 结论：整帧 **2.28 ms**，远低于 4 ms 预算（约 57%），也低于 `PERFORMANCE.md` 的 16.7 ms 目标；**半影区之外几乎零增量**（全亮/全暗走 9 个比较样本，与旧 3×3 的 9 次相同；只有半影像素多付 16 次）。分项小涨的 0.01 ms 在测量噪声量级。
+
+**验证**：
+- `build.ps1 -Configuration Release`：exit 0、**0 warning**（探针与 A/B 临时分支删除后重编确认）。
+- `--dump-world --island 1 --verify-route`：exit 0；`--dump-world 结果: PASS（地标 4 个）`、`--verify-route 结果: PASS` —— 数据侧未受影响。
+- GUI 冒烟（默认 `--island 1`，10 s）：进程存活、日志到「渲染器初始化完成: 1920x1080, 3 帧环形缓冲」，无 ERROR；仅既有「D3D12 调试层不可用」WARN。运行时 DXC 编译三个 Pass 的新 `SampleShadow` 全部通过。
+- **A/B 截图**（同机位、同一套按键注入：`Tab` 漫游 + `E` 升 + `S` 后退）：新旧两张 1080p 帧的差异集中在物体轮廓/草叶边缘（注入时序导致的微小机位差）与 HUD 数字，**未出现整屏阶梯、重复条带或噪点**；地面与天空大面积区域差异 < 1/255。
+
+**遗留 / 待确认**：
+- 本轮取景（出生点被石灯/鸟居遮挡、太阳偏逆光）**没有拿到「强投影阴影边缘」的高对比近景**，阴影柔化后的观感（树冠/鸟居/岩石脚下）需要用户在实机里对着树影确认一次；沙盒里未做 PNG 归档。
+- 只做 V-20：**V-21 级联混合、V-22 PCSS、V-23/V-24 阴影色阶与色相、V-25 水面接收阴影（要改 `WaterPass` 根签名，按约束未动）**、V-26/V-27 均未开始。
+- 可调参数集中在 `StylizedLighting.hlsl` 顶部 4 个 `#define`（采样数 / 近核 / 远核 / 探针系数）；运行期还可改 `shadowParams.z`（核半径缩放）与 `shadowParams.w`（纹素尺寸），后续若要接 ini 只需在这两个字段上塞值，无需再动着色器。
+- 探针语义：`SI_SHADOW_POISSON_SAMPLES` 取 8/12 时是 16 点盘的均匀子集（不是另一套独立盘），若之后要比较严格的 8 点盘需另加数组。
+
+---
+
+## 2026-12-28 16:45 [渲染] 击碎岩石的碎石粒子（碎片飞散 + 少量尘土，零新依赖）
+
+**范围**：用户需求——「岩石被击碎后瞬间消失、没有任何表现」，要求在击碎完成那一刻在原位置播放碎石粒子（碎石块飞散 + 少量尘土），风格与现有 Q 版低模卡通一致、颜色走既有 Ramp 色阶、不写实；粒子数量/初速/寿命/重力可调（常量或 ini）；不引第三方依赖；整帧 GPU 预算仍 ≤ 4 ms（当前 2.28 ms）；**石头原有的隐藏/移除逻辑保持不变**，粒子播完不留残留实例。约束：本机 git 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**做法（新增 1 个 Pass + 1 个着色器 + 两条接线）**：
+- `shaders/Debris.hlsl`（新增，4 个入口）：
+  - `VSChunk/PSChunk`：碎石块走与道具/地形同一套光照——`SampleShadow`（CSM，传 `SV_Position.xy`）+ `StylizedShade`（Ramp 行 0 Cel 三阶 + 冷蓝紫暗部 + 收敛高光）+ `ApplyFog`；粗糙度 0.95、边缘光 0.12（小块上出现高光点会闪成噪点，只保留明暗两阶）。
+  - `VSDust/PSDust`：尘土是相机朝向的软圆 billboard（两瓣圆叠成蓬松轮廓），alpha 混合、只测深度不写深度；颜色取 **Ramp 行 4（岩石渐变）t=0.78 的浅色端** 再混 28% 地平线色，按种子微调明度。
+- `src/passes/DebrisPass.h/.cpp`（新增，CPU 粒子池 + 2 个 PSO）：
+  - 粒子池硬上限 `kMaxChunks = 128` / `kMaxDust = 32`；缺省每次击碎 **44 块碎石 + 9 团尘土**（`Params` 常量：初速 3.4 m/s、碎石寿命 0.90 s、重力 9.4 m/s²、半尺寸 0.07~0.17 m、尘土寿命 1.2 s、尘土上升 0.55 m/s、直径 1.05 m）。
+  - 碎石块是**低模八面体（8 个三角面）**，每块随机非均匀形状（拉长/压扁）+ 轴角自转 + 面明度抖动；顶点色基色取自 `rock_block` 的 `0.52,0.50,0.47`，与整块岩石同色。
+  - 每帧 CPU 积分：重力、轻空气阻力、自转；用 `Terrain::HeightAt` 做地面反弹（恢复系数 0.32、水平摩擦 0.70，竖直速度 < 0.35 m/s 即贴地），寿命末尾 26% 缩到 0（`SmoothStep`）后**从池里移除**。
+  - 顶点每帧展开成世界空间三角形写进本帧 `UploadArena`（≈1056 顶点 × 40 B ≈ 42 KB/帧，2 MB 预算内），无粒子时 `BuildVertices` 返回 0、`Render` 直接 return **不提交任何 Draw**，GPU 不留常驻粒子资源。
+  - 根签名与 `PropPass`/`TerrainPass` 完全一致（b0 + t0..t2 SRV 表 + s0/s1/s3 采样器），复用 `m_srvTableBase`；设备丢失只重建 2 个 PSO，CPU 粒子池照常。
+- `src/scene/Props.h/.cpp`：`InteractBinding` 检测到 **Break 状态转 Done** 的那一帧把岩体中心（`instPos.y + 0.75`，即 rock_block 1.16 × scale 1.5 的中点）塞进 `m_pendingBreaks`；**隐藏逻辑原样保留**（下一行仍是 `scale = done ? 0 : 1.5`），`SetupInteractables` 清空队列。新增 `PendingBreaks()/ClearPendingBreaks()`。
+- `src/render/Renderer.h/.cpp`：成员 `DebrisPass m_debrisPass` + Create/Destroy；`Frame` 在 `SyncInteractables` 之后取走击碎事件 → `SpawnBurst` + 日志 `[FX] 岩石击碎 @(...)：碎石 44 块 + 尘土 9 团`，随后 `Update(dt, m_terrain)`；渲染插在 **道具之后、全屏描边之前**（新 Pass 4「DEBRIS」，OUTLINE~HUD 序号顺延为 5~13，计时槽位与提交顺序一致）；碎石写深度 → 会被全屏描边描出墨线（与道具一致），尘土不写深度 → 不参与描边。
+- `src/ui/UiText.h`：`PassDebris`（「碎石」）+ `PassLabel` 表项，HUD 分项可见；`ComposeHudData` 把碎石三角/DC 计入 HUD 统计（无粒子时 +0）。
+- `StylizedIsland.vcxproj`：登记 `DebrisPass.cpp/.h` 与 `shaders\Debris.hlsl`（CMake 走 GLOB 无需改）。
+- **ini 可调**：岛 ini 可加 `[fx.debris]`（`count` / `dust` / `speed` / `life` / `gravity` / `dust_life` / `dust_rise`），`Renderer::Init` 用 `IniDoc` 读一次并钳到硬上限；缺省全部沿用代码常量，启动日志打印生效值 `碎石 44 块 / 尘土 9 团 / 初速 3.40 m/s / 寿命 0.90 s / 重力 9.4 m/s²`。该节不属世界数据，`IslandDesc` 的未知键白名单不涉及，`--dump-world` 输出不受影响。
+
+**验证**：
+- 全量重建 `MSBuild /t:Rebuild Release|x64`：exit 0、**0 warning**（`/v:minimal` 日志无任何 warning 行）。
+- `--dump-world --island 1 --verify-route`（最终无探针二进制）：exit 0；`--dump-world 结果: PASS（地标 4 个）`、`--verify-route 结果: PASS` —— 数据侧未受影响。
+- **真实交互链实机验证（用户本人在窗口里走到 `1_rock_01` 按 `E`）**：日志依次出现 `交互物 1_block_01 已解锁（前置 1_rock_01 完成）`、`P1/V-11 交互触发：1_rock_01 promptKey=BREAK`、`[FX] 岩石击碎 @(30.0, 34.6, 60.0)：碎石 44 块 + 尘土 9 团`，无 ERROR；截图（1080p）可见岩石位置炸开一簇低模碎块，HUD 出现「碎石」分项，整帧 GPU **2.10 ms**（当时连续探针叠加、在飞粒子接近满池，仍远低于 4 ms 预算）。
+- 另用临时探针（`Renderer::Frame` 每 0.55 s 在相机前方 4.5 m 处 `SpawnBurst`，验证后**已删除并重编**，`grep PROBE|probe` 在 `src/` 无匹配）确认：连续击碎时旧粒子按寿命正常回收、无累积、无残留实例；`碎石 0.00 毫秒`（分项计时在 0.005 ms 量级）。
+- 未验证：阳光下近景的碎块明度/尘土浓淡观感（当次取景在树荫 + 逆光，碎块与岩石一样偏暗蓝，符合现有 `StylizedShade` 表现）、连续击碎的听感搭配。
+
+**遗留 / 取舍**：
+- 粒子**不进 CSM 阴影贴图**（只是 0.9 s 的瞬时效果，投影收益为零、还要多一遍 Draw）；碎块受光仍会采样已有阴影图，站在阴影里会正常变暗。
+- `[fx.debris]` 未写进 `island_01.ini`（本轮按约束不动资产/数据文件），需要改数值时手工加该节即可。
+- 尘土不排序（alpha 0.46、寿命 1.2 s，交叠处差异肉眼不可辨）；粒子数量上限 128/32，连续快速击碎时丢最旧的粒子而不是超池。
+- 音效沿用既有 `Sfx::RockBroken`（190→70 Hz 方波 0.15 s），未与粒子时长做专门对齐。
+
+---
+
+## 2026-12-28 17:05 [B] B-09 收集物数据与拾取（`[collect.01..08]` + `Collected` 生产者 + `--verify-route` 整链校验）
+
+**范围**：`StylizedIsland_B_后续工作计划.md` §3 P0 的 B-09（G1/G2：岛数据里没有收集点、`Collected` 没有生产者）。约束：`GameContract.h` **零改动**（收集进度继续靠 `Collected.param`，`NavState` 不加字段，按用户要求留待另定）；本机 `git` 不在 PATH，**改动只留在工作区，未提交/未推送**；本轮只做「数据 + 拾取」，不做收集物小模型。
+
+**问题**：`EventType::Collected` 在 C 侧早已接好（横幅「收集 n / 8」、海图侧栏进度、`Sfx::Collected`），`InteractableSystem` 也明确把 `Collected` 留给「真实收集物」；但岛数据里没有收集点、`WorldRuntime` 里没有拾取逻辑，第一关流程（P2 V-16）没有数据源。
+
+**改动（6 文件）**：
+- `src/world/IslandDesc.h/.cpp`：新增 `CollectibleDesc { id, name, pos, radius = 1.6 }` 与 `IslandDesc::collectibles`；解析 `[collect.01] … [collect.NN]`——`pos` 必需（`"x, z"`，缺失 WARN 跳过）、`radius` 必须为正（非法 WARN 用缺省）、`id` 缺省用节名、`name` 可空（空则日志用 id）；未知键白名单 `id/name/pos/radius`；`LogSummary` 多打一行收集物数量。
+- `src/world/WorldRuntime.h/.cpp`：
+  - `BuildIslandCpu`：`m_collected`（与 `desc.collectibles` 同下标的 0/1 位）清零、`m_collectedCount = 0`、清空收集事件队列（重建岛 = 重新收集）。
+  - 新增 `TryCollect(x, z)`：遍历**未拾取**点，玩家 XZ 进半径即置位、`++m_collectedCount`、推 `EventType::Collected`（`islandId` 取 `InteractableSystem::IslandId()`，`id` = 下标，`param` = **拾取后总数**，坐标/高度取地形）；已拾取点直接跳过（不再触发、不重复计数）。配套 `IsCollected / CollectibleCount / Collectible / CollectedCount`。
+  - `DrainEvents` 先吐收集事件队列再吐交互系统队列，`GameSession`/`Renderer` 的取事件路径不变。
+  - `DumpWorld` 新增收集物段：逐点打印 `id/name/坐标/radius/h/walkable`（泡水加标注），越界即「自检失败」。
+  - `VerifyRoute` 新增第 12 项：① 数量必须恰好 8；② 每点在岛域与岛半径内、`radius > 0`、`height ≥ 0.2 m`（不被水淹）且 `walkable`（可走陆地）；③ 两两拾取圆不重叠（`dist ≥ r_i + r_j`）；④ **整链模拟**——拷贝一份 `WorldRuntime`，从 spawn 按 ini 顺序逐点走过去（每 1 m 采样、调用真实 `TryCollect`），要求 8 个全部拾取、事件 `param` 依次 1..8、拷贝的 `CollectedCount() == 8`，最后再走一次第一个点确认不重复计数；每段直连复用主路线陆地覆盖率检查（≥ 50%）。
+- `src/gameplay/GameSession.cpp`：`Update` 新增 3.4 步——`OnFoot` 且未开图时每帧 `m_world->TryCollect(玩家 XZ)`；事件经既有 `DrainWorldEvents` → 横幅 / 音效（C 侧分支已有，无需改 C）。
+- `assets/islands/island_01.ini` / `island_02.ini`：各新增 `[collect.01] … [collect.08]`（带中文 `name`），沿主线分布——岛 1 从出生点西侧 `(-24,138)` 经 `(-8,122) / (12,96) / (30,62) / (56,30) / (64,-2) / (24,-46)` 到 `(30,-120)`；岛 2 从 `(-120,82)` 经 `(-114,66) / (-102,58) / (-80,46) / (-58,36) / (-42,14) / (-30,-8)` 到 `(4,-24)`。坐标全部用 `--dump-world` 实测 `h/walkable` 标定（`1_collect_06` 原拟 `(70,-6)` 坡度过陡 `walkable=0`，改到 `(64,-2)`）。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning**（输出无 warning / error 行）。
+- `--dump-world --island 1 --verify-route`：exit 0、**双 PASS**。8 点 `h = 2.88 / 14.90 / 25.92 / 33.23 / 22.27 / 24.16 / 28.71 / 4.87` 全部 `walkable=1`；收集链逐点日志 `进度 1/8 … 8/8`，`收集链模拟：spawn→8 点，拾取 8 / 8 个，事件 param 1..8 连续`，各段陆地覆盖率 100%。
+- `--dump-world --island 2 --verify-route`：exit 0、**双 PASS**。8 点 `h = 5.30 / 8.78 / 17.19 / 25.54 / 31.89 / 35.81 / 43.87 / 46.72` 全部 `walkable=1`，同样 8/8、`param` 连续。
+- `bin/assets/islands/*.ini` 已随构建同步（两文件共 16 个 `[collect` 节）；GUI 启动冒烟与真人跑图待用户实机（窗口已用快捷方式拉起）。
+
+**遗留 / 取舍**：
+- **没有可视模型**：拾取点目前只有逻辑与横幅，地上看不到小物件（B-09 原文提到的御守/铃/小神像程序化低模留给 P2 V-16）。
+- 收集进度只在内存：`R` 重置不清（已收集点不会复活），落盘存档未做；`NavState` 未加收集字段（按约束不改契约，C 侧继续靠 `Collected.param` 自计、切岛清零）。
+- 自动拾取（进半径即收），不需要按 `E`；半径缺省 1.6 m，`[collect.xx] radius` 可覆盖，`--verify-route` 用同一份半径做重叠与整链判定。
+- 岛 2 仍需 `--island 2` 启动（单岛加载），与既有 B-07 原型口径一致。
+
+---
+
+## 2026-12-28 17:20 [渲染] 收集物可视外观（8 件程序化低模 + 悬浮自转 + 拾取缩没 + 复用碎屑池闪屑）
+
+**范围**：用户需求——B-09 的 8 个收集点此前只有数据与横幅，地上什么都没有；要求为收集物渲染低多边形小物件，沿用现有 Ramp 着色与描边风格（程序化几何、不引外部模型与第三方依赖），八点尽量用不同造型/颜色区分（海玻璃、贝壳、漂流木、铃铛、御守、小神像、旧铜钱、海图碎片），物件略微悬浮并缓慢自转以便被发现；被拾取那一刻缩没，并复用已有多碎屑粒子池放一小簇短促的闪光或碎屑，播完不留残留。约束：**不改 `GameContract.h` 公共字段**；整帧 GPU 仍远低于 4 ms（改前约 2.1 ms）；本机 git 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**做法（新增 1 个 Pass + 扩展现有碎屑池，无新着色器）**：
+- `src/passes/CollectiblePass.h/.cpp`（新增）：8 件程序化低模（共 **525 三角**，合并成一份静态 VB/IB，Create 时一次上传）
+  - 造型：① 海玻璃＝不规则扁双锥（5 边中环 + 上下尖顶，低粗糙度 0.30，青绿）；② 贝壳＝7 肋扇形 + 铰链小圆（米白/浅粉交替）；③ 漂流木＝两段带弯折原木 + 断枝（灰褐）；④ 铃铛＝喇叭口锥筒 + 提手球 + 铃舌（HDR 偏金，带 0.10 自发光）；⑤ 御守＝红布袋 + 金边饰 + 顶结；⑥ 小神像＝圆头石身 + 红围兜 + 底座；⑦ 旧铜钱＝14 边扁圆盘 + 两面方孔 + 面纹（青铜）；⑧ 海图碎片＝微翘羊皮纸 + 卷边 + 墨线。
+  - 着色**直接复用 `shaders/Prop.hlsl`** 的 `VSMain/PSMain/VSOutline/PSOutline`（`StylizedShade` Ramp 行 0 Cel 色阶 + CSM 阴影 + 距离雾 + inverted-hull 墨线），根签名/输入布局与 `PropPass` 完全一致（b0 + t0..t2 SRV 表 + s0/s1/s3），**未新增 HLSL 文件**；顶点/实例布局复用 `PropVertex` / `PropInstance`。
+  - 每件一个实例：位置 = 地形高度 + **0.95 m 悬浮** + `sin(1.5t+相位)` 浮动 ±0.055 m；`yaw = 0.55t + 相位`（约 8.7 s 转一圈，迥异相位错开）；实例缩放 **1.85~2.01**（逐件 ±0.08 打破整齐）；`outline = 1.15`（墨线比道具略粗，远看也能认）；全部件额外给 **0.05 自发光**（铃铛 0.10），逆光/密草里也能认出"这里有东西"。
+    - 悬浮高度实机调过两次：0.55 m（草叶 0.45~0.60 m + 缓坡起伏，贴着草丛容易被盖住）→ 0.82 → **0.95 m**；这是"略悬浮"与"能看见"的折中。
+  - 拾取那一刻：进入 **0.22 s 缩没**（`smoothstep` 由 1→0 + 上浮 0.30 m），缩到 <2% 后 `hidden` 不再提交 Draw；`VisibleCount/TriangleCount/DrawCallCount` 只统计真正在画的件（HUD 统计同步）。
+  - 实例数据每帧写进本帧 `UploadArena`（**8 × 48 B = 384 B/帧**），**不走 `Uploader`**（其内部 `EndAndWait` 会 flush GPU，逐件上传会造成每帧多次阻塞）。
+- `src/passes/DebrisPass.h/.cpp`：`Chunk` 增加 `albedo`（默认仍是 `rock_block` 基色 0.52/0.50/0.47），`BuildVertices` 改读逐粒子基色；新增 `SpawnPickupBurst(x,y,z)`——**复用同一粒子池**（12 颗、半尺寸 0.022~0.042 m、初速 1.05~1.9 m/s 偏上、寿命 0.28~0.46 s、强自转），基色取 **HDR 暖金 (2.10, 1.55, 0.58)** 过 bloom 阈值 → 短促一闪；寿命末尾仍按既有逻辑缩到 0 回收，**播完不留残留实例**。
+- `src/render/Renderer.h/.cpp`：成员 `CollectiblePass m_collectibles` + Create/Destroy；`Frame` 在 `SyncInteractables` 之后 `Update(dt, totalSeconds, m_world, m_terrain)` 并按新拾取点 `m_debrisPass.SpawnPickupBurst` + 日志 `[FX] 收集物拾取 @(...)：金色闪屑 12 颗`；渲染插在 **PropPass 之后、碎石 Pass 之前**（同属计时槽 3「PROP」，写主深度 → 与道具一样吃全屏墨线），**不新增计时 Pass、不重排 HUD 分项**；HUD 三角/绘制调用计入收集物（拾取后自动减少）。
+- `StylizedIsland.vcxproj`：登记 `src\passes\CollectiblePass.cpp/.h`（无新增 HLSL；CMake 走 GLOB）。
+- `GameContract.h` **零改动**；8 个收集点的数据/拾取/事件语义（`Collected.param`）全部未动。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning / 0 error**（日志 grep 计数为 0）。
+- `--dump-world --island 1 --verify-route`：exit 0、`--dump-world 结果: PASS（地标 4 个）` + `--verify-route 结果: PASS`，`收集链模拟：spawn→8 点，拾取 8 / 8 个，事件 param 1..8 连续`。
+- `--dump-world --island 2 --verify-route`：exit 0、`--verify-route 结果: PASS`（8/8、param 连续）——数据侧未受影响。
+- GUI 冒烟（快捷方式 + `WorkingDirectory` + explorer 代启）：日志出现 `收集物 Pass 就绪：8 件低模（525 三角，程序化形状 + 道具同源 Ramp/描边）`（运行时 DXC 编译 `Prop.hlsl` 四个入口全部通过），HUD 整帧 GPU **2.07~2.34 ms**（改前 2.10 ms，差别在噪声与出生点船帆满屏 overdraw），三角 +530 / 绘制调用 +16（8 主体 + 8 描边）；实机连续拾取日志 `B-09 收集 1_collect_01「海玻璃」进度 1/8` → `[FX] 收集物拾取 @(-24.0, 3.6, 138.0)：金色闪屑 12 颗`，后续 `02 贝壳 / 03 漂流木 / 04 铃铛 / 07 旧铜钱` 同链路正常，无 ERROR。
+- **渲染可见性单独验证过一次**：临时把 8 件钉在出生点北侧 6 m、视线高度（y=6.2）排成一行，截图里能清楚看到青蓝色低模小物件带深色墨线立在石灯旁，确认"网格/实例上传/PSO/描边"整条链路真的出图；验证后调试钉位代码已删除（`grep SI_NO_COLLECT / TEMP-DEBUG` 均为 0）。正常点位在出生点附近会被栈桥边的小帆船船帆、树干与草坡棱线挡住视线（这是既有场景遮挡，不是收集物问题），走两步/转视角即可看到。
+- 未做/未验证：8 件造型/配色/描边粗细的**逐个近景**对景确认（只用临时钉位截图确认了整条渲染链与两件造型，其余靠玩家实机路线拾取间接确认）；缩没 0.22 s 与金色闪屑的手感是否偏快偏短；岛 2 的 8 个收集点造型按**下标 0..7**固定映射（岛 1 的 8 个中文名正好一一对应，岛 2 的名字是渔村风物，造型与名字不逐一对应，但八件仍按八种配色/形状区分）。
+
+**遗留 / 取舍**：
+- 收集物**不进 CSM 阴影贴图**（悬浮小物件投影收益极低，且省一遍 Draw）；受光仍采样已有阴影图，站阴影里会正常变暗。
+- 拾取闪屑没有独立「闪光 billboard」，只复用碎石池的金色小碎晶（HDR 过 bloom）；尘土团未参与（色板是岩石浅色端，与收集手感不符）。
+- 缩没是纯表现：`WorldRuntime` 在进入半径当帧就把点置为已拾取，视觉上再缩 0.22 s；若同一帧连收多点，各点独立缩没互不影响。
+- 造型映射按下标固定，若后续给岛 2 增删收集点或调换顺序，需要同步调整 `BuildShape` 的下标顺序（或改成按 name 关键词匹配）。
+
+---
+
+## 2026-12-28 18:00 [文档] 四份文档口径统一（只改文档，未动代码逻辑）
+
+**范围**：用户要求把 `ROADMAP_V2.md` / `STATUS.md` / `COLLABORATION.md` / `README.md` 的口径按代码与工作区实况校正。**只改文档，不编译、不动代码逻辑、不拔高任何未完成项、不删历史记录**（过期结论一律以「~~原文~~ → 已由某轮补齐（见某节）」的方式保留可追溯）。
+
+**核对依据（代码/工作区实况）**：
+- `Renderer.cpp` 的 `BeginPass` 槽号：`0 SHADOW / 1 SKY / 2 TERRAIN / 3 PROP / 4 DEBRIS / 5 OUTLINE / 6 VEG / 7 WATER / 8 CLOUD / 9 TAA / 10 SSAO / 11 BLOOM / 12 POST / 13 HUD`（14 个；`CollectiblePass` 与道具同用槽 3）。
+- `UiText.h` 的 `PassLabel` 已含 `DEBRIS → 碎石`。
+- `StylizedLighting.hlsl` 顶部 V-20 的 4 个 `#define`（Poisson 16 点 / 核 1.0~2.5 texel / 探针 1.25），无级联混合、无 PCSS（V-21~V-27 未开始）。
+- 工程内**没有** `GameFlow.h/.cpp`（V-12~V-19 未开工）；`git status` 显示改动未提交（`Props`/`IslandDesc`/`Interactable`/`WorldRuntime`/`Renderer`/`GameSession`/`shaders` + 新增 `DebrisPass`/`CollectiblePass`/`Debris.hlsl`）。
+- `island_01.ini`：`spawn(-22,149)` / `dock(-22,151.3)` / `summit_radius=8` / `summit_requires` 三件、`1_lantern_01(-20,134)`、`1_block_01 target(16.9,-44.9) step=1.6`、`[collect.01..08]`。
+
+**改动**：
+- `docs/ROADMAP_V2.md`：① 文首「进度速览」按实况重写（P2 仅收集物一支 ✅、P3 仅 V-20 ✅、仍待实机项改为「`1_block_01` 推块 / 横幅音效 / `--island 2`」，击碎岩石标注已于 16:45 实机确认）；② §一「现状速览」整表重写——关卡侧改为「流程数据 / 交互逻辑 / 已接上的 / 仍缺的 / 事件语义（已理顺） / 其他」，画面侧按 V-20 已落地改写阴影行、给色阶/水面/描边/透明/光源各行补「V-xx 未开始」，性能余量换成 2.07~2.34 ms；表前加一行说明原表结论已过期、历史留在 `STATUS.md` 与 `WORKLOG.md`；③ 阶段 P2 / P3 加当前状态说明，V-16 标 ✅（结算面板 8/8 随 V-15）、V-20 在 P3 表与 Tier 1 表都标 ✅；④ §三 预算基线由 2.60 ms 改为 2.28~2.34 ms（注明计划期基线）。
+- `docs/STATUS.md`：① L100「当前 Pass 顺序（M5b）」改为 14 槽实况（补 `4 DEBRIS`、OUTLINE~HUD 顺延 5~13），并注明收集物沿用计时槽 3「PROP」；② GPU 分项补一句「采于 M7 的 13 槽布局（无 DEBRIS），最新整帧见三·九~三·十二」；③ B-12 的「前半」标注 3 处统一去掉（三·六标题、四·表格行、文首最后更新段）；④ GPU 区间两种写法统一为 **2.07~2.34 ms**（改三·十二的 2.07~2.12）。
+- `docs/COLLABORATION.md`：slot 表补成 14 槽（`4 DEBRIS`、OUTLINE~HUD 顺延），并写明 `CollectiblePass` 复用槽 3、HUD 不新增分项；后处理条目由「Pass 4 + 8~11」改为「Pass 5 + 9~12（注明加 DEBRIS 前的旧编号）」；描边 `PSOutline` 改为「Pass 5，在 DEBRIS 与 VEG 之间」。
+- `README.md`：文首「当前阶段（最后更新）」改为 18:00 的文档统一记录（旧 17:05 条目降为「此前」保留）；§1 状态表把 B-09 行的「无可视小物件」改为已补齐并新增 **收集物可视外观 / 击碎岩石碎石粒子 / P3 V-20** 三行；「P2~P5」行由「计划完成、未开工」改为「部分完成（P2 仅收集物一支、P3 仅 V-20）」。
+- `docs/WORKLOG.md`：本节 + 15:05 那节标题的「B-12 前半」补正说明。
+
+**未做**：未编译、未改任何 `.cpp/.h/.hlsl/.ini`；未替未完成项加任何「已完成」措辞（V-12~V-15、V-17~V-19、V-21~V-27、P1.5、P4/P5 仍标未开工）；历史结论以删除线/「此前」形式保留。
+
+
+
+---
+
+## 2026-12-28 18:50 [C] P2 主干 V-12 + V-13（GameFlow 七阶段状态机 + `--flow-sim` + 顶部目标引导行）
+
+**范围**：`ROADMAP_V2.md` §四 P2 的 **V-12**（`GameFlow.h/.cpp` 七阶段状态机 + `--flow-sim` 离线全链）与 **V-13**（目标引导行 7 条 `UiText` + 把目标灌进 `NavState.objective*`，罗盘/屏外箭头/海图目标跟着阶段走）。**明确不做**：V-14 开场运镜、V-15 登顶结算、V-19 重开复位（等用户定形式）；**`GameContract.h` 零改动**（不新增任何公共字段）。约束：本机 `git` 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**做法（新增 1 个模块 + 5 处接线）**：
+- `src/gameplay/GameFlow.h/.cpp`（新增，纯逻辑、不碰 GPU）：
+  - `enum class FlowStage { Intro, ToLantern, ToRock, ToBlock, ToSummit, Cleared, Epilogue }`，阶段**只前进不后退**，一帧内可跨多级（数据缺某一类交互物时对应阶段自动跳过，不卡流程）。
+  - 触发条件（全部由世界状态驱动）：`Intro` 停留 `kFlowIntroSeconds = 2.5 s` → `ToLantern`；石灯（Light）全部 `Done` → `ToRock`；岩石（Break）全部 `Done` → `ToBlock`；石块（Push）推进到槽位 `Done` → `ToSummit`；`summitReached`（`InteractableSystem::CheckSummit` 的结果，含山顶半径 + `summit_requires`）→ `Cleared`；`onBoat`（结算后上船）→ `Epilogue`。
+  - 玩家位姿不进参数：位姿判定的结果由 `CheckSummit` 折算成 `summitReached` 传入，状态机本身只读交互物状态与两个布尔。
+  - 目标点 `Objective(x,z)`：`Intro/ToLantern` → 第一个未完成的石灯；`ToRock` → 第一个未完成的岩石；`ToBlock` → 第一个未完成的石块（走 `PushWorldPos`，**跟着石块当前位置走**，不指向 ini 起点）；`ToSummit/Cleared` → 山顶鸟居；`Epilogue` → 码头。
+  - 阶段变化补一条既有 `EventType::ObjectiveChanged`（`param` = 新阶段下标、坐标 = 新目标点），并入 `GameSession` 的事件队列 → 横幅「目标已更新」+ 占位音效。
+  - `Elapsed()` 累计「开场 → 登顶」用时并在 `Cleared` 后冻结、`StageSeconds()` 给出当前阶段停留，均留给 V-15 结算面板。
+  - `RunFlowSim(world)`：拷贝一份 `WorldRuntime`（与 `--verify-route` 同一手法），开场 → 三步交互（推块连按 `E` 到槽位、每档快进缓动）→ 登顶 → 上船离岛，逐项输出 `PASS/FAIL`。
+- `src/gameplay/GameSession.h/.cpp`：新增 `GameFlow m_flow` + `Flow()` 访问器；`Init` 用岛数据（`summit / summit_radius / dock`）初始化；`Update` 在登顶判定之后（3.6 步）推进流程状态机并把阶段事件并进 `m_worldEvents`（开图时冻结，与玩法冻结同口径；漫游态在上方已提前 return）。**原来「最近可用交互物 / 船 / 岛心」的目标占位逻辑整段删除**，`NavState.objectiveX/Z` 改由 `GameFlow` 当前阶段给出（未加载岛时退回船位兜底）。
+- `src/ui/UiText.h`：新增 `ObjectivePrefix = "当前目标 : "` 与 **7 条**阶段文案 `ObjectiveIntro`（登岛 - 神社之岛）/ `ObjectiveLantern`（点亮石灯）/ `ObjectiveRock`（击碎挡路的岩石）/ `ObjectiveBlock`（把石块推到石座凹槽）/ `ObjectiveSummit`（登上山顶的鸟居）/ `ObjectiveClear`（第一关通关）/ `ObjectiveLeave`（乘船离岛）；汉字自动进点阵字集。
+- `src/ui/NavOverlay.h/.cpp`：`Build(...)` 新增 `const char* objectiveText = nullptr` 参数（本层仍不认识 gameplay，不 include `GameFlow.h`，文案由调用方按阶段给）；新增 `BuildObjectiveLine`——位置在罗盘带（34）+ 航向行（7+19）+ 目标距离行（19）+ 6 间距之后，独占 32 s 高小条（深底 + 金线 + 左侧金标，前缀金色、正文奶油色），窄屏按 `W - 140 s` 等比缩字不溢出；`BuildBanners` 的 `topBase` 在有目标行时再让出 36 s（10 s 净间距），**横幅不再压目标行**。开图 / 漫游时不画（开图走海图面板，漫游隐藏全部导航件）。
+- `src/render/Renderer.cpp`：`ObjectiveTextForStage(FlowStage)` 把阶段映射到 `UiText`（`--demo-ui` 假数据源传 `nullptr`，不参与流程）。
+- `src/main.cpp`：新增 `--flow-sim` 离线分支（与 `--dump-world` 同一条加载路径：`LoadIsland(--island N)` → 用 ini seed 生成地形 → `BuildIslandCpu(&terrain)` → `RunFlowSim`，**不建窗口/不建 GPU**）；抽出 `ParseIslandArg()` 供两个离线分支共用。
+- `StylizedIsland.vcxproj`：登记 `src\gameplay\GameFlow.cpp` / `GameFlow.h`（CMake 走 GLOB 无需改）。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning / 0 error**（日志 grep `warning|error` 计数 = 0）。
+- `bin\StylizedIsland.exe --flow-sim --island 1`：`--flow-sim 结果: PASS`，25 项全 PASS——`开场阶段 = INTRO`、`开场目标点已指向石灯 (1_lantern_01)`、`开场结束 → TO_LANTERN`、`阶段 TO_LANTERN 目标点 = 交互物 1_lantern_01 当前位置 (-20.0, 134.0)`、`交互物 1_lantern_01 完成（按 E 1 次）`、`阶段推进 → TO_ROCK`、`1_rock_01 (30.0, 60.0)` 完成、`→ TO_BLOCK`、`1_block_01` 目标点跟到 `(20.0, -50.0)` **按 E 4 次**推进到槽位、`→ TO_SUMMIT`、`登顶阶段目标点 = 山顶鸟居`、`CheckSummit` 触发 → `CLEARED`、`通关用时已累计`、上船 → `EPILOGUE`、`离岛目标点 = 码头`、`终态稳定（30 帧不回退）`、`阶段变化事件 6 条 param 连续 1..6`。
+- `--flow-sim --island 2`：同样 `PASS`（渔村岛 `2_block_01` 推向 `(-24.4, -12.2)`，4 档到槽）。
+- `--dump-world --island 1 --verify-route` / `--island 2 --verify-route`：均 `--dump-world 结果: PASS（地标 4 个）` + `--verify-route 结果: PASS`（本次改动未碰世界数据/校验）。
+- **GUI 实机冒烟**（临时快捷方式带 `WorkingDirectory` + `explorer` 代启，避免窗口被工具 shell 连带回收）：窗口 1920×1080 正常、进程响应；顶部罗盘「航向 006 北 / 目标 15 米」下方出现 **「当前目标 : 点亮石灯」** 一行（深底金线小条，未压罗盘读数、未压横幅位）；日志无 ERROR；整帧 GPU **3.18~3.27 ms**（出生点近景满屏草/船帆且 F1 面板展开，属取景差异，仍远低于 4 ms 与 16.7 ms 预算）。
+- **720p/1440p 未取到实机图**：本机窗口 `MoveWindow` 到 720p 客户区后 HUD 仍报 `1920x1080`（环境限制，窗口未真正缩放，非代码问题）；三档一致性按公式核对——所有纵向位置都是 `s = min(W/1920, H/1080)` 的等比量，目标行另有 `W - 140 s` 的窄屏缩字保护，横幅 `topBase` 也同步按 `s` 让位且在 `H - 214 s` 处封顶。
+
+**遗留 / 取舍**：
+- **V-14 开场运镜未做**：`Intro` 固定停留 2.5 s（`kFlowIntroSeconds`），期间只显示「当前目标 : 登岛 - 神社之岛」一行；V-14 接进来后由「3 s 运镜结束 / 任意键跳过」改为调用方缩短这一段（`StageSeconds()` 已暴露）。
+- **V-15 结算未做**：`Cleared` 只把目标行换成「第一关通关」，无镜头环绕、无结算面板；用时（`Elapsed()`）、收集数（`Collected.param`）、石灯状态都已可用，等用户定形式再接。
+- **V-19 重开未做**：`GameFlow` 目前没有 `Reset()`，阶段不可回退；`R` 仍只做场景/位置复位（不动流程阶段、不清交互物与收集）。
+- `Cleared → Epilogue` 的触发暂定「上船（`onBoat`）」，即结算态没有「按 `E` 关闭面板」这一步时的最小闭环；V-15 落地后应改由「关闭结算面板」驱动。
+- 目标行文案里 `Intro` 用「登岛 - 神社之岛」，与 V-14 的「开场字幕」不是同一条（字幕留给 V-14），避免现在就把字幕样式定死。
+- **未实机跑完整条主线**（点灯 → 击碎 → 推块 → 登顶 → 结算行切换）验证「目标行 / 罗盘菱形 / 屏外箭头 / 海图目标」四者同步，交给用户按验收清单确认。
+- 阶段推进依赖数据里三类交互物齐全（缺类自动跳过）；`--island 2` 仍只能单岛启动。
+
+---
+
+## 2026-12-28 19:22 [C] P2 主干 V-14 + V-15（开场 3 s 运镜 + 登顶结算面板）
+
+**范围**：`ROADMAP_V2.md` §四 P2 的 **V-14**（开场运镜 / 淡入 / 字幕 / 任意键跳过）与 **V-15**（登顶环绕运镜 + 金色横幅 + 结算面板）。**明确不做**：V-19 重开复位（另做）、V-17 落盘存档；**`GameContract.h` 零改动**（不新增公共字段、`NavState` 不加字段）。约束：本机 `git` 不在 PATH，**改动只留工作区，未提交/未推送**；结算面板只做展示，**不改阶段机**。
+
+**做法（相机 3 个接口 + 流程 1 个状态位 + UI 1 层叠层）**：
+- `src/core/Input.h/.cpp`：新增 `AnyPressed()`（256 键 + 鼠标左/右/中 + 滚轮），给「任意键跳过」用；不消费按键，跳过键不会连带触发玩法（开场期间玩法本就被冻结）。
+- `src/gameplay/GameFlow.h/.cpp`：`kFlowIntroSeconds` 2.5 → **3.0 s**（与运镜同源，只改这一个常量）；新增 `IntroActive()` / `IntroProgress()`（0→1）与 `SkipIntro()`——后者把 `m_stageSeconds` 补满，**下一次 `Update` 即推进到 `TO_LANTERN`**，阶段判定逻辑一个字没动。
+- `src/scene/Camera.h/.cpp`：新增 `SetCinematicOrbit(target,yaw,pitch,dist)`（进入 Orbit + `m_cinematic`，不吃输入）/ `EndCinematic()`（把 `m_mode` 与 Orbit 字段拨回 `m_follow*`）/ `FollowPose(eye,target)`（当前 Follow 状态的机位，演出收束终点）；`SnapFollowBehind` / `EnterRoamFromFollow` 顺手清 `m_cinematic`。**没有新增任何 View/投影数学**——演出机位换算成轨道参数后走同一套 `EyePosition()`。
+- `src/gameplay/GameSession.h/.cpp`：
+  - 开场：`Update` 在 `Poll` 之后插入「Intro 冻结」分支——只推进 `timeSeconds` 与 `m_flow.Update`（保证 `Elapsed()` 与开场计时照走），不处理移动/交互/海图/漫游；`AnyPressed()` → `m_flow.SkipIntro()`；离开 Intro 那一帧把 `nav.viewYaw` 换回角色朝向（否则首帧 WASD 会按运镜机位视线解释）。
+  - 结算：新增 `CineKind { None, Result, ResultReturn }` 与 `kResultOrbitSeconds=3.6` / `kResultPanelDelay=1.1` / `kResultReturnSeconds=0.55`；3.6 步捕获 `stageChanged`，**`Cleared` 那一帧**进 `Result`（`m_resultEntered` 只进一次、`m_player.Stop()` + `m_boat.Stop()`）；`Result` 期间冻结玩法，面板可见后 `E` → `ResultReturn`（**收束计时 `m_cineReturnSeconds` 从关闭那刻起算**，面板开多久都不影响手感）→ `None`。
+  - 数据：`CollectedCount()` / `CollectibleTotal()` / `LanternLit()` 全部读世界运行时（不另存副本）；`CanToggleRoam()` 加 `!CineBusy()`（演出期间 `Tab` 无效）。
+- `src/render/Renderer.h/.cpp`：`ComputeCinePose()`（**纯函数**，读流程状态 + `FollowPose()`）→ 开场用「出生点沿岛心外向 46 m / 抬高 30 m」的海面上空做起点、eye/target 双 smoothstep（target 提前 1.25 倍到位）；结算用 `yaw0 + 2.1 rad·smoothstep`（≈120°/3.6 s）、target 移到角色胸口、距离 6→8.6 m、俯角→0.34，`ResultReturn` 阶段在 0.55 s 内插值回 Follow。`ApplyCinePose()` 只做 eye/target → 轨道参数换算。Frame 里演出期间**跳过 `Camera::Update`** 与 Follow 注入后的输入更新，结束边沿调 `EndCinematic()`；组装 `FlowUi`（`introFade = 1 - Smooth01(progress/0.30)`，面板 alpha 由 `CineSeconds - 1.1` 淡入，数据取 `Flow().Elapsed()` / `CollectedCount()` / `LanternLit()`）后交给 `NavOverlay::Build`。
+- `src/ui/UiText.h`：新增 10 条——开场 `IntroTitle` / `IntroHint` / `IntroSkip`，结算 `ResultTitle` / `ResultTime`（`%02u 分 %04.1f 秒`）/ `ResultCollected` / `ResultLantern` / `ResultLit` / `ResultUnlit` / `ResultClose`；标点全 ASCII（`-` `/`），避免点阵字集缺字。
+- `src/ui/NavOverlay.h/.cpp`：新增 `struct FlowUi`（本层仍不认识 gameplay，只负责排版）+ `BuildIntro` / `BuildResult` / `BuildFade`，`Build` 末尾加 `const FlowUi* = nullptr` 参数：开场只画字幕条（深底 + 四边金线 + 跳过提示呼吸）与全屏黑场，结算只画金色横幅（4 s 粗金条）+ 面板三行数据 + `[E] 关闭 - 之后可上船离岛`；两条分支都 `m_banners.clear()` + `m_promptAlpha = 0`，避免演出结束瞬间刷出旧横幅。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning / 0 error**（日志 `warning|error` grep 计数 = 0）；临时探针 `TEMP-DEBUG` grep 残留 = 0。
+- `--flow-sim --island 1` / `--island 2`：均 `--flow-sim 结果: PASS`（七阶段链 `INTRO→TO_LANTERN→TO_ROCK→TO_BLOCK→TO_SUMMIT→CLEARED→EPILOGUE`）。
+- `--dump-world --island 1 --verify-route`：`--verify-route 结果: PASS`（10 段路线陆地覆盖率 100%，本次未碰世界数据）。
+- **GUI 实机**（临时快捷方式带 `WorkingDirectory` + `explorer` 代启；`PrintWindow(PW_RENDERFULLCONTENT)` 取整窗 1920×1080 截图）：
+  - 开场 0.5 s：镜头在远海高处俯看全岛与角色，字幕条「神社之岛 - 第一关 登岛 / WASD 移动 / E 交互 / Tab 漫游镜头 / 任意键 跳过」可读，**罗盘 / 目标行 / `[E]` 提示 / 横幅全部隐藏**；2.6 s 已推到角色背后。
+  - 跳过：`PostMessage` 注入 `W` → 日志 `[V-14] 开场运镜跳过（任意键）` 与 `流程阶段 → TO_LANTERN` **同一毫秒**输出；截图即正常游玩视角（罗盘「航向 008 北 / 目标 8 米」+「当前目标 : 点亮石灯」+ `[E] 上船` 恢复），角色无位移。
+  - 结算：临时探针把「开场结束」直接接到 `CineKind::Result`（**验证后已删除并全量重编**），1.1 s 后金色横幅「第一关通关」+ 面板（`用时 00 分 00.7 秒` / `收集 0 / 8` / `石灯 未点亮` / `[E] 关闭 - 之后可上船离岛`）排版正常、镜头环绕；注入 `E` → `[V-15] 结算面板关闭（E）` → `结算结束：回到可控` **间隔 0.552 s**，面板/横幅消失、导航件恢复。
+  - 首轮发现并修掉一个手感 bug：收束计时原本用「环绕起点算起」，面板开着超过 4.15 s 再按 `E` 会**瞬间跳回** Follow（日志两条同毫秒），改为 `m_cineReturnSeconds` 从关闭那刻起算后实测恒为 0.55 s。
+
+**遗留 / 取舍**：
+- **V-19 重开复位仍缺**：`GameFlow` 无 `Reset()`，阶段不可回退；`R` 仍只做位置复位、不清交互物/收集物、不回 `Intro`。
+- 结算**不改阶段机**：关闭面板后仍是 `Cleared`（目标行「第一关通关」、目标点山顶），走到码头 `E` 上船才由原逻辑进 `Epilogue`「乘船离岛」。
+- 结算期间只吃 `E`（其余按键无效）；`Esc` 沿用既有退出语义（开场时按 `Esc` 会直接退游戏）。
+- 登顶一瞬的既有「登顶成功」横幅在演出期间被隐藏（金色横幅承担同义反馈），音频仍照旧播放。
+- 进 `Intro` 前的相机依赖 `m_followTarget`：演出期间 Follow 注入照常执行、只跳过 `Camera::Update`，所以 `FollowPose()` 与落位一致（这是「收束不跳镜」的前提，改这段要小心）。
+- 出生点船帆/近景遮挡是既有取景问题（B 数据里码头距出生点 2.3 m），开场落点只能落在 Follow 机位，故**结尾这一段仍有船帆入画**，本轮不动数据。
+- **未实机跑完整条主线到登顶**：结算用临时探针替代「真人从山顶触发」，真机触发链（`CheckSummit` → `stageChanged`）只做了代码审查与 `--flow-sim` 覆盖。
+- 720p / 1440p 未取实机图，只按 `s = min(W/1920, H/1080)` 与窄屏缩字（`W - 200 s` / `W - 160 s`）核对。
+
+---
+
+## 2026-12-28 19:50 [C] P2 V-19 重开与状态复位（`GameFlow::Reset()`）+ 出生取景修复
+
+**范围**：`ROADMAP_V2.md` §四 P2 的 **V-19**（通关后重开一局并完整重走：流程回开场、交互物/收集物复位、石块回初始点、收集计数与用时清零、存档点复位），以及用户提出的**出生取景问题**（出生点镜头正前方被船体/船帆挡住）。顺带给 `--flow-sim` 增加「通关 → 重开 → 再通关」离线校验。**明确不做**：V-17 落盘存档、V-18 数据收口；**`GameContract.h` 零改动**。约束：本机 `git` 不在 PATH，**改动只留工作区，未提交/未推送**。
+
+**做法（三层复位 + 一个按键分流）**：
+- `src/world/Interactable.h/.cpp`：新增 `Reset()`——状态机回初始（无前置 `Available` / 有前置 `Locked`）、`m_pushDist/m_pushVis/m_pushFrom/m_pushSegEnd/m_pushAnimT/m_pushAnim` 全部归零、`m_events` 丢弃、`m_summitReached` 与存档点（`m_hasSave`）清除；`Desc`（坐标/槽位/前置）不动。
+- `src/world/MapBaker.h/.cpp`：新增 `ResetExploration()`——迷雾掩码全 0、所有 `LandmarkPin.discovered` 清零；底图像素不重烘焙。
+- `src/world/WorldRuntime.h/.cpp`：新增 `ResetLevel()` = 交互系统 `Reset()` + 收集掩码/计数/事件清零 + 海图探索复位。另加小船包围盒常量（`tools/bake_props.py build_boat` 局部 X -2.74..2.62 / Z -1.12..1.12 × `Props::Place` 的 scale 1.55 → 外接圆 4.50 m）与两条离线校验：`DumpWorld` 打印出生点高度/码头水深，`VerifyRoute` 断言 `dist(spawn,dock) > 4.50 + kPlayerRadius(0.35)`（旧数据 2.30 m 会 FAIL，正好覆盖本轮的取景 bug）。
+- `src/gameplay/GameFlow.h/.cpp`：新增 `Reset()`（`m_stage=Intro`、`m_stageSeconds/m_elapsed=0`、`m_events.clear()`，绑定参数不变）。`RunFlowSim` 在原有七阶段全链之后追加：人为探索（`RevealFog` 120 m）→ `sim.ResetLevel()` + `flow.Reset()` → 9 项复位断言（阶段/计时/收集/登顶标记/存档点/交互物状态/石块回起点/迷雾与地标回初始）→ 二轮重走主线 → 8 项断言（阶段链、`CLEARED`、`EPILOGUE`、6 条 `ObjectiveChanged` 复现、8 个收集点可重拾）。注意：`WorldRuntime` 拷贝里 `IslandMapData.fog` 仍指向源对象缓冲区，迷雾重置改用 `Baker().FogMask()` 判定。
+- `src/gameplay/GameSession.h/.cpp`：新增 `m_spawnX/m_spawnZ`（Init 时记住出生点；`m_saveX/Z` 会被点亮的石灯改写成灯位，不能当出生点）、`RestartLevel(terrain)` 与 `m_levelRestart` 边沿（`ConsumeLevelRestart()`）。`RestartLevel` = 世界 `ResetLevel()` → 流程 `Reset()` → 存档点回出生点 → 角色 `TeleportTo(spawn)` + 面向岛心 → 船回出生水域 → 模式/过渡/海图/漫游/冷却清空 → 结算演出（`CineKind`/`m_resultEntered`）清零 → `m_revealInit=false`，并置 `m_teleported`（作废 TAA）/`m_sceneReset`（相机回角色背后）。`R` 分流：结算面板可见时 → 重开（`E` 仍关闭面板）；面板关闭后 / `Epilogue` 中按 `R` → 重开（`m_flow.Cleared()`）；**未通关时 `R` 仍是 A-07 回存档点**。
+- `src/render/Renderer.cpp`：`ConsumeLevelRestart()` → `CollectiblePass::Reset()`（清空可视条目，下一帧按世界数据重建，已拾取缩没状态消失）；交互物实例无需特判——`Props::SyncInteractables` 按复位后的状态自动回位（灯罩 scale 0 / 岩石 scale 1.5 / 石块位置回起点）。
+- `src/ui/UiText.h`：`ResultClose` → 「`[E]` 关闭 - `[R]` 重新开始本关」；`HudKeyCam` 的 `R` 补「（通关后重开）」。
+- **出生取景**：`assets/islands/island_01.ini` 与 `bin/assets/islands/island_01.ini` 同步把 `spawn` 从 `(-22,149)` 后撤到 **`(-22,143)`**（`dock` 仍 `(-22,151.3)`）。原因：Follow 机位在角色背后 6 m（水平 5.78 m、抬高 1.6 m），旧出生点距码头仅 2.3 m，机位正落在船体/船帆里；后撤 6 m 后机位落在船帆内侧、船体在镜头后方。`main.cpp` 的 B-05 日志由「未对齐，需要手改」改为「ini spawn 与沙滩候选相差 x m（ini 为准）」。
+- 取舍：重开不重建地形/植被/道具/海图底图（只清进度），一次重开无重建卡顿；出生点后撤后出生瞬间不再处于 `kBoardRadius`（2.6 m）内，需沿滩走到船边按 `E` 上船（`Epilogue` 目标本就指向码头，流程不受影响）。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning / 0 error**。
+- `--flow-sim --island 1` / `--island 2`：均 `结果: PASS`，日志含「重开 → 流程阶段回到开场（INTRO）」「重开 → 石块位置回到初始点」「重开 → 海图迷雾 / 地标发现回初始」「重开后登顶 → CLEARED（第二遍通关）」「重开后可重新拾取全部收集物（8 / 8）」等断言。
+- `--dump-world --island 1/2 --verify-route`：双 `结果: PASS`。岛 1：`出生点 (-22.0, 143.0) h=3.08 walkable=1 | 码头 depth=1.08`、`出生点距码头 8.30 m > 船体包围盒 4.50 m + 玩家半径 0.35 m`、`spawn→dock 陆地覆盖率 100%`；岛 2：距码头 18.99 m 同样 PASS（其 dock 在岸上、水深读数为 -8.50，属既有数据，实际船位仍由 A-07 扫描兜底）。
+- GUI 实机：快捷方式（带 `WorkingDirectory`）+ `explorer` 代启窗口，启动日志无 ERROR；开场运镜落点不再被船帆遮挡（截图与验收清单另附）。
+
+**遗留 / 取舍**：
+- 真人从结算面板按 `R` / 通关后按 `R` 的整关重开只做了逻辑链离线覆盖与实机启动取景确认，**未逐项手测**重开后的石灯熄灭/岩石重现/石块回位/8 个收集物复现。
+- `R` 语义按 `Cleared()` 分流（未通关回存档点、通关后重开），HUD 与结算面板文案已同步。
+- 重开时若正处于推块缓动，缓动直接丢弃、石块回起点（不会残留半档）；拾取缩没动画同理被 `CollectiblePass::Reset()` 清掉。
+- 出生点后撤 6 m 使「出生即可上船」的手感变化（需走到船边），这是本次取景修复的代价；如需保留，可改挪码头横移，但要重新标定水深与可上船位置。
+- 720p / 1440p 下结算面板新文案只按 `s` 等比核对，未取实机图。
+- `GameContract.h` 零改动；改动留在工作区，未提交、未推送。
+
+---
+
+## 2026-12-28 20:35 [C] P2 V-17 补完：落水 / 越界 / 掉出世界 → 短表现 → 回当前存档点
+
+**范围**：`ROADMAP_V2.md` §四 P2 的 **V-17 剩余部分**——`R` 回存档点此前已通，本轮补「落水 / 走出关卡边界 / 掉出世界 → 短暂表现（角色下沉 + 镜头轻晃）→ 回当前存档点」，并与既有存档点逻辑**共用同一套坐标**（不新增第二份存档状态）。**明确不做**：V-17 可选的 `save.ini` 落盘；V-18 数据收口。约束：`GameContract.h` 公共字段零改动；本机 `git` 不在 PATH，改动只留工作区、未提交/未推送。
+
+**做法（纯逻辑判定 + 复用 R 的复位链 + 表现层）**：
+- `src/gameplay/FallRespawn.h`（新增，header-only 纯逻辑，可离线跑）：
+  - `FallGuard`：水深**滞回**（`kFallDepthIn = 0.65 m` 入 / `kFallDepthOut = 0.40 m` 出，均由 `kPlayerWadeDepth` 派生）+ 连续 **0.35 s** 才判定 + 重生后 **0.8 s** 豁免；越界 / 掉出世界优先级高于落水（`Void > Bounds > Water`）。岸边 0.35~0.60 m 来回波动只累计到阈值以下，不会触发。
+  - `ResolveSaveStandPos()`：把「存档点 → 站位」的解析从 `GameSession` 抽出——灯已点亮 → 灯位权威；未点亮 → 出生点权威并 `SetSavePoint` 回写；站位与石灯重合时朝岛心偏 `1.4 m` 避让灯体。**`R` 与落水重生调用同一个函数**，坐标仍只有 `m_saveX/Z` ↔ `InteractableSystem` 这一份。
+- `src/gameplay/GameSession.h/.cpp`：
+  - `CineKind` 增加 `Respawn = 3`；`RespawnActive/RespawnProgress/RespawnSink` 给 Renderer 做表现。
+  - 步行态每帧用 `WorldRuntime::QuerySurface` 的 `depth` + 岛域边界（`worldSize/2 - 1 m`）+ `y < kSeaLevel - 30` / 非有限值判定；驾船 / 过渡 / 开图时不累计（深水对船是正常状态）。
+  - 触发后 `BeginFallRespawn()`：停角色/船、进入 0.55 s 表现；表现结束调用 `ResetToSavePoint(terrain, "V-17 …")`（同一条 `R` 复位链：角色回存档点、船回出生水域、模式归 OnFoot、关海图、作废 TAA、相机回角色背后），随后 `FallGuard::OnRespawned()` 进入豁免。
+  - `ResetToSavePoint` 改为 `(terrain, cause)` 并走 `ResolveSaveStandPos`；`Init/RestartLevel` 清 `m_fall` 与重生原因。
+- `src/gameplay/PlayerController.cpp`：原规则「坡度 >38° / 水深 >0.8 m 一律不许走」会让角色永远停在岸线、**落水在实机不可达**。新增 `waterEntry`——只额外放行「朝下走进水里、单步落差 ≤2 m」；其余仍按坡度/台阶/涉水/交互物碰撞阻挡。入水后由 `FallGuard` 在 0.65 m 持续 0.35 s 时判定，随即下沉并回存档点。
+- `src/render/Renderer.cpp`：`ComputeCinePose` 增加 Respawn 分支——保持 Follow 机位加**衰减轻晃**（±0.10/0.07 m，`(1-p)²`）；hero 实例 Y 加 `RespawnSink()`（`-0.90 m × p²` 加速下沉）；镜头/偏移结束后由既有 `EndCinematic` 收束回 Follow，不另做淡入淡出。
+- `src/gameplay/GameFlow.cpp`：`RunFlowSim` 增加第 9 组 7 条断言——岸边 0.35~0.60 m 波动不触发（滞回）、持续 1.10 m 深水触发 `WATER`、重生豁免期内不重复触发、重生目标仍是 `LastSavePoint`（无第二份存档）、站位 = 灯位避让 1.4 m、越界 `BOUNDS` 与掉出世界 `VOID`（且 `VOID` 优先）。
+- `StylizedIsland.vcxproj` 登记新头文件；`CMakeLists.txt` 为 header glob，无需改。
+
+**验证**：
+- Release **全量重建**（`MSBuild /t:Rebuild /p:Configuration=Release /p:Platform=x64`）：exit 0、**0 warning / 0 error**（日志 `warning|error` grep 计数 0，`TEMP-DEBUG` 残留 grep 0）。
+- `--flow-sim --island 1/2`：双 `结果: PASS`，日志含「V-17 滞回：岸边水深 0.35~0.60 m 反复波动不触发重生」「V-17 落水：持续深水 1.10 m 第 21 帧触发 WATER（0.35 s）」「V-17 豁免：重生后 0.8 s 内不重复触发」「V-17 落水重生：回的是同一份石灯存档坐标」「V-17 落水重生：站位 = 石灯存档点朝岛心避让 1.4 m」「V-17 越界 / 掉出世界」。
+- `--dump-world --island 1/2 --verify-route`：双 `结果: PASS`（地形/路线/收集/槽位断言未受影响）。
+- GUI 实机（快捷方式 + `explorer` 代启，`PostMessage` 注入移动）：
+  - 出生点按住 `S` 向海走：日志 `[V-17] WATER：角色 (-23.4, y=-1.95, 152.1) → 0.55 s 下沉/镜头轻晃后回当前存档点` → `[A-07] 存档点复位（V-17 落水重生 / 出生存档点）：角色 (-22.0, 143.0)` → `[V-17] 重生完成（WATER）`，间隔 0.552 s。
+  - 走上坡按 `E` 点亮石灯（`P1/V-11 交互触发：1_lantern_01 promptKey=LIGHT`、阶段 → `TO_ROCK`）后按 `R`：`[A-07] 存档点复位（R / 石灯存档点）：角色 (-19.8, 132.6)`；再向海走落水：`[A-07] 存档点复位（V-17 落水重生 / 石灯存档点）：角色 (-19.8, 132.6)`——与 `R` 同一坐标。
+
+**遗留 / 取舍**：
+- V-17 可选的 `save.ini` 落盘**未做**（与既有无落盘存档的取舍一致，重开/重启仍靠内存态）。
+- 「走出关卡边界 / 掉出世界」在正常地形下不可达（岛域边缘是深水、`HeightAt` 会 clamp），本轮作为安全网实现并由离线断言覆盖；实机可复现的是**落水**。
+- 入水判定只放行「朝下、单步 ≤2 m」的小落差；大于 2 m 的落崖仍按原规则阻挡，不做真实坠落物理。
+- 表现层是「角色下沉 + 镜头轻晃」，没有水花粒子/音效；如需加强可复用碎石/闪屑粒子与 `Sfx`（本轮未动音效）。
+- `GameContract.h` 零改动；改动留在工作区，未提交、未推送。
+
+---
+
+## 2026-12-28 21:10 [渲染] P3 V-21：级联混合 + 级联配置评估（默认定 3 级 × 2048² + 混合 0.12）
+
+**范围**：`ROADMAP_V2.md` §P3 的 V-21 —— 消除 V-20 软阴影之后仍存在的**级联交界软硬突变**（远景 0→1→2 级边界处一条突兀过渡），并评估「近级 4096²」与「3→4 级」哪个更划算、选一个作默认。约束：**未动路线 A 的 `WaterPass` 根签名/描述符**（V-25 另行协同）；`GameContract.h` 零改动；本机 git 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**做法**：
+- `shaders/common/StylizedLighting.hlsl`：把 `SampleShadow` 拆成 **`SampleCascade`（V-20 三段式原样搬入，带 cascade 参数）+ `SampleShadow`（选级 + 交界混合）**。
+  - 选级改为按 `gFrame.shadowParams.x`（级联数）驱动、上限 `SI_MAX_CASCADES`，级联远距离统一走 `CascadeSplit(i)`（x/y/z/w 四分量，3 级配置下 w 由 C++ 写 0）。
+  - **交界混合**：`viewDist` 落在**本级远端 `SI_CASCADE_BLEND = 0.12`（占该级覆盖距离 12%）**区间内时，再采一次 **下一级**，按距离权重 `lerp(vis, next, w)`。混合带**完全落在本级范围内**：带首 w=0（与本级一致）、到 split 时 w=1（与下一级一致），越过 split 换级后 w 归 0 → 两端都连续，带首/带尾都不会留新硬边；最后一级没有更粗的级联可混，直接返回。
+  - 采样参数仍集中在文件顶部常量：`SI_SHADOW_POISSON_SAMPLES` / `SI_SHADOW_KERNEL_NEAR` / `SI_SHADOW_KERNEL_FAR` / `SI_SHADOW_PROBE_SCALE` / **`SI_CASCADE_BLEND`（0 = 关闭混合，退回 V-20 硬切换）**；运行期仍可用 `shadowParams.z`（核半径缩放）/ `.w`（1/阴影图边长）微调，常量缓冲布局不变（624 B）。
+  - 核半径改为按级联数归一：`lerp(NEAR, FAR, cascade / (级联数-1))` —— 3 级时仍是 0 / 0.5 / 1（1.0 / 1.75 / 2.5 texel，与 V-20 完全一致），4 级时线性铺开。
+- `src/passes/ShadowPass.cpp::Update`：级联距离从三条写死的 `clamp` 改为 **`kSplitRatios[]` + `kSplitFarLimit[]` 两张表 + 循环**（表项与 `kCascadeCount` 一一对应，改级联数只改表）；`cascadeSplits` 打包成 4 分量（3 级时第 4 个写 0），注释同步到 `SharedTypes.h`。
+- `ShadowPass.h` 头注释写明「级联数与阴影图边长是编译期配置，改这里即可对比 3/4 级与 2048²/4096²」。
+
+**实测方法**：临时 `--bench-shadow` 探针（固定机位 `SetCinematicOrbit` + 跳过输入 + 4 s 暖机后采 **300 帧** GPU 计时中位数 + 后台缓冲读回存 BMP，**验证后整段删除并重编**，`grep bench` 在 `src/` 无匹配）。机位两处：**近景** `yaw=0.62 pitch=0.55 dist=70`（山腰近景，树影/岩石影清晰）、**远景** `yaw=0.62 pitch=0.95 dist=260`（全岛俯瞰，级联交界可见）。同机位、同场景、同 VSync 状态（RTX 4060 Laptop / 1920×1080 / Release）。
+
+**结果（整帧 GPU / SHADOW 分项，单位 ms；300 帧中位）**：
+
+| 配置 | 近景整帧 | 近景 SHADOW | 远景整帧 | 远景 SHADOW | 阴影图显存 | 备注 |
+|---|---|---|---|---|---|---|
+| **A 3 级 × 2048² + 混合 0.12（默认）** | **2.19** | 0.186 | **2.50** | 0.212 | 50 MB | 与 V-20 同显存 |
+| B 3 级 × 2048² 无混合（A/B 对照） | 2.20 | 0.187 | 2.49 | 0.210 | 50 MB | 混合几乎零成本 |
+| C 3 级 × 4096² + 混合 0.12 | 2.56 | 0.524 | 2.77 | 0.481 | 201 MB | +0.27~0.37 ms |
+| D 4 级 × 2048² + 混合 0.12 | 2.28 | 0.236 | 2.56 | 0.268 | 50 MB | +0.06~0.09 ms |
+
+> 混合本身（A vs B）在两次机位上的差都 ≤0.01 ms（测量噪声内）：带内像素多付一次 `SampleCascade`，带外像素逐像素一致。C 的增量几乎全在 SHADOW Pass（3 张 4096² 深度图 = 4× 栅格化面积）；D 是 4 级各 2048²（+33% 级数）。
+
+**交界观感对比**：
+- **A vs B（混合开/关）逐像素差异**：差异集中在**一条横贯画面的弧形带**（`docs/screenshots/V21_diff_blendband.png`，6× 增益）——mean 4.10 / max 181 / 5.65% 像素差 >16，带外全黑（逐像素完全一致）。这条弧就是原先肉眼可见的级联接缝，混合把它变成 12% 距离内的连续过渡。
+- **A vs C（4096²）**：同机位裁剪放大（阴影边缘区域 400×230 ×2 倍）**看不出差别**——本项目的阴影软硬由 Poisson 核（1.0~2.5 texel）+ Cel 三阶色阶主导，不是纹素密度；远景全岛俯瞰也一致。
+- **A vs D（4 级）**：同样看不出「近处叶影更清晰」的差别，但**远级覆盖发生变化**：山顶外坡那一块（远景/近景的上部）亮暗明显不同（差异 bbox 覆盖画面上部 1869×405）——4 级的 split 比例 `{0.18, 0.42, 0.90, 2.20}` 是本轮临时值，要让远级观感回到 3 级水平还得配 V-27 一起重调 bias/split，属于另开一轮的调参工作。
+
+**默认选择：3 级 × 2048² + `SI_CASCADE_BLEND = 0.12`**，理由：
+1. 用户报的「级接力硬突变」由**混合**解决，代价 ≈0 ms（A vs B）。
+2. **4096² 不划算**：+0.27~0.37 ms（整帧 +12~15%）+150 MB 显存，换来的近景/远景观感在对照图上**看不出差别**（纹素密度不是当前瓶颈）。
+3. **4 级暂不划算**：省显存、只 +0.06~0.09 ms，但要付**常量缓冲布局变更（624→688 B）**+ 全新 split 比例调参，且本轮远级覆盖已出现肉眼可见变化；等 V-27（bias/法线偏移调优）一起做才有意义。
+4. 两个候选都保留「一行可切」：`ShadowPass::kSize` / `FrameConstants.h::kMaxCascades`（同时改 `SharedTypes.h::SI_MAX_CASCADES` 与 `kSplitRatios/kSplitFarLimit` 表）、`SI_CASCADE_BLEND` 置 0 即退回 V-20 硬切换。
+
+**验证**：
+- `MSBuild /t:Rebuild Release|x64`：exit 0、**0 warning / 0 error**（探针删除后全量重建确认）。
+- `--flow-sim --island 1`：exit 0；`--dump-world --island 1 --verify-route`：exit 0、`--dump-world 结果: PASS（地标 4 个）`、`--verify-route 结果: PASS` —— 数据侧与流程侧未受影响。
+- 运行时 DXC 编译通过（三个采样点 `Terrain/Vegetation/Prop` 未改调用签名）。
+- 归档截图（`docs/screenshots/`）：`V21_default_3x2048_near.png`（默认近景）、`V21_A_3x2048_blend12_near/_far.png`、`V21_B_3x2048_blend0_near/_far.png`、`V21_C_3x4096_blend12_near/_far.png`、`V21_D_4x2048_blend12_near/_far.png`、`V21_diff_blendband.png`。
+
+**遗留 / 取舍**：
+- 混合带宽度 0.12 是按「交界前 10~15%」取的中间值；带内像素多付一次完整 `SampleCascade`（含半影 Poisson），若之后 V-22 PCSS 把单级成本抬高，可把 `SI_CASCADE_BLEND` 降到 0.08~0.10 或让带内只跑中心 0/1 判定。
+- 只解决「软硬突变」；**远景阴影本身在 200 m 外仍会被 Poisson 核 + 低纹素密度糊平**（全岛俯瞰时树影很淡），这属于后续 4096²/4 级或 V-22 PCSS 的取舍范围，本轮按评估结论不动。
+- 本轮未动 `WaterPass`（V-25）、未做 V-22/V-23/V-24/V-27；`GameContract.h` 零改动。
+
+---
+
+## 2026-12-28 21:40 [渲染] P3 V-23 + V-24：三级阴影色阶（Ramp 行 0 三通道）+ 阴影色相与明暗交界暖色带
+
+**范围**：`ROADMAP_V2.md` §P3 的 V-23（把「受光 / 阴影」两档拆成 **亮部 / 阴影部 / 闭塞暗部** 三级，落到 Ramp 生成与采样里）与 V-24（阴影区冷色偏移 + 明暗交界一条克制的暖色过渡带）。两者都在 Ramp 与 `StylizedShade` 上，一起改。约束：`GameContract.h` 零改动；**未动 `WaterPass` 根签名/描述符**（V-25 另行协同）；不破坏 V-20 的软阴影边缘与 V-21 的级联混合；整帧 GPU 仍需远低于 4 ms；本机 git 不在 PATH，**改动只留在工作区，未提交/未推送**。
+
+**做法**：
+- **`RampBaker::BuildPixels` 行 0 从「灰度三阶」变成「一像素三级」**（`src/shading/RampBaker.cpp` case 0）：R = 亮部、G = 阴影部、B = 闭塞暗部，三通道各自独立走 `SoftStep` 阶跃。行 0 此前只有一个通道在用（`SampleRamp(...).r`），其余通道是灰度复制，**所以不需要加 Ramp 行、不改 8 行约定、不改其他 Pass 的行号**，也没有多一次采样。
+- **参数集中在 `StylePack::CelRamp`**（`src/world/StylePack.h`，`RampBaker` 的唯一数据源；`shrine` 预设即默认值，风格包三套预设自动继承）：
+
+  | 通道 | 曲线（默认值 = 本次交付值） | 含义 |
+  |---|---|---|
+  | R 亮部 | `0.34 + 0.30@0.36 + 0.28@0.66 + 0.08@0.93`（soft 0.035/0.030/0.020） | **与改前逐字节一致**，亮部观感不变 |
+  | G 阴影部 | `0.64 + 0.24@0.40 + 0.12@0.72`（soft 0.055/0.045） | CSM 影内部的**两档转折**（阴影里也有体积/转折），上限 1.0 不越过原环境光当量 |
+  | B 闭塞暗部 | `0.40 + 0.14@0.50 + 0.08@0.82`（soft 0.060/0.050） | 最暗一档，**只在背光侧 + 被遮挡**时走，扁而深 |
+
+- **`StylizedShade` 重写光照合成**（`shaders/common/StylizedLighting.hlsl`）：
+  - 一次查表拿到 `tier = (亮部, 阴影部, 闭塞暗部)`；直射光仍走 `tier.r`，**`* shadow` 保持连续乘积**——软阴影边缘（V-20）与级联混合带（V-21）照旧是逐像素连续过渡，没有被色阶量化成硬边（改前改后的 diff 图里阴影边界仍是渐变的）。
+  - 环境光改「亮部一套、阴影侧一套」：`ambientLit` **与原式逐字相同**（`lerp(A, A*1.55, 0.35)`，A = `albedo*ambTint*sun.a`），`ambientTier` 用同一套抬升系数但换成 `shadeTone`（冷色相 × 分档曲线），两者按 `shadowMix = 1 - shadow` 连续插值。**因此完全受光区逐像素不变**（见下方统计里 `lit` 桶 −0.4%）。
+  - 三级选择：`occMask = shadowMix * (1 - smoothstep(0.24, 0.56, halfLambert))` —— 只有「在影子里 **且** 明显背光」才滑向闭塞暗部；朝阳的阴影面只吃阴影部，整片阴影不会被压黑。
+  - **V-24 暖色带**：`term = 1 - smoothstep(0, 0.14, |hl - 0.40|)`，`termTint = lerp(1, (1.10, 1.02, 0.92), term)`，**只乘直射项** → 只落在太阳侧、只影响受光像素，阴影侧一点不提亮；幅度按亮度加权 ≈ +3%，不改明度关系。
+  - **V-24 Rim 收口**：Rim 乘 `lerp(0.35, 1, shadow)`，CSM 影里只保留 35%，保证「高光块 / Rim 只在受光侧起主导」（高光块本来就乘 `shadow`）。
+  - 着色器侧常量集中在文件顶部 `#define` 块（紧接 V-20/V-21 的参数区）：`SI_SHADOW_HUE_SHIFT 0.35` / `SI_OCCLUSION_TINT (0.33,0.40,0.68)` / `SI_OCCLUSION_FACE_LO·HI 0.24·0.56` / `SI_TERM_POS·WIDTH 0.40·0.14` / `SI_TERM_WARM (1.10,1.02,0.92)` / `SI_RIM_IN_SHADOW 0.35`。**零新增常量缓冲字段、零新增纹理/采样器**。
+
+**验证方法**：改前/改后都用**同一套启动与截图流程**（`explorer` 拉快捷方式启动 `--island=1` → 等 8 s（跳过 3 s 开场运镜）→ `F1` 收起调试面板 → 再等 2 s → 按客户区 1:1 抓 1920×1080）。改前基线是**临时把 `StylizedShade` 换回旧实现单独编一版**拍的（`TEMP-BEFORE-REF` 标记，验证后已删除并全量重编，`grep` 0 命中）。同二进制连跑两次逐像素一致（diff mean 0.23 / 0.69% 像素差 >4，全部来自草叶边缘的单帧抖动），所以下面的差值可信。
+
+**结果（同机位逐像素/分区统计；行 0 三通道 + 一次查表，无新增采样）**：
+
+| 按「改前」亮度分桶 | 像素占比 | 改前 L → 改后 L | ΔL | B/R 比（冷色偏移） |
+|---|---|---|---|---|
+| 亮部 L>170 | 23.4% | 209.3 → 208.4 | **−0.4%** | 0.466 → 0.465（不动） |
+| 中间 110~170 | 57.7% | 134.4 → 115.6 | −14.0% | 0.845 → 0.873（+3%） |
+| 阴影 60~110 | 15.5% | 97.2 → 76.9 | −20.9% | 0.849 → 0.917（+8%） |
+| 暗部 L<60 | 3.4% | 24.2 → 14.6 | −39.6% | 1.615 → 1.780（+10%） |
+
+- **亮部完全不动、越暗越冷越深**：既满足「阴影区给一点冷色偏移」，也说明第三档（闭塞暗部）只在最暗的背光面生效，不是整片阴影统一压深。固定矩形抽检：全受光草地 `dL = 0.0%`、B/R 不变；但带 `celBias` 的沙滩即使在影子里也只吃到 −8%（色相 +2%），**沙色不灰**的原设计保留。
+- **分档感**：阴影侧的 G 通道两个阶跃（hl≈0.40 / 0.72）在影子里直接读成两条软边色带；裁剪 2 倍对比图里树下阴影从「一片平绿」变成「两层绿 + 更深的角落」。
+- **逐像素 diff**（8× 增益，`docs/screenshots/V23V24_diff_default.png`）：mean 16.7 / max 236；差异集中在**树冠投影区 + 阴影里的背光坡**，太阳侧亮坡基本全黑（= 没变）。
+
+**实测帧耗时（同机状态背靠背各跑一次，RTX 4060 Laptop / 1080p / 出生点 Follow 静止 / Release）**：
+
+| 项 | 改前 | 改后 | 说明 |
+|---|---|---|---|
+| 整帧 GPU | **1.80 ms** | **2.23 ms** | +0.43 ms，仍**远低于 4 ms 预算** |
+| 阴影 Pass | 0.10 | 0.10 | CSM 采样路径未动（V-20/V-21 原样） |
+| 地形 / 植被 / 天空 | 0.76 / 0.16 / 0.09 | 0.78 / 0.15 / 0.09 | 受光照影响最大的三个 Pass 合计 ≈ +0.01（噪声内） |
+| 抗锯齿槽 | 0.09 | 0.52 | 见下 |
+
+> ~~增量**几乎全部落在「抗锯齿」槽**，但按 `T` 关掉 TAA 后整帧仍有 2.21 ms（TAA 的边际成本只有 0.09 ms）→ 这 0.43 ms **不是 TAA 算法成本**，而是全屏 HDR 读带宽/显卡时钟态一类的外部因素被记到了该槽（新的分档让相邻像素差变大，DCC 压缩率下降是最可能的解释）。~~
+>
+> **→ 2026-12-28 V-27 更正**：当时「关 `T` 仍 2.21 ms」的方向是对的，但归因不是「全屏读带宽 / DCC 压缩率」。用 `--bench-sweep` 在**同一进程、同一机位、每组合 240 帧取中位数**下复测：`vsync=0` 时 TAA 槽**恒为 0.087 ms**，16 种 `O/B/N/T` 组合里 `T=0` 与 `T=1` 逐项一致（差值 < 0.001 ms），画面内容换成「以天空为主」也只变 0.000 → **与内容 / 读带宽无关**；把 `vsync` 打开（本机 165 Hz，呈现间隔 6.04 ms）后 TAA 槽立刻抬到 0.35~0.48 ms，**且与 `T` 开关仍然无关**，整帧同步 +0.3 ms 到 1.79~2.18 ms——这与 V-23 当天的 1.80 → 2.23 / 0.09 → 0.52 完全同量级。结论：那 0.4 ms 是**呈现节拍（vsync 空闲）造成的 GPU 时钟态 / 时间戳测量伪影**，只落在「整帧最后一段全屏 Pass」的槽上，不是色阶 ALU、也不是带宽。详见本轮 V-27 记录。
+
+
+**验证**：
+- `MSBuild /t:Rebuild Release|x64`：exit 0、**0 warning / 0 error**（临时基线标记删除后全量重建确认）。
+- `--flow-sim --island 1`：exit 0、`--flow-sim 结果: PASS（首轮 INTRO→…→EPILOGUE，重开复位后二轮再通关）`。
+- `--dump-world --island 1 --verify-route`：exit 0、`--dump-world 结果: PASS（地标 4 个）`、`--verify-route 结果: PASS`。
+- 运行时 DXC 编译通过（`Terrain/Vegetation/Prop/Debris` 四处调用签名未改）；`bin/shaders` 已同步。
+- 归档截图（`docs/screenshots/`）：`V23V24_before_default.png` / `V23V24_after_default.png` / `V23V24_diff_default.png` / `V23V24_before_crop2x.png` / `V23V24_after_crop2x.png`。
+
+**遗留 / 取舍**：
+- **单行三通道**是这次的关键取舍：不扩 Ramp 高度（8 行 → 9/10 行会连带改 `Water.hlsl` 的行除数与其他 Pass 的行号），也不加第二张 LUT；代价是「三级只能是三个灰度 + 一个色相」，做不了三级各自带独立色相（真要做就得扩行/扩表，届时按 V-25 协同一起改）。
+- **闭塞暗部的驱动只有「CSM 遮挡 × 朝向」**：SSAO 与道具接触影仍在后处理/几何里各算各的，本轮没有把 SSAO 拉进 `StylizedShade`（它需要额外的 AO 输入通道与根签名改动）。「CSM 影 / SSAO / 接触影视觉统一」目前靠**统一色相**（都往冷蓝紫）+ 统一抬升实现，观感上已经连成一套；要真正合成同一个「受光量」得等 V-31。
+- 暖色带挂在 **N·L 交界**（`hl≈0.40`），不挂在 CSM 投影边界：投影边界的半影只有 2~4 px，挂在那容易读成描边/光晕，且在 V-20 的抖动半影里会闪；这条按「克制优先」处理。
+- 默认机位（出生点朝岛心）阴影占比小，**日落逆光、石灯近景、鸟居投影这些取景的观感仍需用户实机确认**；参数全在 `StylePack::CelRamp` 与 `StylizedLighting.hlsl` 顶部 `#define`，改完直接重编即生效。
+- 本轮未做 V-22（PCSS）/ V-25（水面接收阴影）/ V-26（云影）/ V-27（bias 调优）；`GameContract.h` 零改动、`WaterPass` 根签名未动。
+
+---
+
+## 2026-12-28 21:55 [渲染] P3 V-25：水面接收阴影（`WaterPass` 根签名补 `s1` 比较采样器）
+
+**范围**：`ROADMAP_V2.md` §P3 的 **V-25** —— 让水面接收人物 / 船只 / 岸边物体的投影（此前阴影图只被地形 / 植被 / 道具消费，`Water.hlsl` 里没有 `SampleShadow`）。约束：**保持 V-20 软阴影与 V-21 级联混合的表现一致**（水面不引入新硬边 / 噪点）；水面反射与透明混合不能被破坏；整帧 GPU 仍远低于 4 ms；`GameContract.h` 公共字段零改动；本机 git 不在 PATH，**改动留在工作区，未提交 / 未推送**。
+
+**做法（着色器复用同一套 `SampleShadow` + 根签名只补一个静态采样器）**：
+- `shaders/Water.hlsl`：
+  - `#include "common/StylizedLighting.hlsl"` —— 直接复用 `SampleShadow` / `SampleCascade`（V-20 的半影 Poisson Disk + 每像素旋转、V-21 的级联交界混合），**不为水面另写一套阴影采样**，所以软硬表现与地形 / 植被 / 道具逐像素同一套逻辑。
+  - 采样点 = 水面交点 `float3(P.x, 0.02f, P.z)`（抬 2 cm），法线固定 `float3(0,1,0)`：水面本身不投阴影（阴影图里没有水），所以浅滩不会被海床误遮；**用固定 up 而不是波浪法线**，因为 `bias` 与 `normalOffset` 都依赖 `dot(N, L)`，拿动画法线会让半影逐帧抖出闪烁。`viewDist` 超出级联覆盖时 `uv` 越界直接返回全亮（与地形一致，远海不接影）。
+  - 只压**太阳驱动的分量 + 整体冷调**：太阳高光 `spec *= shadowVis`（影里不再有碎钻闪光）；水体底色 / 泡沫 / 格网 / 反射在泡沫混合之后统一乘 `lerp(1, SI_WATER_SHADOW_TINT, shadowMask)`，其中 `shadowMask = (1 - shadowVis) * SI_WATER_SHADOW_STRENGTH`。
+  - 两个可调常量放在 `Water.hlsl` 顶部（与 A-06 航迹常量区并列）：`SI_WATER_SHADOW_STRENGTH 0.75`（影内亮度约 −20%，与 V-23 地形 / 植被阴影的 −21% 对齐）、`SI_WATER_SHADOW_TINT (0.62, 0.76, 0.95)`（只压 R/G、B 略保 → 影内更冷，不发灰）。
+  - **`alpha` 与反射 / 透明混合链一行未改**（只乘颜色），浅水透明度、水深分层与反射比例保持原样。
+- `src/passes/WaterPass.cpp`：根签名在既有 `s0`（线性 wrap）/ `s3`（point clamp）之外补 **`s1` 比较采样器**（`COMPARISON_MIN_MAG_LINEAR_MIP_POINT` + CLAMP + `LESS_EQUAL`，与 `TerrainPass` 逐字段一致）；日志补「V-25 阴影」。
+- **没有新增描述符槽、没有新增常量缓冲字段**：阴影数组 `t2` 本来就在水面共用的 4 张连续 SRV 表里（`splat / ramp / shadow / depth`，此前水面只用了 `t1`、`t3`），阴影相关常量（`lightViewProj[]` / `shadowParams` / `cascadeSplits`）本来就在 `b0 PerFrameConstants` 里被水面读着 —— 所以「额外绑定阴影图与相关常量」在 D3D12 侧只需要补一个静态比较采样器。`PerFrameConstants` 仍 624 B、`GameContract.h` 零改动。
+- **对路线 A 水面代码（船尾航迹等）的影响**：`b1 WakeConstantsCB`（24 点环形缓冲、0.12 s 采样、2.5 s 寿命、三帧环形槽位）、`gFrame.waterFx` 船体泡沫环、深度遮挡 / 水深分层 / 白沫 / 菲涅尔 / 反射 / 雾的算法与顺序**全部未动**；根参数编号仍是 `0=b0 / 1=b1 / 2=SRV 表`，航迹代码一个字节没改。唯一的行为变化是**航迹泡沫与船体泡沫环也会随所在水体的阴影一起冷调压暗**（物理上正确：泡沫在影子里不该是纯白亮面），尾迹的宽度 / 寿命 / 渐隐曲线不变。
+
+**验证**：
+- `MSBuild StylizedIsland.vcxproj /t:Rebuild /p:Configuration=Release /p:Platform=x64`：exit 0、**0 warning / 0 error**。
+- `--flow-sim --island 1`：`--flow-sim 结果: PASS（首轮 INTRO→…→EPILOGUE，重开复位后二轮再通关）`。
+- `--dump-world --island 1 --verify-route`：`--dump-world 结果: PASS（地标 4 个）`、`--verify-route 结果: PASS`。
+- 运行时 DXC 编译通过（`水面 Pass 就绪（…+ 航迹 b1 + V-25 阴影）`，PSO 创建成功即说明根签名与 `t2/s1` 兼容；启动日志无 ERROR）。
+- GUI 实机（快捷方式带 `WorkingDirectory` + `explorer` 代启；`PrintWindow(PW_RENDERFULLCONTENT)` 取整窗截图）：
+  - 船上视角（`--start=boat`，俯视 77°）：整帧 **1.52 ms**、水面 Pass **0.37 ms**；俯视水面后整帧 **2.08~2.10 ms**、水面 **0.80~0.81 ms**（仍是全屏解析海面的正常量级）。
+  - 岸边视角（步行出生点转向海面 / 岸线）：整帧 **2.08 / 2.19 ms**，水面 **0.41 ms**；水面泡沫、反射、雾、透明分层无破图，影内区域是连续的冷调压暗而不是硬边斑块。
+  - 归档截图：`docs/screenshots/V25_after_boat.png`、`docs/screenshots/V25_after_shore.png`。
+
+**遗留 / 取舍**：
+- **阴影覆盖范围由级联决定**：`ShadowPass::Update` 的级联距离按 `Camera::Distance()` 自适应（跟随 6 m / 航行 15 m 时的覆盖半径只有十几~几十米），所以「水面接收阴影」的可见区域是相机附近的水面；远海与地形一样本来就没有级联覆盖，不接影（不是水面单独的限制）。
+- **水面没有逐像素 A/B diff**：水面图案随 `time` 持续动画，两次运行无法逐像素对齐；本轮只做了「同一机位多张截图 + HUD 分项」的核对，**影内水色与岸线投影的观感待用户实机确认**。可调参数只有 `Water.hlsl` 顶部两个 `#define`（改完重启即生效，着色器运行时编译）。
+- 水面不投阴影（不写 CSM），所以静态水面不会自阴影，浅滩也不会被海床误遮；这也意味着**船体自身遮挡产生的水下暗部不存在**，仍由原有水色 / 深度分层承担。
+- bias 沿用 `SampleShadow` 的 `0.0009 + 0.0026·(1−dot(N,L))` + 法线外推（固定 up → 常数），高日角下约 0.4~0.5 m 的光空间偏移会让**贴水面的矮物体**（浮标一类）投影略微缩小，这与 V-27 的 bias 调优同源，本轮不动。
+- 本轮未做 V-22（PCSS）/ V-26（云影）/ V-27（bias 调优）；`GameContract.h` 零改动。
+
+
+---
+
+## 2026-12-28 23:05 [渲染] P3 V-27：阴影 bias / 法线偏移调优 + O/B/N/T 全组合性能回归 + V-23 疑点定案
+
+**范围**：`ROADMAP_V2.md` §P3 的 **V-27** —— ① 在「浮空 peter-panning」与「自阴影 acne」之间重调 bias / normalOffset，近景（角色脚下、鸟居柱脚、岩石根部、树冠）与远景都要成立，参数保持集中可调；② 角色走动 / 镜头转动 / 乘船航行三种状态下阴影不抖、不爬行、不闪；③ 跑 `O/B/N/T` 共 16 种组合（TAA 开 / 关都在其中），给出整帧与阴影分项；④ 复查 V-23 那条「1.80 → 2.23 ms、关 TAA 仍 2.21 ms」的结论。约束：`GameContract.h` 公共字段零改动；本机 git 不在 PATH，改动留工作区，未提交 / 未推送。
+
+**做法一：把接收端偏移改成「纹素世界尺寸 × tanθ」的等比量（参数仍集中）**
+- `ShadowPass::Update` 新增写出 **`shadowParams2`（xyz = 第 0/1/2 级「一个阴影纹素」的世界尺寸，米）**：`texelWorld[c] = 2 * radius / kSize`，其中 `radius` 就是该级正交包围半径（已按 1/8 m 量化）。`PerFrameConstants` 624 → **640 B**，`FrameConstants.h` 与 `shaders/common/SharedTypes.h` 双端同步并补 `static_assert(offsetof == 624 / sizeof == 640)`。
+- `StylizedLighting.hlsl` 的 `SampleCascade` 里，法线偏移与深度 bias 全部由纹素尺寸推导（顶部 4 个 `#define` 即全部旋钮）：
+  - `tanTheta = sqrt(1-(N·L)²) / max(N·L, 0.05)`
+  - `normalOffset = texelWorld * (SI_SHADOW_NORMAL_BASE + SI_SHADOW_NORMAL_SLOPE * tanTheta)`
+  - `bias = texelWorld * tanTheta * SI_SHADOW_BIAS_TEXELS / depthRange + SI_SHADOW_BIAS_CONST`，`depthRange = 4*cascadeRadius + 200`（与 `ShadowPass` 的正交深度范围一致，由 `shadowParams2 / shadowParams.w` 反推级联半宽）
+- **旧值的问题**：法线偏移是 `0.05 + viewDist*0.0012`（跟随 6 m 时 50~70 mm，近级一个纹素才 2~3 mm → 相当于十几到几十个纹素的整体外推），bias 是固定 `0.0009 + 0.0026*(1-N·L)`（与级联尺度无关）。两者叠加在近景就是明显的影子与物体根部脱开。新写法在近级只有 4~20 mm、远级随纹素等比放大，**不再出现「某种视距下过 / 欠偏置」**。
+- 硬件光栅偏置 **保持 V-20~V-25 的 `DepthBias 1200 / SlopeScaled 1.8` 不动**（实测这组值负责兜住掠射面 acne，去掉就会全屏自阴影；两者分工：硬件管斜率、着色器管尺度）。
+
+| 旋钮（`StylizedLighting.hlsl` 顶部） | 终值 | 作用 |
+|---|---|---|
+| `SI_SHADOW_NORMAL_BASE` | 0.75 | 顺光面法线偏移（× 纹素世界尺寸） |
+| `SI_SHADOW_NORMAL_SLOPE` | 0.85 | 掠射面额外偏移（× 纹素 × tanθ） |
+| `SI_SHADOW_BIAS_TEXELS` | 1.60 | 深度 bias 的纹素项（× tanθ / 级联深度范围） |
+| `SI_SHADOW_BIAS_CONST` | 0.00030 | 深度 bias 常数项（NDC） |
+| `ShadowPass::kSize / kCascadeCount` | 2048² / 3 | 改这里时 `shadowParams2` 自动跟随，无需再改着色器 |
+
+**做法二：性能回归与截帧工具（`--bench*`，默认全关，不影响正常启动）**
+- `Renderer` 新增 bench 分支：`--bench`（固定机位、默认关 vsync）、`--bench-sweep`（一次进程内跑 `O/B/N/T` 16 组合）、`--bench-view=0..4`（0 角色脚下俯视 / 1 鸟居柱脚 / 2 远景全景 / 3 码头海面 / 4 以天空为主）、`--bench-frames=N`、`--bench-warmup=N`、`--bench-vsync=0|1`；每组合预热 90 帧后再采 240 帧，**逐 Pass 取中位数**，同时记录墙钟帧间隔（含提交 / 呈现），结果写 `bench_report.txt` 并同步日志。
+- bench 模式跳过开场运镜（`SkipIntro`）、收起调试面板、每帧重设固定机位，因此逐 Pass 数字可比、可重复；正常启动路径一行未改。
+
+**性能回归（RTX 4060 Laptop / 1920×1080 / Release / 每格 240 帧中位数，单位 ms）**
+- `vsync=0`（hero 机位，16 组合全跑）：
+
+| 组合 | 整帧 | SHADOW | TERRAIN | WATER | VEG | OUTLINE | SSAO | TAA | BLOOM+POST | 墙钟 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 全关 `O0B0N0T0` | **1.497** | 0.103 | 0.581 | 0.433 | 0.093 | 0.000 | 0.036 | 0.087 | 0.099 | 2.88~3.00 |
+| 全开 `O1B1N1T1` | **1.757** | 0.103 | 0.580 | 0.432 | 0.002 | 0.221 | 0.166 | 0.087 | 0.099 | 3.26 |
+| 其余 14 组 | 1.497~1.758 | 0.103 | 0.58 | 0.43 | — | 0 / 0.221 | 0.036 / 0.166 | **0.087** | — | 2.88~3.33 |
+
+- 开关边际（整帧）：**`O` +0.129**（OUTLINE 0→0.221，其中 0.092 是从 VEG 槽「搬」过去的时间戳归属，实际增量 0.129）、**`N` +0.129**（SSAO 0.036→0.166）、**`B` 0.000**、**`T` 0.000**。
+- `B` / `T` 的边际为 0 是既有设计（`B` 只把 Bloom 强度归零、`T` 只把 TAA 历史权重归零，`BLOOM` 与 `TAA` 两个全屏 Pass 无论开关都会执行），不是本轮引入的回归；数字上正好反过来证明「T 关不掉 TAA 的成本」。
+- 整帧 1.50~1.76 ms（墙钟 2.9~3.3 ms）→ **远低于 4 ms 预算**。
+
+**V-23 疑点定案（可重复测量）**
+- `vsync=0`：TAA 槽在 16 种组合里**恒为 0.087 ms**，`T=0` 与 `T=1` 逐项一致；换机位（以天空为主 `--bench-view=4`）仍 0.087 → **与画面内容 / 全屏读带宽无关**。
+- `vsync=1`（本机 165 Hz，墙钟 6.02~6.08 ms）：同一份内容、同一组合，TAA 槽立刻抬到 **0.351~0.476 ms**，整帧 1.79~2.18 ms；**且仍然与 `T` 开关无关**（`T=0` 的 cfg00 = 0.353、`T=1` 的 cfg08 = 0.410，差值在组合间抖动范围内）。
+- 结论：V-23 那天记到的「0.09 → 0.52 ms / 1.80 → 2.23 ms」是**呈现节拍（vsync 空闲）造成的 GPU 时钟态 / 时间戳测量伪影**，不是色阶 ALU，也不是 DCC 压缩率 / 读带宽。已在 `WORKLOG` V-23 段与 `STATUS` V-23 行把结论改成这一条。
+
+**移动稳定性**
+- 新偏移只依赖 `texelWorld`（由 1/8 m 量化后的级联半径算出）与 `tanTheta`（逐像素法线），**不含时间项、不含相机速度项**；`ShadowPass` 原有的纹素对齐（世界原点投影到阴影 NDC 后按纹素取整）与 `SI_CASCADE_BLEND 0.12` 交界混合一行未动；半影 Poisson 盘用「只依赖屏幕像素坐标」的 interleaved gradient noise 旋转（V-20 起就没有时间项）。因此走动 / 转镜头 / 航行都不会出现逐帧随机抖动或爬行；航行时 `cameraDistance` 从 6 → 15 m 会让级联半径换档，但偏移按级联等比缩放、且交界处有 0.12 的混合带，不会跳变。
+- 视觉核对（本章程内 `--bench-view` 固定机位 + 桌面截图）：鸟居柱脚与岩石根部的投影都**贴着根部起影**、无脱离；近景沙地 / 草地**无条纹状 acne**；远景全景坡面无条纹。截图留档 `bin/cap_final_v0.png`（角色脚下近景）、`bin/cap_final_v2.png`（远景全景）。
+- 说明：角色本体不写 CSM（既有设计，见 V-25 记录），所以「角色脚下的落地影」只有道具接触影那一层；这是本轮之前就有的行为，本轮没有改动道具 / 接触影。
+
+**验证**
+- `MSBuild StylizedIsland.vcxproj /p:Configuration=Release /p:Platform=x64`：exit 0、**0 warning / 0 error**。
+- `--flow-sim --island 1`：exit 0、`结果: PASS`。
+- `--dump-world --island 1 --verify-route`：exit 0、`结果: PASS（地标 4 个）`、`verify-route PASS`。
+- `--bench-sweep` 两组（`vsync=0` / `vsync=1`）各 16 组合，结果见上表；批量跑前后 `bin/shaders` 与源码一致。
+
+**事故复盘（同一轮内已修掉）**
+- 为了做逐像素对比，我临时加了 `--shot=<*.bmp>` 截帧（把后台缓冲 `CopyTextureRegion` 到 UPLOAD 读回缓冲）。该路径会让 `ID3D12GraphicsCommandList::Close()` 返回 `E_INVALIDARG`（帧号 = 截帧帧号，`hudContent=0` 也能复现），表现为启动几秒后弹「CommandList::Close 失败」。**该功能已整体移除**（连同 `--shot` / `--bench-shot-frame` 解析与读回资源），正常启动路径恢复为一行未改；移除后单实例 60 s、镜像目录 40 s、双实例并发 30 s 均稳定无报错。
+
+**遗留 / 取舍**
+- 远景（150 m 机位、2 级级联）树影仍偏淡：这是 2048² / 3 级 + Poisson 核在当前纹素密度下的固有表现（与 V-21 记录的「全岛俯瞰树影很淡」同源），要更实得 4096² / 4 级或 V-22 PCSS，本轮不动。
+- `B` / `T` 两个开关仍然只改强度 / 权重、不省 Pass 成本；如果以后要拿它们做「关掉省多少」的口径，得让 `PostPass` 真正跳过 `RenderBloom` / `RenderTaa`（会动 9 张 RT 的链路，属 V-30 一类）。
+- 本轮没有逐帧 A/B diff（水面、植被、云本身在动画，两次运行无法逐像素对齐），移动稳定性以「无时间项」的代码性质 + 固定机位近 / 远景截图作证；**走动 / 转镜头 / 航行的观感仍需用户实机确认**。
+- `GameContract.h` 零改动；`PerFrameConstants` 从 624 → 640 B（纯渲染常量，双端 `static_assert` 已同步）。
+- 着色器里留了一个**默认不定义**的 #ifdef SI_SHADOW_DEBUG（定义后 StylizedShade 直接输出阴影可见度灰度），用于以后核对 acne / 影落地；正常构建不含该分支，零运行时开销。
