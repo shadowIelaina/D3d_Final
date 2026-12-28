@@ -1194,3 +1194,25 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - **未验证（沙箱不能投按键/看画面）**：三交互物可见贴地与岩石挡路、`E` 点灯+发光块+`R`、击碎岩石、推石块与解锁、`M` 真实海图/迷雾/地标、发现横幅/音效、`--start=boat` 实航、`--island=2` 行为 —— 待用户实机复测。
 
 **遗留（后续）**：推石块 0.3 s 缓动与交互音效、`ResetToSavePoint` 的 `m_saveX/Z` 与 `LastSavePoint` 双向同步、石灯仅 1 个可交互实例而原装饰石灯仍在、海图图钉点击/收集物 `Collected`（P2）、P1.5 KayKit Knight 未开工。
+
+---
+
+## 2026-12-28 13:40 第三人称角色转向修复（用户反馈「我目前他只能朝一个方向前进」）
+
+**根因**：`PlayerController::Update` 用角色自身 `m_yaw` 旋转输入（`dx = nx*cos - nz*sin` 那套），但 `m_yaw` 全工程只在 `FaceToward()`（交互触发时）修改，平时恒为初始值 → W/S 永远沿世界固定轴前后走、A/D 仅做横向平移，角色模型永远朝同一方向，「只能朝一个方向前进」。另外那套旋转公式的 forward 轴与 `forward=(sin yaw, cos yaw)` 约定也不一致（yaw=90° 时前方向反了）。
+
+**市面第三人称做法（调研结论）**：① 移动**相对相机**（camera-relative）是绝对主流：塞尔达（风之杖/旷野之息）、马里奥奥德赛、原神、巫师3、GTA/RDR2、艾尔登法环、刺客信条——左摇杆/WASD 相对当前镜头，W 朝屏幕里、A/D 朝画面左右、S 朝镜头走回来；② 角色朝向**平滑转向**移动方向（非瞬移），约 0.1~0.2 s 转完，转向中位移仍按输入方向保证操作跟手；③ 相机策略分两派：PC 派（原神/巫师3/GTA）相机完全由鼠标控制、移动时不自动转；主机派（风之杖/马里奥）相机会滞后跟到角色背后。**关键坑**：如果同时做「相机相对输入」+「相机自动追角色朝向」，按住 A/D 时相机会转动，输入方向随之改变 → 变成持续自激绕圈（半径由相机回正速度决定），所以两者不能同时全开。
+
+**改动**（6 文件，+68/-9）：
+- `PlayerController.h/.cpp`：新增 `SetViewYaw(float)` / `m_viewYaw`；输入投影为 `dirX = nx*cos(v) + nz*sin(v)`、`dirZ = -nx*sin(v) + nz*cos(v)`（LH：`forward=(sin v, cos v)`、`right=(cos v, -sin v)`）；期望朝向 `atan2(dirX, dirZ)` 用最短弧指数趋近 `1-exp(-16*dt)`（`kTurnRate=16`：90°≈0.12 s、95% 的 180°≈0.19 s，帧率无关），被坡度/台阶/涉水/交互物挡住也转身面向推动方向；位移仍立即按期望方向结算（无侧滑延迟）。`FaceToward`（E 交互）不变。
+- `GameSession.cpp`：`Update` 开头 `m_player.SetViewYaw(m_nav.viewYaw)`；`Init` 出生后与 `ResetToSavePoint` 传送后 `FaceToward(岛心)`（旧默认 yaw=0 朝 +Z 外海，开局背对岛；相机 `SnapFollowBehind` 后正对岛与上山方向）。
+- `Camera.h/.cpp`：新增 `SetFollowMoving(bool)` / `m_followMoving`；`UpdateFollow` 步行分支回正条件加 `!m_followMoving`——移动中保持玩家当前视角（PC 派，防绕圈），停步/站立/交互面向后 `m_returnTimer≥1.2s` 再回正到角色背后（相机滞后跟背，两派折中；航行分支不变）。
+- `Renderer.cpp`：`Init` 在 `SnapFollowBehind` 后把相机 `Forward` 换算成 `YawFromDir` 写入 `m_gameSession.Nav().viewYaw`（首帧输入基准正确）；步行 Follow 注入处 `m_camera.SetFollowMoving(act.moveX!=0 || act.moveZ!=0)`。
+
+**验证**：Release 0 warning。临时 `SI_PROBE_MOVE` 探针（每 0.25 s 记录 pos/yaw/viewYaw/input，验证后已删除）+ Python `ctypes` `PostMessage` 注入按键实测：
+- 初始 yaw 2.995（面向岛心，viewYaw 同）；D → 位移 (-0.989,-0.1465)=相机右，朝向 2.995→平滑→目标 -1.718；停步后 viewYaw 收敛到 yaw（相机回正）；
+- W → 位移 (-0.961,-0.276)=相机前、yaw 不变；A → 位移 (0.276,-0.961)=相机左、yaw 跨 ±π 最短弧 2.863；S → 位移 (-0.138,0.990)=朝镜头、180° 转身到 -0.139；
+- 清理探针后重编 + 冒烟：进程存活、退出 code=0、无 ERROR/WARN。
+- 未验证（需实机手感确认）：角色模型转身观感、停步回正的镜头摆动是否舒适、RMB 环视与回正配合。
+
+**文档**：README 文首最后更新 + 现状段；STATUS 最后更新行 + 五-1j + 状态表新增行；本文件；`.workbuddy/memory/2026-12-28.md`。

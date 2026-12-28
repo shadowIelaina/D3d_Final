@@ -29,6 +29,10 @@ public:
     // P1 V-11：交互时角色自动面向目标（XZ 平面，forward=(sin yaw, cos yaw)）
     void FaceToward(float x, float z);
 
+    // 第三人称相机相对移动：viewYaw = 相机视线水平朝向（forward=(sin,cos)）。
+    // 由 GameSession 每帧注入（取 NavState.viewYaw，即 Renderer 相机更新后写回的相机朝向）
+    void SetViewYaw(float viewYaw) { m_viewYaw = viewYaw; }
+
     // 每帧调用：消费 GameActions，更新 PlayerPose（输出给 GameSession/NavState/相机）
     void Update(float deltaSeconds, const GameActions& actions, const Terrain& terrain);
 
@@ -36,7 +40,8 @@ public:
 
 private:
     PlayerPose m_pose{};
-    float m_yaw = 0.0f;  // 角色朝向（弧度；forward=(sin yaw, 0, cos yaw)）
+    float m_yaw = 0.0f;         // 角色朝向（弧度；forward=(sin yaw, 0, cos yaw)）
+    float m_viewYaw = 0.0f;     // 相机视线水平朝向（移动输入相对它解释；默认 0 = +Z）
     const WorldRuntime* m_world = nullptr;   // 弱引用（Renderer 持有 WorldRuntime，生命周期更长）
 };
 

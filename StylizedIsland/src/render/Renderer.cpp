@@ -126,6 +126,11 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // P0 V-03 / P0.5：默认相机 Follow（在角色/船身后跟拍）；Orbit 自由相机只由 Tab 漫游镜头进入
     m_camera.Reset();
     m_camera.SnapFollowBehind(m_gameSession.Player().Pose().yaw, m_gameSession.Mode() == GameMode::Sailing);
+    // 第三人称转向：首帧就让 GameSession 拿到相机视线朝向（否则第一帧仍按 viewYaw=0 解释输入）
+    {
+        const XMFLOAT3 fwd = m_camera.Forward();
+        m_gameSession.Nav().viewYaw = YawFromDir(fwd.x, fwd.z);
+    }
     m_prevGameMode = m_gameSession.Mode();
     m_prevRoam = false;
 
@@ -454,6 +459,9 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_camera.SetFollowTarget(XMFLOAT3(pp.x, pp.y + 1.6f, pp.z));
         m_camera.SetFollowBoating(false);
         m_camera.SetFollowHeading(pp.yaw);
+        // 第三人称转向修复：移动中不自动回正（防 camera-relative 绕圈），停步后再回正到角色背后
+        const GameActions& act = m_gameSession.Actions();
+        m_camera.SetFollowMoving(act.moveX != 0.0f || act.moveZ != 0.0f);
     }
 
     // A-07：传送边沿（下船/R 重置场景）→ 作废 TAA 历史；仅 R（场景重置）才把视角重置为上方俯瞰

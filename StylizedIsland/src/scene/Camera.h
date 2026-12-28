@@ -21,6 +21,9 @@ public:
     void SetFollowTarget(const DirectX::XMFLOAT3& worldPos) { m_followTarget = worldPos; }
     // A-03 航行拉远：外部注入"当前目标朝向 yaw"（角色/船 yaw），用于松手回正到目标背后
     void SetFollowHeading(float worldYaw) { m_headingYaw = worldYaw; }
+    // 第三人称转向修复：步行态是否有移动输入。移动中相机不自动回正到角色背后——
+    // 否则"相机相对移动"会把相机回正反馈进输入方向，按住 A/D 变成绕圈；停步/站立/交互后再回正
+    void SetFollowMoving(bool moving) { m_followMoving = moving; }
     // A-03 航行拉远：true = 航行模式（拉远 + 高俯视），false = 步行模式
     void SetFollowBoating(bool boating) {
         // boating 状态切换时，强制重新初始化 Follow 距离/pitch/yaw（不依赖 SetMode）
@@ -103,6 +106,7 @@ private:
     bool m_wasRMBHeld = false;
     float m_headingYaw = 0.0f;      // 目标朝向 yaw（角色/船），回正目标
     bool m_boating = false;         // 航行模式标志（拉远 + 高俯视）
+    bool m_followMoving = false;    // 步行移动输入（true 时不允许自动回正，防 camera-relative 绕圈）
 
     // ── P0.5 漫游镜头状态（R 复位到进入时的机位） ──
     DirectX::XMFLOAT3 m_roamHomeTarget{0.0f, 0.0f, 0.0f};

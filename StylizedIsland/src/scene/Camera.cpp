@@ -201,7 +201,10 @@ void Camera::UpdateFollow(const Input& input, float deltaSeconds) {
         if (m_boating) {
             m_followYaw += delta * std::min(deltaSeconds * 8.0f, 1.0f);
         } else {
-            if (m_returnTimer >= kFollowReturnDelay) {
+            // 第三人称转向修复：步行态只在「没有移动输入」时回正到角色背后（停步 / 站立 / 交互面向后）。
+            // 移动中保持玩家当前视角：输入相对相机 + 相机追着角色朝向转会形成自激绕圈（按 A/D 变转圈）。
+            // 停步后相机再拍到角色背后 → 下一段 W 自然沿新朝向走，符合主流第三人称手感。
+            if (!m_followMoving && m_returnTimer >= kFollowReturnDelay) {
                 m_followYaw += delta * std::min(deltaSeconds * 4.0f, 1.0f);
             }
         }

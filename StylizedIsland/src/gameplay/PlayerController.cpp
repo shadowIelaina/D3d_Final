@@ -10,6 +10,11 @@
 namespace si {
 namespace {
 
+constexpr float kPi = 3.14159265358979f;
+// 角色转身响应（1/s，指数趋近移动方向）：≈0.12 s 转完 90°、≈0.19 s 转完 95% 的 180°，
+// 与主流第三人称（塞尔达/原神/马里奥）"快速但不瞬移"的转身手感一致
+constexpr float kTurnRate = 16.0f;
+
 // P1 V-07：有 WorldRuntime 时用 QuerySurface（覆盖层/坡度/水深统一口径），否则退回纯 Terrain
 inline float GroundHeight(const WorldRuntime* world, const Terrain& terrain, float x, float z) {
     return world ? world->QuerySurface(x, z).height : terrain.HeightAt(x, z);
@@ -51,19 +56,24 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
     // ── 目标速度（走/跑） ──
     const float targetSpeed = actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed;
 
-    // ── 移动方向（相机 yaw 由相机侧算，这里用角色 yaw 简化；A-07 接入相机后改为相机 yaw） ──
-    const float sy = std::sin(m_yaw);
-    const float cy = std::cos(m_yaw);
-    // moveZ > 0 = 前（角色 forward = (sin yaw, 0, cos yaw)）
-    // moveX > 0 = 右
     const float moveLen = std::sqrt(actions.moveX * actions.moveX + actions.moveZ * actions.moveZ);
     if (moveLen > 1e-4f) {
         const float nx = actions.moveX / moveLen;
         const float nz = actions.moveZ / moveLen;
+
+        // ── 移动方向：相对相机（第三人称标准 camera-relative） ──
+        // viewYaw = 相机视线水平朝向（forward=(sin v, cos v)），左手系 right=(cos v, -sin v)。
+        // W 永远朝相机前方、A/D 朝画面左右、S 朝相机走回来；不再绑定角色自身朝向（旧实现 yaw 不变
+        // 导致只能沿初始 +Z 前后走，A/D 只是横移、角色永不转身）。
+        const float sv = std::sin(m_viewYaw);
+        const float cv = std::cos(m_viewYaw);
+        const float dirX = nx * cv + nz * sv;    // 期望世界方向（单位向量）
+        const float dirZ = -nx * sv + nz * cv;
+
         // 期望位移（米）
         const float step = targetSpeed * deltaSeconds;
-        const float dx = (nx * cy - nz * sy) * step;  // 右 + 前 旋转到世界
-        const float dz = (nx * sy + nz * cy) * step;
+        const float dx = dirX * step;
+        const float dz = dirZ * step;
 
         // ── 坡度阻挡：采样目标点法线，坡度角 > 38° 则不许走 ──
         const float nextX = m_pose.x + dx;
@@ -107,6 +117,17 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         } else {
             m_pose.speed = 0.0f;
         }
+
+        // ── 朝向：平滑转向期望移动方向（最短弧指数趋近，帧率无关） ──
+        // 即使被坡度/障碍挡住也转身面向推动方向（顶着岩石时角色朝向岩石而不是僵硬保持旧朝向）。
+        // 位移仍按期望方向结算（与输入严格一致），朝向只做视觉转身，不引入额外侧滑/延迟。
+        const float targetYaw = std::atan2(dirX, dirZ);   // forward=(sin yaw, cos yaw)
+        float dyaw = targetYaw - m_yaw;
+        while (dyaw > kPi) dyaw -= 2.0f * kPi;
+        while (dyaw < -kPi) dyaw += 2.0f * kPi;
+        m_yaw += dyaw * (1.0f - std::exp(-kTurnRate * deltaSeconds));
+        if (m_yaw > kPi) m_yaw -= 2.0f * kPi;
+        if (m_yaw < -kPi) m_yaw += 2.0f * kPi;
     } else {
         m_pose.speed = 0.0f;
         // 无输入时贴地（防漂浮）

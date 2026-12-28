@@ -91,6 +91,14 @@ void GameSession::Init(const Terrain& terrain) {
         }
     }
 
+    // 第三人称转向：出生即面向岛心（相机 SnapFollowBehind 后落在角色背后 → 开局正对岛与上山方向，
+    // W 直接朝岛内走；旧默认 yaw=0 朝 +Z 南/外海，开局背对岛屿）
+    if (m_world && m_world->IslandLoaded()) {
+        m_player.FaceToward(m_world->Desc().center.x, m_world->Desc().center.z);
+    } else {
+        m_player.FaceToward(0.0f, 0.0f);
+    }
+
     // P0 V-05：--start=boat 真正生效——出生即在船上（Sailing 模式；角色站到船位、不显示）
     if (m_startOnBoat) {
         m_player.TeleportTo(m_boatSpawnX, m_boatSpawnZ, terrain);
@@ -126,6 +134,10 @@ void GameSession::DrainWorldEvents(std::vector<WorldEvent>& out) {
 }
 
 bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
+    // 0) 第三人称：把相机视线水平朝向（Renderer 每帧相机更新后写回 NavState.viewYaw）交给角色控制器，
+    //    WASD 相对相机解释（W 朝屏幕里 / A·D 朝画面左右 / S 朝镜头走回来）
+    m_player.SetViewYaw(m_nav.viewYaw);
+
     // 1) 动作映射（mapOpen / roam 状态在本轮内还是上一帧的值，先翻译再翻状态）
     //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零
     m_actions = m_input.Poll(rawInput, m_mapOpen, m_roam);
@@ -362,6 +374,12 @@ void GameSession::ResetToSavePoint(const Terrain& terrain) {
         }
     }
     m_player.TeleportTo(tx, tz, terrain);
+    // 第三人称转向：重置后同样面向岛心（相机 SnapFollowBehind 则回到角色背后）
+    if (m_world && m_world->IslandLoaded()) {
+        m_player.FaceToward(m_world->Desc().center.x, m_world->Desc().center.z);
+    } else {
+        m_player.FaceToward(0.0f, 0.0f);
+    }
     m_boat.PlaceAt(m_boatSpawnX, m_boatSpawnZ, terrain);
     // 强制归位：模式/过渡/海图/漫游全清（重置场景 = 回到刚开局状态）
     m_mode = GameMode::OnFoot;
