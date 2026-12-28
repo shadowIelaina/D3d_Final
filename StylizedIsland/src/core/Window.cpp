@@ -50,6 +50,19 @@ bool Window::Create(HINSTANCE instance, const wchar_t* title, uint32_t clientWid
     UpdateWindow(m_hwnd);
     SetForegroundWindow(m_hwnd);
     SetFocus(m_hwnd);
+
+    // 原神式自由视角：注册 Raw Input 鼠标（拿未经系统鼠标加速的硬件相对增量；失败则退回 WM_MOUSEMOVE）
+    RAWINPUTDEVICE rid{};
+    rid.usUsagePage = 0x01;   // HID_USAGE_PAGE_GENERIC
+    rid.usUsage = 0x02;       // HID_USAGE_GENERIC_MOUSE
+    rid.dwFlags = 0;          // 仅前台窗口接收
+    rid.hwndTarget = m_hwnd;
+    m_rawMouse = RegisterRawInputDevices(&rid, 1, sizeof(rid)) == TRUE;
+    if (m_rawMouse) {
+        LogInfo("Raw Input 鼠标已启用（原神式鼠标自由视角）");
+    } else {
+        LogWarn("Raw Input 鼠标注册失败（err=%lu），退回 WM_MOUSEMOVE 增量", GetLastError());
+    }
     return true;
 }
 
@@ -91,11 +104,14 @@ bool Window::ConsumeResize(uint32_t& width, uint32_t& height) {
     return true;
 }
 
-void Window::SetMouseCapture(bool enable) {
-    if (enable && !m_captureEnabled) enable = false;   // 闸门关闭（海图打开等）：拒绝捕获，光标保持自由
-    if (m_captured == enable) return;
-    m_captured = enable;
-    if (enable) {
+// 统一计算是否应该捕获光标：闸门开 + 窗口在前台有焦点 +（游玩持续捕获 或 右键拖拽捕获）
+void Window::ApplyMouseCapture() {
+    if (!m_hwnd) return;
+    const bool foreground = m_focused && (GetForegroundWindow() == m_hwnd);
+    const bool want = m_captureEnabled && foreground && (m_activeCapture || m_dragCapture);
+    if (want == m_captured) return;
+    m_captured = want;
+    if (want) {
         ShowCursor(FALSE);
         RECT rc{};
         GetClientRect(m_hwnd, &rc);
@@ -107,10 +123,21 @@ void Window::SetMouseCapture(bool enable) {
     }
 }
 
+void Window::SetMouseCapture(bool enable) {
+    m_dragCapture = enable;
+    ApplyMouseCapture();
+}
+
 void Window::SetCaptureEnabled(bool enable) {
     if (m_captureEnabled == enable) return;
     m_captureEnabled = enable;
-    if (!enable) SetMouseCapture(false);   // 关闭闸门时立即归还光标（例如开图瞬间右键正按着）
+    if (!enable) m_dragCapture = false;   // 关闸门时同时清掉拖拽捕获（开图瞬间右键正按着）
+    ApplyMouseCapture();
+}
+
+void Window::SetActiveCapture(bool enable) {
+    m_activeCapture = enable;
+    ApplyMouseCapture();
 }
 
 LRESULT Window::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -155,11 +182,35 @@ LRESULT Window::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             m_input.OnKeyUp(static_cast<uint32_t>(wparam));
             return 0;
 
-        case WM_KILLFOCUS:
-            // 失焦时清空按键，避免"粘键"
-            for (int vk = 0; vk < Input::kKeyCount; ++vk) m_input.OnKeyUp(vk);
-            SetMouseCapture(false);
+        case WM_SETFOCUS:
+            m_focused = true;
+            ApplyMouseCapture();
             return 0;
+
+        case WM_KILLFOCUS:
+            // 失焦时清空按键，避免"粘键"；同时归还光标（回到前台后主循环/WM_SETFOCUS 会自动重新捕获）
+            m_focused = false;
+            for (int vk = 0; vk < Input::kKeyCount; ++vk) m_input.OnKeyUp(vk);
+            ApplyMouseCapture();
+            return 0;
+
+        case WM_INPUT: {
+            // 原神式自由视角：Raw Input 鼠标相对增量（不受系统鼠标加速/边界影响）
+            if (m_rawMouse) {
+                RAWINPUT raw{};
+                UINT size = sizeof(raw);
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &raw, &size,
+                                    sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
+                    raw.header.dwType == RIM_TYPEMOUSE && m_captured) {
+                    const RAWMOUSE& rm = raw.data.mouse;
+                    if ((rm.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+                        m_input.OnMouseDelta(static_cast<float>(rm.lLastX), static_cast<float>(rm.lLastY));
+                    }
+                }
+                return 0;
+            }
+            break;
+        }
 
         case WM_MOUSEMOVE: {
             const int x = GET_X_LPARAM(lparam);
@@ -169,7 +220,10 @@ LRESULT Window::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 GetClientRect(hwnd, &rc);
                 const int cx = (rc.right - rc.left) / 2;
                 const int cy = (rc.bottom - rc.top) / 2;
-                m_input.OnMouseDelta(static_cast<float>(x - cx), static_cast<float>(y - cy));
+                // Raw Input 已注册时增量由 WM_INPUT 提供；这里只负责把光标拉回窗口中心（防撞屏幕边缘）
+                if (!m_rawMouse) {
+                    m_input.OnMouseDelta(static_cast<float>(x - cx), static_cast<float>(y - cy));
+                }
                 POINT p{cx, cy};
                 ClientToScreen(hwnd, &p);
                 SetCursorPos(p.x, p.y);

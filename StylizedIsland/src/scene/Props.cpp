@@ -368,18 +368,29 @@ bool Props::AppendInteractableMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
-    // ── lantern_glow：石灯点燃后的暖黄发光块（extra.y = 自发光 1.0；初始 scale 0 隐藏） ──
+    // ── lantern_glow：石灯点燃后的暖黄发光罩（extra.y = 自发光 1.0；初始 scale 0 隐藏） ──
+    //   造型按 stone_lantern 模型的灯室（六边形纸窗：半径 0.2、y 1.12..1.46，见 props.siprop）外扩一圈，
+    //   与灯体同坐标同缩放（1.45）：未点火时隐藏，点灯后正好套在灯室纸窗外侧 → 六扇窗整体发亮。
     {
         HeroBuilder b;
-        const XMFLOAT4 glow = {1.0f, 0.82f, 0.42f, 0.0f};
-        b.AddBox(0.0f, 0.0f, 0.0f, 0.13f, 0.15f, 0.13f, glow);
+        const XMFLOAT4 glow = {1.7f, 1.05f, 0.40f, 0.0f};   // HDR 暖橙：叠加自发光后过 bloom 阈值，夜里/树荫下也能看出"亮了"
+        constexpr float kR = 0.218f;          // 比纸窗半径 0.2 略大 1.8 cm，避免与窗面 z-fighting
+        constexpr float kY0 = 1.095f, kY1 = 1.485f;
+        constexpr float kPi = 3.14159265f;
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i);
+            const float a1 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i + 1);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            b.PushQuad(XMFLOAT3(c0 * kR, kY0, s0 * kR), XMFLOAT3(c1 * kR, kY0, s1 * kR),
+                       XMFLOAT3(c1 * kR, kY1, s1 * kR), XMFLOAT3(c0 * kR, kY1, s0 * kR), glow);
+        }
         for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.5f, 1.0f);
 
         MeshData m{};
         m.info.name = "lantern_glow";
         m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
-        m.info.bboxMin = XMFLOAT3(-0.13f, -0.15f, -0.13f);
-        m.info.bboxMax = XMFLOAT3(0.13f, 0.15f, 0.13f);
+        m.info.bboxMin = XMFLOAT3(-kR, kY0, -kR);
+        m.info.bboxMax = XMFLOAT3(kR, kY1, kR);
         m.verts = std::move(b.verts);
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
@@ -453,8 +464,10 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
             const int glow = FindMesh("lantern_glow");
             if (glow >= 0) {
                 PropInstance g{};
-                g.position = XMFLOAT3(d.x, h + 1.12f, d.z);
-                g.scale = 0.0f;   // 未点燃：隐藏；Done 后显形
+                // 与灯体（stone_lantern，scale 1.45）同落点同朝向同缩放：发光罩套在灯室六扇纸窗外侧
+                g.position = XMFLOAT3(d.x, h - 0.08f, d.z);
+                g.yaw = 0.0f;
+                g.scale = 0.0f;   // 未点燃：隐藏；Done 后显形（scale 1.45）
                 g.outline = 0.0f;
                 b.glowMesh = glow;
                 b.glowInst = static_cast<uint32_t>(m_meshes[glow].instances.size());
@@ -520,7 +533,7 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
             if (b.glowMesh >= 0 && b.glowMesh < static_cast<int>(m_meshes.size())) {
                 MeshData& m = m_meshes[static_cast<size_t>(b.glowMesh)];
                 if (b.glowInst < m.instances.size()) {
-                    m.instances[b.glowInst].scale = done ? 1.0f : 0.0f;
+                    m.instances[b.glowInst].scale = done ? 1.45f : 0.0f;   // 与灯体同缩放，盖在灯室纸窗外侧
                     changed |= UploadInstances(static_cast<uint32_t>(b.glowMesh), uploader);
                 }
             }
@@ -641,7 +654,6 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     };
 
     const int iToriiL = FindMesh("torii_large");
-    const int iLantern = FindMesh("stone_lantern");
     const int iBench = FindMesh("bench");
     const int iWell = FindMesh("water_well");
     const int iHokora = FindMesh("hokora");
@@ -712,14 +724,11 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     const float fwdX = std::sin(toriiYaw), fwdZ = std::cos(toriiYaw);   // 鸟居正面方向
     const float rightX = std::cos(toriiYaw), rightZ = -std::sin(toriiYaw);
 
-    // 鸟居旁的石灯（左右各一）+ 引道两侧石墙
+    // 鸟居旁石墙/地藏（P1：装饰石灯已全部移除——场景里只保留唯一可交互的石灯，避免同款外观却按 E 无反应；
+    //   rng.Unit() 仍消耗一次，保持后续道具随机序列与旧版一致）
     if (hasTorii) {
-        if (iLantern >= 0) {
-            placeAt(iLantern, toriiX + rightX * 5.2f + fwdX * 4.2f, toriiZ + rightZ * 5.2f + fwdZ * 4.2f,
-                    toriiYaw, 1.45f, 0.08f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
-            placeAt(iLantern, toriiX - rightX * 5.2f + fwdX * 4.2f, toriiZ - rightZ * 5.2f + fwdZ * 4.2f,
-                    toriiYaw, 1.45f, 0.08f, 1.0f, 0.0f, 0.0f, 0.26f, 0.55f);
-        }
+        (void)rng.Unit();   // 旧：鸟居左石灯 tint
+        (void)rng.Unit();   // 旧：鸟居右石灯 tint
         if (iWall >= 0) {
             placeAt(iWall, toriiX + rightX * 8.2f + fwdX * 4.8f, toriiZ + rightZ * 8.2f + fwdZ * 4.8f,
                     toriiYaw, 1.5f, 0.16f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
@@ -775,10 +784,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
                 const float yaw = std::atan2(wellX - hx, wellZ - hz);  // local +z 朝向水井
                 placeAt(iHokora, hx, hz, yaw, 1.5f, 0.09f, 1.0f, 0.0f, 0.0f, 0.28f, 0.60f);
                 anchors.push_back({hx, hz, 2.0f * kS});
-                if (iLantern >= 0) {
-                    placeAt(iLantern, wellX + std::cos(yaw) * 2.9f * kS, wellZ - std::sin(yaw) * 2.9f * kS, yaw, 1.35f,
-                            0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
-                }
+                if (FindMesh("stone_lantern") >= 0) (void)rng.Unit();   // 旧：井旁石灯 tint（P1 起不再摆装饰石灯）
             }
             if (iFence >= 0) {
                 // 水井后方一小段木栅栏（两段相接）
@@ -827,14 +833,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             benchYaw[benchCount] = yaw;
             ++benchCount;
         }
-        if (benchCount >= 1 && iLantern >= 0) {
-            // 长椅旁一盏石灯（靠内侧）
-            const float lx = benchX[0] - std::sin(benchYaw[0]) * 1.6f * kS + std::cos(benchYaw[0]) * 1.5f * kS;
-            const float lz = benchZ[0] - std::cos(benchYaw[0]) * 1.6f * kS - std::sin(benchYaw[0]) * 1.5f * kS;
-            if (terrain.HeightAt(lx, lz) > 1.5f) {
-                placeAt(iLantern, lx, lz, benchYaw[0], 1.35f, 0.08f, 1.0f, 0.0f, 0.0f, 0.24f, 0.55f);
-            }
-        }
+        // P1：长椅旁不再摆装饰石灯（旧石灯实例与唯一可交互石灯同款外观，玩家会对着装饰灯按 E 却无反应）。
+        // 保留 rng.Unit() 消耗，使后续道具随机序列与旧版一致。
+        if (benchCount >= 1) (void)rng.Unit();
         if (benchCount >= 2 && iJizo >= 0) {
             // 第二张长椅旁的地藏
             const float jx = benchX[1] - std::sin(benchYaw[1]) * 1.4f * kS - std::cos(benchYaw[1]) * 1.5f * kS;

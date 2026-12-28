@@ -1,6 +1,7 @@
 #include "scene/Camera.h"
 
 #include "core/Input.h"
+#include "scene/Terrain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,15 +11,26 @@ using namespace DirectX;
 namespace si {
 namespace {
 constexpr int kVkShift = 0x10;       // VK_SHIFT（不引入 windows.h）
-constexpr float kMinPitch = 0.06f;   // 贴近水平
-constexpr float kMaxPitch = 1.50f;   // 近乎垂直俯视
+constexpr float kMinPitch = 0.06f;   // 漫游 Orbit：贴近水平
+constexpr float kMaxPitch = 1.50f;   // 漫游 Orbit：近乎垂直俯视
 // P0.5：Orbit 现在只在漫游镜头启用——下限放到 3 m（从 Follow 的 6 m 机位进入后一滚轮不会跳到 45 m）
 constexpr float kMinDistance = 3.0f;
 constexpr float kMaxDistance = 1400.0f;
 constexpr float kRoamUpRate = 0.65f; // 漫游 Q/E 升降速度相对水平平移的比例
-constexpr float kFollowReturnDelay = 1.2f;  // 松手 1.2 s 后回正到目标朝向
 constexpr float kFollowMinDistance = 3.0f;
 constexpr float kFollowMaxDistance = 20.0f;
+// ── 原神式自由视角（Follow 相机）──
+// 游玩态光标被窗口持续捕获：鼠标移动直接旋转镜头（无需按右键）；左右 ~0.18°/px、上下 ~0.15°/px。
+// 灵敏度按 800~1600 DPI 鼠标调校（360° ≈ 2000 计数 ≈ 5~6 cm）；想更快/更慢改这两个常量即可。
+constexpr float kFollowYawPerPixel = 0.0032f;
+constexpr float kFollowPitchPerPixel = 0.0026f;
+// 俯仰范围：可以抬头看天空（相机下沉到接近地面/水面，越界由 ClampFollowPitchToGround 抬回），也能俯视
+constexpr float kFollowMinPitch = -0.30f;   // ≈ -17°（向上看）
+constexpr float kFollowMaxPitch = 1.35f;    // ≈ +77°（向下看）
+constexpr float kFollowGroundClearance = 0.35f;
+// 航行时鼠标空闲 2.2 s 后镜头缓慢回到船尾背后（步行完全不回正：原神/旷野之息标准）
+constexpr float kFollowBoatRecenterDelay = 2.2f;
+constexpr float kFollowBoatRecenterRate = 2.5f;
 }  // namespace
 
 void Camera::Reset() {
@@ -36,8 +48,7 @@ void Camera::SnapFollowBehind(float headingYaw, bool boating) {
     m_followYaw = headingYaw + 3.14159265f;   // 相机在目标背后
     m_followPitch = boating ? 0.30f : 0.27f;
     m_followDistance = boating ? 15.0f : 6.0f;
-    m_returnTimer = kFollowReturnDelay;
-    m_wasRMBHeld = false;
+    m_mouseIdle = kFollowBoatRecenterDelay;
     m_dragging = false;
     // 同步到 Orbit 状态字段（EyePosition 读取这些值）
     m_target = m_followTarget;
@@ -59,8 +70,7 @@ void Camera::SetMode(Mode mode) {
         }
         m_followPitch = m_boating ? 0.30f : 0.27f;  // 航行 ≈17° 平视船头航线；步行 ≈15°
         m_followDistance = m_boating ? 15.0f : 6.0f; // 航行拉远看船头；步行贴身
-        m_returnTimer = kFollowReturnDelay;  // 不立即回正
-        m_wasRMBHeld = false;
+        m_mouseIdle = kFollowBoatRecenterDelay;
     }
 }
 
@@ -81,7 +91,6 @@ void Camera::EnterRoamFromFollow(const XMFLOAT3& target, float followYaw, float 
     m_dragging = false;
     m_lastMouseX = 0.0f;
     m_lastMouseY = 0.0f;
-    m_wasRMBHeld = false;
 }
 
 void Camera::ResetRoamHome() {
@@ -97,8 +106,7 @@ void Camera::ExitRoamToFollow() {
     m_mode = Mode::Follow;
     // m_followYaw / m_followPitch / m_followDistance / m_followTarget 在漫游期间未被 UpdateOrbit 改动
     // → 下一帧 UpdateFollow 原位恢复进入前的跟拍机位（玩家位置/朝向未变，不跳镜）
-    m_returnTimer = kFollowReturnDelay;
-    m_wasRMBHeld = false;
+    m_mouseIdle = 0.0f;
     m_dragging = false;
 }
 
@@ -177,39 +185,29 @@ void Camera::UpdateOrbit(const Input& input, float deltaSeconds) {
 }
 
 void Camera::UpdateFollow(const Input& input, float deltaSeconds) {
-    // ── RMB 环绕（增量） ──
-    const bool rmbHeld = input.MouseDown(1);
-    if (rmbHeld) {
-        float dx = std::clamp(input.MouseDeltaX(), -80.0f, 80.0f);
-        float dy = std::clamp(input.MouseDeltaY(), -80.0f, 80.0f);
-        m_followYaw -= dx * 0.0055f;
-        m_followPitch = std::clamp(m_followPitch + dy * 0.0045f, kMinPitch, kMaxPitch);
-        m_returnTimer = 0.0f;  // 按住时不回正
+    // ── 原神式鼠标自由视角：游玩态窗口持续捕获光标，鼠标移动直接转镜头（不需要按住右键）──
+    const float rawDx = input.MouseDeltaX();
+    const float rawDy = input.MouseDeltaY();
+    if (rawDx != 0.0f || rawDy != 0.0f) {
+        // 单帧钳制：防止窗口刚获得焦点 / 高回报率鼠标单帧巨大增量把镜头甩飞
+        const float dx = std::clamp(rawDx, -200.0f, 200.0f);
+        const float dy = std::clamp(rawDy, -200.0f, 200.0f);
+        m_followYaw -= dx * kFollowYawPerPixel;   // 鼠标右移 → 镜头视角右转
+        m_followPitch = std::clamp(m_followPitch + dy * kFollowPitchPerPixel, kFollowMinPitch, kFollowMaxPitch);
+        m_mouseIdle = 0.0f;
     } else {
-        m_returnTimer += deltaSeconds;
+        m_mouseIdle += deltaSeconds;
+    }
 
-        // 风之杖标准：相机刚性跟随目标（船）背后。
-        // EyePosition：eye = target + dist*(cos(pitch)*sin(m_yaw), sin(pitch), cos(pitch)*cos(m_yaw))
-        // 相机要在船尾背后（-forward 方向）→ m_yaw = headingYaw + π。
-        // 注：模型本地船头轴为 +X（实测两次对拍确认，与 ±Z 相差 90°），
-        //     渲染时由 BOAT_MODEL_YAW_OFFSET 校正，headingYaw 始终表示"船头世界朝向"。
+    // 步行：镜头完全交给玩家（不自动回正——否则鼠标转开视角后停步会被强行拉回背后，原神/塞尔达均不回正）。
+    // 航行：鼠标空闲 2.2 s 后缓慢回到船尾背后（船用 A/D 转向时镜头自然跟船，同时随时可被鼠标打断）。
+    if (m_boating && m_mouseIdle >= kFollowBoatRecenterDelay) {
         const float targetYaw = m_headingYaw + 3.14159265f;
         float delta = targetYaw - m_followYaw;
         while (delta > 3.14159265f) delta -= 6.2831853f;
         while (delta < -3.14159265f) delta += 6.2831853f;
-
-        if (m_boating) {
-            m_followYaw += delta * std::min(deltaSeconds * 8.0f, 1.0f);
-        } else {
-            // 第三人称转向修复：步行态只在「没有移动输入」时回正到角色背后（停步 / 站立 / 交互面向后）。
-            // 移动中保持玩家当前视角：输入相对相机 + 相机追着角色朝向转会形成自激绕圈（按 A/D 变转圈）。
-            // 停步后相机再拍到角色背后 → 下一段 W 自然沿新朝向走，符合主流第三人称手感。
-            if (!m_followMoving && m_returnTimer >= kFollowReturnDelay) {
-                m_followYaw += delta * std::min(deltaSeconds * 4.0f, 1.0f);
-            }
-        }
+        m_followYaw += delta * std::min(deltaSeconds * kFollowBoatRecenterRate, 1.0f);
     }
-    m_wasRMBHeld = rmbHeld;
 
     // ── 滚轮推拉 ──
     const float wheel = input.Wheel();
@@ -218,17 +216,32 @@ void Camera::UpdateFollow(const Input& input, float deltaSeconds) {
                                       kFollowMinDistance, kFollowMaxDistance);
     }
 
-    // ── 航行/步行切换时平滑过渡到预设距离与俯视角 ──
-    const float desiredPitch = m_boating ? 0.30f : 0.27f;  // 航行 ≈17°；步行 ≈15°
-    const float desiredDist  = m_boating ? 15.0f : 6.0f;
-    m_followPitch += (desiredPitch - m_followPitch) * std::min(deltaSeconds * 3.0f, 1.0f);
-    m_followDistance += (desiredDist - m_followDistance) * std::min(deltaSeconds * 3.0f, 1.0f);
+    // 俯仰不再每帧回拉到默认值（旧逻辑会把鼠标俯仰/滚轮缩放慢慢拉回去）；模式切换时由
+    // SetFollowBoating / SetMode / SnapFollowBehind 直接设好默认俯仰与距离。
+    ClampFollowPitchToGround();
 
     // ── 把 follow 状态同步到 Orbit 状态（EyePosition 用 m_yaw/m_pitch/m_distance/m_target） ──
     m_target = m_followTarget;
     m_yaw = m_followYaw;
     m_pitch = m_followPitch;
     m_distance = m_followDistance;
+}
+
+// 向上看（pitch < 0）时相机吊臂会下沉；若眼位低于「地形/水面 + 净空」，逐步抬回俯仰。
+// 这是 Genshin 相机碰撞的简化版：只处理竖直方向穿地/入水，不做横向遮挡射线。
+void Camera::ClampFollowPitchToGround() {
+    m_followPitch = std::clamp(m_followPitch, kFollowMinPitch, kFollowMaxPitch);
+    if (!m_terrain) return;
+    for (int i = 0; i < 10; ++i) {
+        const float cp = std::cos(m_followPitch);
+        const float sp = std::sin(m_followPitch);
+        const float ex = m_followTarget.x + m_followDistance * cp * std::sin(m_followYaw);
+        const float ey = m_followTarget.y + m_followDistance * sp;
+        const float ez = m_followTarget.z + m_followDistance * cp * std::cos(m_followYaw);
+        const float floorY = std::max(m_terrain->HeightAt(ex, ez), 0.0f) + kFollowGroundClearance;
+        if (ey >= floorY) break;
+        m_followPitch = std::min(m_followPitch + 0.05f, kFollowMaxPitch);
+    }
 }
 
 XMMATRIX Camera::View() const {

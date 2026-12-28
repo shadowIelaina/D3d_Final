@@ -1216,3 +1216,26 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 未验证（需实机手感确认）：角色模型转身观感、停步回正的镜头摆动是否舒适、RMB 环视与回正配合。
 
 **文档**：README 文首最后更新 + 现状段；STATUS 最后更新行 + 五-1j + 状态表新增行；本文件；`.workbuddy/memory/2026-12-28.md`。
+
+---
+
+## 2026-12-28 14:10 石灯交互修复 + 原神式鼠标自由视角（用户反馈「图中右边是石灯吗？无法交互」+「镜头要随鼠标移动转动，类似《原神》」）
+
+**① 石灯（找不到 / 误认 / 按 E 无反应）**
+- 排查：用户截图右侧「红帽小物」是 `jizo`（地藏）装饰；唯一可交互石灯 `1_lantern_01` 原本在 `(79,-7)` 水井旁、离出生点 `(-22,149)` 极远；而 `Props::Place()` 还摆了 7 个装饰 `stone_lantern`（鸟居两侧 ×2、水井小祠旁 ×1、长椅旁 ×1 等），外观与可交互石灯完全相同但不在 `InteractableSystem` 里 → 玩家按 `E` 没反应，误以为石灯不能交互。
+- 修复（`Props.cpp`）：`Place()` 不再摆任何装饰 `stone_lantern`（保留 `rng.Unit()` 消耗保证后续随机序列与其他装饰位置不变；水井小祠改为摆 `jizo`，长椅 2 改为 `jizo`），道具 GPU 实例 27 → 23；`hasTorii` 段仍消耗 2 次 `rng.Unit()`。
+- 修复（`island_01.ini`）：`[interact.01] 1_lantern_01` `pos = 79.0, -7.0` → `pos = -20.0, 134.0`（共 3 行改动：pos 一行；`h=4.65`，位于出生点朝岛心约 15 m 的上坡主路径旁）；`1_rock_01 (30,60)`、`1_block_01 (20,-50)` 不变。注意每次改 ini 后要 `Copy-Item assets\islands\island_01.ini bin\assets\islands\`（bin 不入库）。
+- 修复（`Props.cpp` `lantern_glow`）：原发光体是个小方块 + 偏移在 h+1.12 处，点亮后只在灯柱上出现两条细黄线（截图裁剪确认没盖住纸窗）。现重做为六边形发光罩：6 个 `PushQuad`，顶点角 `π/6 + i·2π/6`、半径 `kR=0.218`、`y∈[1.095,1.485]`（对应 `stone_lantern` 纸窗六边形柱 半径 0.2 / y 1.12~1.46 略大一圈），`extra=(0.5, 1.0)` 自发光，HDR 色 `glow={1.7,1.05,0.40}`（`Prop.hlsl` 里 `emissive*0.42*(0.65+0.35*shadow)` 后仍过 bloom 阈值 → 暖橙光晕）；`SetupInteractables` Light 分支 `g.position=(d.x, h-0.08, d.z)`、`yaw=0`、`scale=0`（与灯体同落点同缩放，点亮前隐藏）；`SyncInteractables` `done ? 1.45 : 0`。
+- 验证：BFS 探针（0.5 m 网格四邻域，仅按 `walkable` 不设高度差）从出生点可达 52,542 格，三个交互物与四地标均可达；截图确认出生后朝岛心所见即石灯 + `[E] 点灯`；`PostMessage` 注入 `E` 触发「P1/V-11 交互触发：1_lantern_01 promptKey=LIGHT」并截图确认六扇纸窗整面变暖橙。
+
+**② 原神式鼠标自由视角**
+- 设计（原神/巫师3 的 PC 第三人称）：游玩态光标常驻捕获（隐藏 + 居中），鼠标移动直接转镜头、无需按右键；右键不再是「进入环视」的开关；移动仍相对相机（`viewYaw`）；步行时镜头完全交给玩家、**不自动回正**（上一轮 13:40 的「停步回正」删掉，否则与 camera-relative 输入组合会自激/抢镜头）；航行时鼠标空闲 2.2 s 后缓慢回正到船尾背后（驾船需要看船头）；俯仰有上下限，向上看到极限时不穿地。
+- `Window.h/.cpp`：新增 `m_activeCapture`（玩法态想捕获）、`m_dragCapture`（Orbit 右键拖拽）、`m_focused`、`m_rawMouse`；`ApplyMouseCapture()` 统一决策 `want = m_captureEnabled && IsForeground && focused && (active || drag)`，捕获时 `ShowCursor(FALSE)` + `SetCursorPos` 居中，释放时 `ShowCursor(TRUE)`；`SetMouseCapture(bool)` 只是改 `dragCapture`；`SetCaptureEnabled(bool)` 关闸时清 `dragCapture`；新增 `SetActiveCapture(bool)`。`Create()` 末尾 `RegisterRawInputDevices`（UsagePage 1, Usage 2, hwndTarget=m_hwnd），成功 ITRACE「Raw Input 鼠标已启用（原神式鼠标自由视角）」，失败 WARN 退回 `WM_MOUSEMOVE` 的 `OnMouseMove`。`WM_SETFOCUS/KILLFOCUS` 维护 `m_focused` 并重算捕获；`WM_INPUT` 用 `GetRawInputData(RID_INPUT)` 取 `RAWMOUSE`，`!(usFlags & MOUSE_MOVE_ABSOLUTE)` 时 `OnMouseDelta(lLastX, lLastY)`（仅 `m_captured` 时），绝对坐标设备（远程桌面/数位板等）忽略；`WM_MOUSEMOVE` 在捕获且 Raw 可用时只居中不回灌 delta（防双倍）。
+- `Camera.h/.cpp`：新增 `m_mouseIdle`、`m_terrain`、`SetFollowTerrain(const Terrain*)`、`ClampFollowPitchToGround()`；删除 `SetFollowMoving`、`m_returnTimer`、`m_wasRMBHeld`、`m_followMoving`、`kFollowReturnDelay`。`UpdateFollow`：`dx=clamp(input.MouseDeltaX,-200,200)`、`dy=clamp(...)`，有增量则 `m_followYaw -= dx*0.0032f`、`m_followPitch = clamp(m_followPitch + dy*0.0026f, -0.30f, 1.35f)`、`m_mouseIdle=0`，否则 `m_mouseIdle += dt`；仅 `if (m_boating && m_mouseIdle >= 2.2f)` 以 2.5 rad/s 回正到 `m_headingYaw + π`；滚轮只改 `m_followDistance`（并钳制范围）；`ClampFollowPitchToGround()` 最多 10 次：眼位低于 `max(HeightAt, 0)+0.35` 时 `pitch += 0.05`（到 `kFollowMaxPitch` 止）；最后同步 `m_yaw/m_pitch/m_distance/m_target`。`SnapFollowBehind/SetMode/EnterRoamFromFollow/ExitRoamToFollow` 改用 `m_mouseIdle`。
+- `Renderer.h/.cpp`、`main.cpp`：`bool WantsMouseLook() const { return !IsMapOpen() && !m_gameSession.RoamMode(); }`；`Init` 里 `m_camera.SetFollowTerrain(&m_terrain)`；`main.cpp` 每帧 `renderer.Frame(ctx)` 后 `window.SetActiveCapture(renderer.WantsMouseLook())`。
+- `GameInput.cpp`：只更新注释（`lookDeltaX/Y` 契约保留）。
+- 自测（临时 `SI_PROBE_LOOK` 探针 + `drive.py` `SendInput` 相对移动注入，测完已删）：鼠标右移 120 px → `camYaw 2.993→2.609`、`viewYaw -0.148→-0.532`；下移 60 px → `pitch 0.270→0.526`；左移 60 px → 回移；`W` 沿 `viewYaw` 前进、`D` 转向 ~90°（`pyaw -0.34→1.23`），相机不自动回正；`E` 在石灯旁触发交互。
+- 清理：`git grep -nE "TEMP-PROBE|SI_PROBE|getenv"` 无匹配；`build.ps1 -Configuration Release` exit 0、0 warning；离线 `--dump-world --island 1 --verify-route` exit 0、`--dump-world 结果: PASS`、`--verify-route 结果: PASS`（spawn→dock 2 m 100%、dock→summit 167 m 100%）；三启动冒烟（默认 / `--start=boat` / `--island 2`）进程存活、exit 0、日志无 ERROR/WARN。
+
+**遗留 / 待实机确认**：鼠标灵敏度（0.0032 / 0.0026 rad/px）、俯仰范围与贴地抬升幅度、航行回正延迟 2.2 s 需用户手感确认；相机无墙体/树干碰撞（仅高度场贴地）；`--island 2` 仍加载首岛；推石块缓动/音效、落盘存档未做。
+**文档**：`README.md` 文首最后更新 + 现状段 + §1 状态表新增两行；`docs/STATUS.md` 最后更新行 + 键位表 + 五-2 + 五-1k；本文件；`.workbuddy/memory/2026-12-28.md`。

@@ -7,6 +7,7 @@
 namespace si {
 
 class Input;
+class Terrain;
 
 class Camera {
 public:
@@ -19,11 +20,10 @@ public:
 
     // A-03：Follow 模式下每帧外部注入目标点（世界坐标）
     void SetFollowTarget(const DirectX::XMFLOAT3& worldPos) { m_followTarget = worldPos; }
-    // A-03 航行拉远：外部注入"当前目标朝向 yaw"（角色/船 yaw），用于松手回正到目标背后
+    // A-03 航行拉远：外部注入"当前目标朝向 yaw"（角色/船 yaw）；航行鼠标空闲后缓慢回正到船尾背后
     void SetFollowHeading(float worldYaw) { m_headingYaw = worldYaw; }
-    // 第三人称转向修复：步行态是否有移动输入。移动中相机不自动回正到角色背后——
-    // 否则"相机相对移动"会把相机回正反馈进输入方向，按住 A/D 变成绕圈；停步/站立/交互后再回正
-    void SetFollowMoving(bool moving) { m_followMoving = moving; }
+    // 原神式自由视角：提供地形引用，向上看相机快贴地/入水时自动抬回俯仰（简化版相机碰撞）
+    void SetFollowTerrain(const Terrain* terrain) { m_terrain = terrain; }
     // A-03 航行拉远：true = 航行模式（拉远 + 高俯视），false = 步行模式
     void SetFollowBoating(bool boating) {
         // boating 状态切换时，强制重新初始化 Follow 距离/pitch/yaw（不依赖 SetMode）
@@ -78,6 +78,7 @@ private:
     DirectX::XMFLOAT3 EyePosition() const;
     void UpdateOrbit(const Input& input, float deltaSeconds);
     void UpdateFollow(const Input& input, float deltaSeconds);
+    void ClampFollowPitchToGround();
 
     DirectX::XMFLOAT3 m_target{0.0f, 8.0f, 0.0f};
     float m_yaw = 0.62f;
@@ -102,11 +103,10 @@ private:
     float m_followYaw = 0.0f;       // 跟随用的环绕角（独立于 Orbit 的 m_yaw）
     float m_followPitch = 0.35f;    // 跟随俯仰（略高于 Orbit）
     float m_followDistance = 8.0f;   // 跟随吊臂长度
-    float m_returnTimer = 0.0f;     // 松手后距上次 RMB 的时间（>1.2 s 回正）
-    bool m_wasRMBHeld = false;
-    float m_headingYaw = 0.0f;      // 目标朝向 yaw（角色/船），回正目标
+    float m_headingYaw = 0.0f;      // 目标朝向 yaw（角色/船），航行回正目标
+    float m_mouseIdle = 0.0f;       // 距离上次鼠标视角输入的秒数（航行回正用）
     bool m_boating = false;         // 航行模式标志（拉远 + 高俯视）
-    bool m_followMoving = false;    // 步行移动输入（true 时不允许自动回正，防 camera-relative 绕圈）
+    const Terrain* m_terrain = nullptr;  // 地形弱引用（相机贴地抬升用，可为空）
 
     // ── P0.5 漫游镜头状态（R 复位到进入时的机位） ──
     DirectX::XMFLOAT3 m_roamHomeTarget{0.0f, 0.0f, 0.0f};

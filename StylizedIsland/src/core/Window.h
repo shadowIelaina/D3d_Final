@@ -27,17 +27,21 @@ public:
     Input& GetInput() { return m_input; }
     void RequestQuit() { m_quit = true; }
 
-    // 鼠标捕获（M1 起自由飞行相机使用；右键按下捕获，松开释放）
+    // 鼠标捕获（漫游 Orbit 用：右键按下临时捕获，松开释放）
     void SetMouseCapture(bool enable);
     bool MouseCaptured() const { return m_captured; }
-    // 捕获闸门（路线 C 海图用）：关闭后右键不再触发捕获、光标不再被居中隐藏，并立即释放已持有的捕获；
-    // 重新打开后恢复原行为。主循环按 Renderer::WantsFreeCursor() 每帧同步。
+    // 捕获闸门（路线 C 海图用）：关闭后任何来源都不再捕获、光标立即归还；重新打开后恢复。
+    // 主循环按 Renderer::WantsFreeCursor() 每帧同步。
     void SetCaptureEnabled(bool enable);
+    // 原神式自由视角：游玩态持续捕获（隐藏光标 + Raw Input 相对增量），每帧由主循环按
+    // Renderer::WantsMouseLook() 同步；海图/漫游/失焦时自动释放（失焦恢复后自动重新捕获）。
+    void SetActiveCapture(bool enable);
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
     void UpdateClientSize();
+    void ApplyMouseCapture();
 
     HWND m_hwnd = nullptr;
     Input m_input;
@@ -47,7 +51,11 @@ private:
     bool m_quit = false;
     bool m_resized = false;
     bool m_captured = false;
-    bool m_captureEnabled = true;
+    bool m_captureEnabled = true;   // 闸门（海图打开时 false）
+    bool m_activeCapture = false;   // 游玩态持续捕获（原神式鼠标自由视角）
+    bool m_dragCapture = false;     // 右键/拖拽临时捕获（ roam Orbit 用）
+    bool m_focused = false;         // 窗口有键盘焦点且在前台（失焦时强制释放捕获）
+    bool m_rawMouse = false;        // Raw Input 鼠标已注册（失败则退回 WM_MOUSEMOVE 增量）
 };
 
 }  // namespace si

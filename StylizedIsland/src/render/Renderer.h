@@ -122,6 +122,9 @@ public:
     // 真实模式与假数据模式同源（实时读 GameSession::MapOpen() / demo 的 nav.mapOpen）
     bool IsMapOpen() const { return m_demoUi ? m_navState.mapOpen : m_gameSession.MapOpen(); }
     bool WantsFreeCursor() const { return IsMapOpen(); }
+    // 原神式鼠标自由视角：游玩态（非海图 / 非漫游）持续捕获并隐藏光标，鼠标移动直接转镜头；
+    // 海图打开（点图钉/拖图）与 Tab 漫游（拖拽 Orbit）需要自由光标 → 释放。主循环每帧同步到 Window。
+    bool WantsMouseLook() const { return !IsMapOpen() && !m_gameSession.RoamMode(); }
 
     uint32_t FrameIndex() const { return m_frameCounter % kFrameCount; }
     const std::wstring& AdapterName() const { return m_device.AdapterName(); }

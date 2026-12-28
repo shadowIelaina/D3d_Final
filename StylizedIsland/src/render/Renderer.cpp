@@ -104,6 +104,7 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     }
 
     m_camera.Reset();
+    m_camera.SetFollowTerrain(&m_terrain);   // 原神式自由视角：向上看时相机贴地/入水抬升用
     RecomputeSun();
 
     // 路线 C：导航叠层状态归零（地图关闭、无图钉、罗盘隐藏；--demo-ui 时由假数据源逐帧填充）
@@ -459,9 +460,6 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_camera.SetFollowTarget(XMFLOAT3(pp.x, pp.y + 1.6f, pp.z));
         m_camera.SetFollowBoating(false);
         m_camera.SetFollowHeading(pp.yaw);
-        // 第三人称转向修复：移动中不自动回正（防 camera-relative 绕圈），停步后再回正到角色背后
-        const GameActions& act = m_gameSession.Actions();
-        m_camera.SetFollowMoving(act.moveX != 0.0f || act.moveZ != 0.0f);
     }
 
     // A-07：传送边沿（下船/R 重置场景）→ 作废 TAA 历史；仅 R（场景重置）才把视角重置为上方俯瞰

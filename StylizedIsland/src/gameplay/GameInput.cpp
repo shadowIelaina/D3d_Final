@@ -26,7 +26,7 @@ GameActions GameInput::Poll(const Input& raw, bool mapOpen, bool roam) const {
         a.moveX = strafe;
         a.moveZ = fwd;
 
-        // 视角增量：RMB 按住时吃鼠标 delta
+        // 视角增量字段保留契约；实际镜头由 Camera::UpdateFollow 直接读 Input 鼠标增量（原神式自由视角，无需按住右键）
         if (raw.MouseDown(1)) {
             a.lookDeltaX = raw.MouseDeltaX();
             a.lookDeltaY = raw.MouseDeltaY();

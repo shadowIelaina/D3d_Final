@@ -201,6 +201,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 renderer.Frame(ctx);
                 // 路线 C：开图期间关闭相机右键捕获，保证海图内右键删钉/左键点击拿到的是真实光标坐标
                 window.SetCaptureEnabled(!renderer.WantsFreeCursor());
+                // 原神式自由视角：游玩态持续捕获光标（鼠标移动直接转镜头）；海图/漫游自动释放光标
+                window.SetActiveCapture(renderer.WantsMouseLook());
             } catch (const si::DeviceLostError& e) {
                 si::LogWarn("设备丢失: %s，尝试恢复", e.what());
                 renderer.HandleDeviceLost();
