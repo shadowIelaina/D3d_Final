@@ -25,6 +25,20 @@ struct LandmarkDesc {
     float radius = 3.0f; // 交互/显形半径（米）
 };
 
+// B-09：收集物（走到半径内自动拾取；ini [collect.01] … [collect.08]）
+struct CollectibleDesc {
+    std::string id;       // 形如 "1_collect_01"，日志/存档用
+    std::string name;     // 显示名（可空，空 = 用 id）
+    IslandPoint pos;      // 世界坐标（XZ 平面，米，须在可走陆地上）
+    float radius = 1.6f;  // 拾取半径（米，[collect.xx] radius 可覆盖）
+};
+
+// B-13：LandmarkDesc.kind → LandmarkPin.kind 的编码。0~7 与 C 侧标签表
+// `src/ui/NavOverlay.cpp` 的 kLandmarkTags 顺序一一对应（山顶/码头/石灯/木桥/泉水/瞭望台/洞穴/神社）；
+// 未知或空 kind 返回 kLandmarkKindUnknown，C 侧（kind >= 8）回退 UiText::TagMark「地标」。
+inline constexpr uint8_t kLandmarkKindUnknown = 8;
+uint8_t LandmarkKindToPinKind(const std::string& kind);
+
 struct IslandDesc {
     uint32_t id = 0;
     std::string name;
@@ -36,8 +50,11 @@ struct IslandDesc {
     IslandPoint dock;                // 码头（下船点）
     IslandPoint spawn;               // 出生点
     IslandPoint summit;              // 山顶（登顶判定中心）
+    float summitRadius = 10.0f;      // B-11 登顶判定半径（米，[route] summit_radius）
+    std::vector<std::string> summitRequires;   // B-11 登顶前必须完成的交互物 id（[route] summit_requires，逗号分隔）
     std::vector<LandmarkDesc> landmarks;
     std::vector<InteractableDesc> interactables;   // B-06 交互物列表
+    std::vector<CollectibleDesc> collectibles;     // B-09 收集物列表（每岛 8 个）
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);

@@ -3,6 +3,8 @@
 // 采样主深度（t3）与 Ramp LUT（t1）完成遮挡剔除 / 水深分层色 / 白沫 / 菲涅尔 / 焦散混合。
 // A-06：新增 b1 常量 WakeConstants —— 船尾航迹 24 点环形缓冲（0.12 s 采样、寿命 2.5 s），
 //       三帧环形 upload 缓冲避免帧内读写冲突；不动 PerFrameConstants。
+// V-25：水面接收阴影 —— 根签名补 s1 比较采样器（与地形/植被/道具同一套 V-20 软阴影 + V-21 级联混合），
+//       阴影图沿用 SRV 表里的 t2（与地形共用），阴影相关常量仍走 b0 PerFrameConstants，不新增字段。
 #include "core/D3D12Common.h"
 #include "core/DescriptorHeap.h"
 #include "render/FrameConstants.h"

@@ -438,6 +438,7 @@ bool Props::UpdateBoatInstance(float x, float y, float z, float yaw, float bob, 
 // ── P1 V-08：交互物实体化（Setup 在 Place 之后 / CreateGpu 之前；Sync 每帧按状态刷新实例） ──
 void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain) {
     m_interactBindings.clear();
+    m_pendingBreaks.clear();
     const InteractableSystem& sys = world.Interactables();
     for (size_t i = 0; i < sys.Count(); ++i) {
         const uint16_t idx = static_cast<uint16_t>(i);
@@ -502,6 +503,8 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
                 AddInstance(static_cast<uint32_t>(body), inst);
                 m_meshes[body].info.outlineUsed = true;
             }
+            b.lastPushX = d.x;   // B-10：实例就摆在起点，记录初始落点
+            b.lastPushZ = d.z;
         }
         m_interactBindings.push_back(b);
         LogInfo("交互物实体 %s [%u] @(%.1f, %.1f) h=%.2f mesh=%d", d.id.c_str(), b.kind, d.x, d.z, h, b.bodyMesh);
@@ -525,7 +528,9 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
     for (InteractBinding& b : m_interactBindings) {
         if (b.sysIndex >= sys.Count()) continue;
         const InteractState st = sys.State(b.sysIndex);
-        if (static_cast<int>(st) == b.lastState) continue;
+        const bool stateChanged = (static_cast<int>(st) != b.lastState);
+        // B-10：石块在 Available 状态下也会一档一档移动，位置变化同样要同步
+        if (!stateChanged && b.kind != static_cast<uint8_t>(InteractKind::Push)) continue;
         b.lastState = static_cast<int>(st);
         const bool done = (st == InteractState::Done);
 
@@ -541,6 +546,12 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
             if (b.bodyMesh >= 0 && b.bodyMesh < static_cast<int>(m_meshes.size())) {
                 MeshData& m = m_meshes[static_cast<size_t>(b.bodyMesh)];
                 if (b.bodyInst < m.instances.size()) {
+                    if (done && stateChanged) {
+                        // P1 V-08 收尾：击碎瞬间记下岩体中心（rock_block 高 1.16 × scale 1.5 ≈ 1.74 m），
+                        // 交给 Renderer 播碎石粒子；隐藏逻辑保持原样
+                        const XMFLOAT3 p = m.instances[b.bodyInst].position;
+                        m_pendingBreaks.push_back(BreakBurst{p.x, p.y + 0.75f, p.z});
+                    }
                     m.instances[b.bodyInst].scale = done ? 0.0f : 1.5f;   // 击碎 → 隐藏
                     changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
                 }
@@ -551,6 +562,9 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
                 if (b.bodyInst < m.instances.size()) {
                     float wx = 0.0f, wz = 0.0f;
                     world.InteractableWorldPos(b.sysIndex, wx, wz);
+                    if (std::fabs(wx - b.lastPushX) < 1e-3f && std::fabs(wz - b.lastPushZ) < 1e-3f) continue;
+                    b.lastPushX = wx;
+                    b.lastPushZ = wz;
                     m.instances[b.bodyInst].position = XMFLOAT3(wx, terrain.HeightAt(wx, wz) - 0.08f, wz);
                     changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
                 }

@@ -5,17 +5,30 @@
 
 #include <windows.h>
 
+#include <cmath>
 #include <cwchar>
 #include <string>
 
 #include "core/Log.h"
 #include "core/Timer.h"
 #include "core/Window.h"
+#include "gameplay/GameFlow.h"
 #include "render/Renderer.h"
 #include "scene/Terrain.h"
 #include "world/WorldRuntime.h"
 
 namespace {
+
+// 启动参数里的 --island N（缺省 1）：--dump-world / --flow-sim 的离线分支共用
+uint32_t ParseIslandArg() {
+    uint32_t islandId = 1;
+    const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--island");
+    if (p != nullptr) {
+        islandId = static_cast<uint32_t>(std::wcstoul(p + 8, nullptr, 10));
+        if (islandId == 0) islandId = 1;
+    }
+    return islandId;
+}
 
 // 解析 M8+ 启动开关（A-01）：--demo-nav / --demo-ui / --island=N / --style=N / --start=boat
 // 未带这些参数时全部走默认值，画面与 M7 一致。
@@ -41,6 +54,18 @@ si::GameLaunchConfig ParseLaunchConfig() {
     if (island >= 1) cfg.island = island;
     const int style = parseIntAfter(L"--style=");
     if (style >= 0) cfg.style = style;
+
+    // V-27：离线性能回归 / 截帧（默认全关）
+    if (has(L"--bench")) cfg.bench = true;
+    if (has(L"--bench-sweep")) cfg.benchSweep = true;
+    const int benchView = parseIntAfter(L"--bench-view=");
+    if (benchView >= 0) cfg.benchView = benchView;
+    const int benchFrames = parseIntAfter(L"--bench-frames=");
+    if (benchFrames > 0) cfg.benchFrames = benchFrames;
+    const int benchWarmup = parseIntAfter(L"--bench-warmup=");
+    if (benchWarmup >= 0) cfg.benchWarmup = benchWarmup;
+    const int benchVsync = parseIntAfter(L"--bench-vsync=");
+    if (benchVsync >= 0) cfg.benchVsync = benchVsync;
     return cfg;
 }
 
@@ -76,14 +101,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // CP0（路线 B / B-01/B-02）：--dump-world 只做世界数据与海图自检，不建窗口、不建 GPU
     if (std::wcsstr(GetCommandLineW(), L"--dump-world") != nullptr) {
         // B-07：解析 --island N（默认 1），多岛原型验证
-        uint32_t islandId = 1;
-        {
-            const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--island");
-            if (p != nullptr) {
-                islandId = (uint32_t)std::wcstoul(p + 8, nullptr, 10);
-                if (islandId == 0) islandId = 1;
-            }
-        }
+        const uint32_t islandId = ParseIslandArg();
 
         si::WorldRuntime world;
         // 先加载岛 ini 拿 seed，再用该 seed 建 CPU 地形（多岛不同 seed → 不同地形）
@@ -102,10 +120,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 const si::SurfaceInfo s = world.QuerySurface(sx, sz);
                 si::LogInfo("B-05 沙滩 spawn 候选: (%.1f, %.1f)  height=%.2f  depth=%.2f（对照 ini spawn (%.1f, %.1f)）",
                             sx, sz, s.height, s.depth, world.Desc().spawn.x, world.Desc().spawn.z);
-                // 校验 ini spawn 是否已被沙滩候选更新
+                // 校验 ini spawn 是否已被沙滩候选更新（P2 V-19 起 spawn 允许为了取景后撤，仅提示差值）
                 const auto& d = world.Desc();
-                const bool matchesIni = (std::fabs(d.spawn.x - sx) < 1.0f && std::fabs(d.spawn.z - sz) < 1.0f);
-                si::LogInfo("B-05 ini spawn %s沙滩候选（差 < 1m）", matchesIni ? "已对齐" : "未对齐，需要手改 island_XX.ini");
+                const float spawnGap = std::hypot(d.spawn.x - sx, d.spawn.z - sz);
+                si::LogInfo("B-05 ini spawn (%.1f, %.1f) 与沙滩候选相差 %.1f m（ini 为准；取景需要时可后撤出生点）",
+                            d.spawn.x, d.spawn.z, spawnGap);
             } else {
                 si::LogWarn("B-05 未找到 dock 附近的干燥沙滩 spawn");
             }
@@ -124,6 +143,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         }
         const int code = (ok && routeOk) ? 0 : 1;
         si::LogInfo("--dump-world 结束，code=%d", code);
+        si::LogShutdown();
+        return code;
+    }
+
+    // P2 V-12：--flow-sim 只跑 GameFlow 七阶段离线全链（无窗口、无 GPU；与 --dump-world 同一条数据加载路径）
+    if (std::wcsstr(GetCommandLineW(), L"--flow-sim") != nullptr) {
+        const uint32_t islandId = ParseIslandArg();
+        si::WorldRuntime world;
+        const bool loadedIni = world.LoadIsland(islandId);
+        const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
+        si::Terrain terrain;
+        terrain.Generate(seed);
+        const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
+        if (!ok) {
+            si::LogError("--flow-sim 失败：岛 %u 加载/建岛失败", islandId);
+            si::LogShutdown();
+            return 1;
+        }
+        const bool flowOk = si::RunFlowSim(world);
+        const int code = flowOk ? 0 : 1;
+        si::LogInfo("--flow-sim 结束（岛 %u），code=%d", islandId, code);
         si::LogShutdown();
         return code;
     }
@@ -199,6 +239,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 ctx.deltaSeconds = static_cast<float>(timer.DeltaSeconds());
                 ctx.input = &input;
                 renderer.Frame(ctx);
+                // V-27：bench（--bench / --bench-sweep）跑完所有组合后自动退出
+                if (renderer.BenchFinished()) break;
                 // 路线 C：开图期间关闭相机右键捕获，保证海图内右键删钉/左键点击拿到的是真实光标坐标
                 window.SetCaptureEnabled(!renderer.WantsFreeCursor());
                 // 原神式自由视角：游玩态持续捕获光标（鼠标移动直接转镜头）；海图/漫游自动释放光标

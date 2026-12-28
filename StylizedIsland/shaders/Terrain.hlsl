@@ -123,7 +123,7 @@ float4 PSMain(PSInput input) : SV_Target {
         }
     }
 
-    float shadow = SampleShadow(input.worldPos, N);
+    float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     // 沙滩朝相机的缓坡在逆光时半兰伯特偏低，会整片掉进暗阶被冷色环境光拉成灰泥；
     // 用 celBias 把沙地的色阶抬回中间档（只在有沙权重的地方生效，岩石/草不受影响）
     const float celBias = splat.g * 0.22f;

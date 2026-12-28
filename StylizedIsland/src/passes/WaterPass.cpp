@@ -15,6 +15,10 @@ void WaterPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORM
     builder.AddSrvTable(0, 4, D3D12_SHADER_VISIBILITY_PIXEL);  // t0 splat / t1 ramp / t2 shadow / t3 depth
     builder.AddStaticSampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
                              D3D12_SHADER_VISIBILITY_PIXEL);
+    // V-25：水面接收阴影 —— 与地形/植被/道具同一套比较采样器（t2 阴影数组 / s1）
+    builder.AddStaticSampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+                             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_SHADER_VISIBILITY_PIXEL, 0,
+                             D3D12_COMPARISON_FUNC_LESS_EQUAL);
     builder.AddStaticSampler(3, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
                              D3D12_SHADER_VISIBILITY_PIXEL);
     m_rootSignature = builder.Build(device, L"WaterRootSignature",
@@ -69,7 +73,7 @@ void WaterPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORM
         m_wakeFrameCounter = 0;
     }
 
-    LogInfo("水面 Pass 就绪（深度分层色 + 白沫 + 双层法线 + 菲涅尔 + 高光 + 航迹 b1）");
+    LogInfo("水面 Pass 就绪（深度分层色 + 白沫 + 双层法线 + 菲涅尔 + 高光 + 航迹 b1 + V-25 阴影）");
 }
 
 void WaterPass::Destroy() {

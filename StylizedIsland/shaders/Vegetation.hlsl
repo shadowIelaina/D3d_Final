@@ -109,7 +109,7 @@ float4 PSMain(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target {
         albedo *= lerp(0.88f, 1.06f, saturate(N.y));
     }
 
-    const float shadow = SampleShadow(input.worldPos, N);
+    const float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     const float roughness = isRock ? 0.55f : (isGrass ? 0.92f : 0.80f);
     float3 color = StylizedShade(albedo, N, V, shadow, roughness, 0.50f, gRamp, gPointClamp);
 

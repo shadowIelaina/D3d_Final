@@ -32,6 +32,21 @@ class Uploader;
 struct UploadArena;
 class Input;
 
+// P2 V-14/V-15：流程演出叠层数据（由 Renderer 按流程状态填，本层不认识 gameplay，只负责排版）
+//   · 开场：introActive + 淡入黑场 + 进度（字幕淡入）；期间隐藏罗盘 / 提示 / 横幅 / 海图
+//   · 登顶结算：resultActive 时画金色横幅「第一关通关」+ 结算面板（用时 / 收集 x/8 / 石灯）
+struct FlowUi {
+    bool introActive = false;
+    float introProgress = 0.0f;      // 0→1（开场运镜进度；字幕淡入用）
+    float introFade = 0.0f;          // 全屏黑场 alpha（1 = 全黑，开场淡入用）
+    bool resultActive = false;
+    float resultAlpha = 0.0f;        // 金色横幅 / 结算面板的淡入
+    float elapsedSeconds = 0.0f;     // 通关用时（GameFlow::Elapsed）
+    uint32_t collected = 0;          // 已收集数量
+    uint32_t collectedTotal = 8;     // 收集总数（结算显示 x / 8）
+    bool lanternLit = false;         // 石灯是否已点亮（存档点）
+};
+
 class NavOverlay {
 public:
     // 资源接入（A 在 Renderer::CreateSwapChainSide / CreateSceneResources 中调用；设备丢失重建时再调一次）
@@ -48,7 +63,10 @@ public:
 
     // 把 NavState（+ 本帧世界事件）排版成顶点；需要时把海图 / 迷雾数据上传到 GPU 纹理
     // P0.5：roam = true（漫游镜头）时隐藏罗盘 / 提示 / 目标箭头 / 横幅 / 海图，只画顶部「漫游镜头」徽标 + 操作行
-    void Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam = false);
+    // P2 V-13：objectiveText = 当前阶段目标文案（中文，来自 UiText；nullptr / 空串 = 不画目标引导行）
+    // P2 V-14/V-15：flowUi = 流程演出（开场字幕 + 淡入 / 登顶结算面板）；nullptr 或都未激活时不影响原有排版
+    void Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam = false,
+               const char* objectiveText = nullptr, const FlowUi* flowUi = nullptr);
 
     // 绘制到当前绑定的 RTV（HUD Pass 末尾，色调映射之后）
     void Render(ID3D12GraphicsCommandList* list, UploadArena& arena, DescriptorHeap& srvHeap, uint32_t screenW,
@@ -109,6 +127,13 @@ private:
     void BuildBanners(const NavState& state, float W, float H, float s);
     void BuildMap(const NavState& state, float W, float H, float s);
     void BuildRoam(float W, float H, float s);   // P0.5：漫游镜头徽标 + 操作行
+    // P2 V-13：顶部「当前目标 : xxx」引导行（罗盘 HDG / 目标距离两行之下；开图、漫游时不画）
+    void BuildObjectiveLine(const NavState& state, float W, float H, float s);
+    // P2 V-14：开场字幕（标题 / 首操作提示 / 任意键跳过）+ 全屏淡入黑场
+    void BuildIntro(const FlowUi& ui, float W, float H, float s);
+    // P2 V-15：登顶结算——金色横幅「第一关通关」+ 结算面板（用时 / 收集 x/8 / 石灯 / [E] 关闭）
+    void BuildResult(const FlowUi& ui, float W, float H, float s);
+    void BuildFade(float fade, float W, float H);
 
     // ── 假数据源 ──
     void DemoInit();
@@ -141,6 +166,7 @@ private:
     uint32_t m_lastTriangles = 0;
     float m_uiScale = 1.0f;
     float m_topInsetPx = 0.0f;
+    const char* m_objectiveText = nullptr;   // P2 V-13：本帧目标引导文案（Build 传入，BuildBanners 让位用）
 
     // 纹理同步状态
     const IslandMapData* m_loadedMap = nullptr;

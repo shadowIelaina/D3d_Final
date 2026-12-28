@@ -26,6 +26,14 @@ float Dist2D(float ax, float az, float bx, float bz) {
 // P1 V-11：按一次 E 石块推进一档的距离（米）；方向 = 沿岛心方向（单向单档简化）
 constexpr float kBlockPushDist = 1.6f;
 
+// P2 V-19 取景修复：小船烘焙包围盒（tools/bake_props.py build_boat：局部 X -2.74..2.62 / Z -1.12..1.12），
+//   Props::Place 统一按 scale 1.55 摆放；船固定在 [route] dock 处。
+//   水平包围盒外接圆半径 = hypot(半长, 半宽)，与船朝向无关，用于「出生点不得落在船体包围盒内」的离线断言。
+constexpr float kBoatPlaceScale = 1.55f;
+constexpr float kBoatHalfLen = 2.68f * kBoatPlaceScale;   // ≈4.15 m
+constexpr float kBoatHalfWid = 1.12f * kBoatPlaceScale;   // ≈1.74 m
+constexpr float kBoatFootprintRadius = 4.50f;             // hypot(4.15, 1.74) ≈ 4.50 m
+
 // 仅用于日志输出：非 ASCII 字符按 '?' 显示（不影响实际文件读写）
 std::string NarrowForLog(const std::wstring& w) {
     std::string out;
@@ -102,14 +110,85 @@ bool WorldRuntime::BuildIslandCpu(Terrain* terrain) {
 
     // B-06：从 desc.interactables 初始化交互系统
     m_interact.Clear();
+    m_interact.SetIslandId(m_desc.id);   // B-12：事件归属岛 id 取真实岛 id（不再写死 1）
     for (const InteractableDesc& item : m_desc.interactables) {
         m_interact.Add(item);
     }
     LogInfo("B-06 交互系统已初始化：%zu 个交互物", m_interact.Count());
 
+    // B-09：收集物拾取状态归零（重建岛 = 重新收集）
+    m_collected.assign(m_desc.collectibles.size(), 0);
+    m_collectedCount = 0;
+    m_collectEvents.clear();
+    LogInfo("B-09 收集物已初始化：%zu 个", m_desc.collectibles.size());
+
     LogInfo("BuildIslandCpu（CP0 首岛等价 no-op）：数据校验 %s%s", ok ? "通过" : "失败",
             terrain ? "；海图已烘焙" : "（未传入地形，跳过海图烘焙）");
     return ok;
+}
+
+// ── B-09：收集物拾取 ──
+bool WorldRuntime::IsCollected(uint16_t idx) const {
+    return idx < m_collected.size() && m_collected[idx] != 0;
+}
+
+uint32_t WorldRuntime::TryCollect(float x, float z) {
+    if (!m_loaded) return 0;
+    if (m_collected.size() != m_desc.collectibles.size()) m_collected.assign(m_desc.collectibles.size(), 0);
+
+    uint32_t newly = 0;
+    for (size_t i = 0; i < m_desc.collectibles.size(); ++i) {
+        if (m_collected[i] != 0) continue;   // 已拾取：不再触发、不重复计数
+        const CollectibleDesc& c = m_desc.collectibles[i];
+        const float dx = x - c.pos.x;
+        const float dz = z - c.pos.z;
+        if (dx * dx + dz * dz > c.radius * c.radius) continue;
+
+        m_collected[i] = 1;
+        ++m_collectedCount;
+        ++newly;
+        const float y = m_terrain ? m_terrain->HeightAt(c.pos.x, c.pos.z) : 0.0f;
+        // param = 拾取后的总数（C 的横幅「收集 n / 8」与进度条直接读它，不新增契约字段）
+        PushCollectEvent(static_cast<uint16_t>(i), c.pos.x, y, c.pos.z, static_cast<float>(m_collectedCount));
+        LogInfo("B-09 收集 %s「%s」@(%.1f, %.1f) 进度 %u / %zu", c.id.c_str(),
+                c.name.empty() ? c.id.c_str() : c.name.c_str(), c.pos.x, c.pos.z, m_collectedCount,
+                m_desc.collectibles.size());
+    }
+    return newly;
+}
+
+void WorldRuntime::PushCollectEvent(uint16_t id, float x, float y, float z, float param) {
+    WorldEvent e{};
+    e.type = EventType::Collected;
+    e.islandId = m_interact.IslandId();   // B-12：事件归属岛 id（C 按岛清零进度）
+    e.id = id;
+    e.x = x;
+    e.y = y;
+    e.z = z;
+    e.param = param;
+    m_collectEvents.push_back(e);
+}
+
+void WorldRuntime::DrainEvents(std::vector<WorldEvent>& out) {
+    if (!m_collectEvents.empty()) {
+        out.insert(out.end(), m_collectEvents.begin(), m_collectEvents.end());
+        m_collectEvents.clear();
+    }
+    m_interact.DrainEvents(out);
+}
+
+// ── P2 V-19：关卡重开（R）──
+//   只复位「进度」：交互物状态机 + 推块行程、收集拾取、海图探索/地标发现；
+//   地形、植被、道具、海图底图都保持原样（重开不需要重建资产）。
+void WorldRuntime::ResetLevel() {
+    if (!m_loaded) return;
+    m_interact.Reset();
+    m_collected.assign(m_desc.collectibles.size(), 0);
+    m_collectedCount = 0;
+    m_collectEvents.clear();
+    if (m_mapBaked) m_mapBaker.ResetExploration();
+    LogInfo("[V-19] 世界复位：交互物 %zu 个回初始、收集 0 / %zu、海图迷雾与地标回初始",
+            m_interact.Count(), m_desc.collectibles.size());
 }
 
 void WorldRuntime::DumpWorld() const {
@@ -147,6 +226,15 @@ void WorldRuntime::DumpWorld() const {
     check(Dist2D(d.spawn.x, d.spawn.z, d.center.x, d.center.z) <= d.radius, "spawn 落在岛半径外");
     check(Dist2D(d.summit.x, d.summit.z, d.center.x, d.center.z) <= d.radius, "summit 落在岛半径外");
 
+    // P2 V-19：出生点/码头的实际地形读数（取景调参用：出生点抬高后是否仍可站、码头水够不够吃水）
+    if (m_terrain) {
+        const SurfaceInfo sp = QuerySurface(d.spawn.x, d.spawn.z);
+        const SurfaceInfo dk = QuerySurface(d.dock.x, d.dock.z);
+        LogInfo("  出生点 (%.1f, %.1f) h=%.2f walkable=%d | 码头 (%.1f, %.1f) depth=%.2f（吃水 %.2f）",
+                d.spawn.x, d.spawn.z, sp.height, sp.walkable ? 1 : 0, d.dock.x, d.dock.z, dk.depth,
+                kBoatMinDepth);
+    }
+
     for (const LandmarkDesc& lm : d.landmarks) {
         if (!inside(lm.pos)) {
             LogError("  自检失败: 地标 %s 超出岛域", lm.id.c_str());
@@ -160,7 +248,18 @@ void WorldRuntime::DumpWorld() const {
         LogInfo("── 海图（B-02）──");
         LogInfo("  底图 %ux%u / 迷雾 %ux%u / 覆盖范围 origin(%.1f, %.1f) span(%.1f, %.1f)", map->kMapRes, map->kMapRes,
                 map->kFogRes, map->kFogRes, map->originX, map->originZ, map->spanX, map->spanZ);
-        LogInfo("  地标 %u 个已写入图钉表（kind=0 占位）", map->landmarkCount);
+        LogInfo("  地标 %u 个已写入图钉表", map->landmarkCount);
+        // B-13：逐钉打印 kind 编码（0~7 = C 的标签表下标；8 = 未知 → 回退「地标」）
+        for (uint32_t i = 0; i < map->landmarkCount; ++i) {
+            const LandmarkPin& pin = map->landmarks[i];
+            const char* lmId = (i < d.landmarks.size()) ? d.landmarks[i].id.c_str() : "?";
+            const char* lmKind = (i < d.landmarks.size()) ? d.landmarks[i].kind.c_str() : "?";
+            LogInfo("    图钉 %u %s [%s] kind=%u @(%.1f, %.1f)%s", i, lmId, lmKind, static_cast<unsigned>(pin.kind),
+                    pin.x, pin.z, (pin.kind == kLandmarkKindUnknown) ? "（未知 kind，C 回退「地标」）" : "");
+            if (pin.kind == kLandmarkKindUnknown) {
+                LogWarn("  自检告警: 地标 %s 的 kind='%s' 未识别", lmId, lmKind);
+            }
+        }
 
         // 抽样一致率（底图陆地掩码 vs 地形实际高度场）
         // 注意：这里没有 Terrain 实例（DumpWorld 在 BuildIslandCpu 内调用时 Terrain 是局部变量），
@@ -192,6 +291,27 @@ void WorldRuntime::DumpWorld() const {
         m_interact.LogSummary();
     }
 
+    // B-09 收集物摘要（逐点打印高度/可走性，便于标定 ini 坐标）
+    if (!m_desc.collectibles.empty()) {
+        LogInfo("── 收集物（B-09）：%zu 个 / 已拾取 %u ──", m_desc.collectibles.size(), m_collectedCount);
+        for (size_t i = 0; i < m_desc.collectibles.size(); ++i) {
+            const CollectibleDesc& c = m_desc.collectibles[i];
+            if (!inside(c.pos)) {
+                LogError("  自检失败: 收集物 %s 超出岛域", c.id.c_str());
+                pass = false;
+            }
+            if (m_terrain) {
+                const SurfaceInfo s = QuerySurface(c.pos.x, c.pos.z);
+                LogInfo("  [%zu] %s「%s」@(%.1f, %.1f) r=%.1f  h=%.2f walkable=%d%s", i, c.id.c_str(),
+                        c.name.empty() ? c.id.c_str() : c.name.c_str(), c.pos.x, c.pos.z, c.radius, s.height,
+                        s.walkable ? 1 : 0, s.height < 0.2f ? "（泡水！）" : "");
+            } else {
+                LogInfo("  [%zu] %s「%s」@(%.1f, %.1f) r=%.1f（terrain 未绑定，未校验高度）", i, c.id.c_str(),
+                        c.name.empty() ? c.id.c_str() : c.name.c_str(), c.pos.x, c.pos.z, c.radius);
+            }
+        }
+    }
+
     LogInfo("── --dump-world 结果: %s（地标 %zu 个）──", pass ? "PASS" : "FAIL", d.landmarks.size());
 }
 
@@ -203,7 +323,9 @@ uint32_t WorldRuntime::RevealFog(float wx, float wz, float radius) {
     return newly;
 }
 
-// ── P1 V-08/V-11：交互物当前世界位置（Push 石块推走后沿「岛心方向」移一档；其余不变）──
+// ── P1 V-08/V-11：交互物当前世界位置 ──
+//   B-10：带槽位的石块沿「起点→槽位」按推动进度插值（每档都在动）；
+//         无槽位（旧数据）沿用 P1 兜底：Done 后沿「岛心方向」瞬移 kBlockPushDist。
 void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) const {
     outX = 0.0f;
     outZ = 0.0f;
@@ -211,7 +333,9 @@ void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) 
     const InteractableDesc& d = m_interact.Desc(idx);
     outX = d.x;
     outZ = d.z;
-    if (d.kind == InteractKind::Push && m_interact.State(idx) == InteractState::Done) {
+    if (d.kind != InteractKind::Push) return;
+    if (m_interact.PushWorldPos(idx, outX, outZ)) return;   // B-10：有槽位
+    if (m_interact.State(idx) == InteractState::Done) {
         const float dx = m_desc.center.x - d.x;
         const float dz = m_desc.center.z - d.z;
         const float len = std::sqrt(dx * dx + dz * dz);
@@ -357,6 +481,20 @@ bool WorldRuntime::VerifyRoute() const {
     if (!insideWorld(d.dock.x, d.dock.z)) fail("dock 超出岛域");
     if (!insideWorld(d.summit.x, d.summit.z)) fail("summit 超出岛域");
 
+    // 1b) P2 V-19 取景：出生点不得落在小船包围盒内（船固定停在 dock）。
+    //     包围盒用「外接圆」判定，与船朝向无关；距离须大于 外接圆 + 玩家半径。
+    {
+        const float spawnDock = Dist2D(d.spawn.x, d.spawn.z, d.dock.x, d.dock.z);
+        const float minClear = kBoatFootprintRadius + kPlayerRadius;
+        if (spawnDock <= minClear) {
+            fail(("出生点落在小船包围盒内（距码头 " + std::to_string(spawnDock) + " m ≤ " +
+                  std::to_string(minClear) + " m：船体外接圆 + 玩家半径）").c_str());
+        } else {
+            LogInfo("  取景：出生点距码头 %.2f m > 船体包围盒 %.2f m + 玩家半径 %.2f m（出生视角不穿船）",
+                    spawnDock, kBoatFootprintRadius, kPlayerRadius);
+        }
+    }
+
     // 2) 交互链可解：所有 Locked 交互物的 requiresId 必须能在列表里找到
     for (const InteractableDesc& item : d.interactables) {
         if (!item.requiresId.empty()) {
@@ -382,18 +520,46 @@ bool WorldRuntime::VerifyRoute() const {
     if (kinds < 3) fail("交互物种类 < 3（须 light/break/push 齐全）");
 
     // 4) 模拟一次"从 spawn 出发、走遍所有 Available 交互物"的事件链（纯内存，不碰玩家位姿）
-    //    对每个无前置的交互物 Trigger 一次，验证事件队列能产生 InteractableChanged
+    //    B-10 起推块是多档的，要反复触发直到没有新可交互物（一档一档推到槽位），验证事件链能收敛
+    //    B-10 收尾：每档有 0.3 s 缓动、最后一档落地才 Done，所以每轮触发后把缓动快进落地
     InteractableSystem sim = m_interact;   // 拷贝一份做模拟
     PlayerPose dummy = {};
     bool anyEvent = false;
-    for (size_t i = 0; i < sim.Count(); ++i) {
-        if (sim.State(static_cast<uint16_t>(i)) == InteractState::Available) {
-            if (sim.Trigger(static_cast<uint16_t>(i), dummy)) {
-                anyEvent = true;
+    {
+        bool progressed = true;
+        int rounds = 0;
+        while (progressed && rounds < 64) {
+            progressed = false;
+            ++rounds;
+            for (size_t i = 0; i < sim.Count(); ++i) {
+                if (sim.State(static_cast<uint16_t>(i)) == InteractState::Available) {
+                    if (sim.Trigger(static_cast<uint16_t>(i), dummy)) {
+                        anyEvent = true;
+                        progressed = true;
+                    }
+                }
             }
+            // 缓动快进（一次给足，跨多少档都落地）：槽位落点由 m_pushVis = 段终点保证精确
+            sim.Update(kPushEaseDuration * 64.0f);
         }
     }
     if (!anyEvent) fail("模拟交互未产生任何事件（交互链断裂）");
+
+    // 4b) B-10：推块必须真的走进槽位（Done 后当前世界位置 = target），否则登顶前置形同虚设
+    for (size_t i = 0; i < sim.Count(); ++i) {
+        const uint16_t idx = static_cast<uint16_t>(i);
+        const InteractableDesc& item = sim.Desc(idx);
+        if (item.kind != InteractKind::Push || !item.hasTarget) continue;
+        float px = 0.0f, pz = 0.0f;
+        sim.PushWorldPos(idx, px, pz);
+        const float miss = Dist2D(px, pz, item.targetX, item.targetZ);
+        if (miss > 0.05f) {
+            fail(("推块 " + item.id + " 模拟推进后未进槽位（偏差 " + std::to_string(miss) + " m）").c_str());
+        }
+        if (sim.State(idx) != InteractState::Done) {
+            fail(("推块 " + item.id + " 进槽位后未转 Done（登顶前置不会解锁）").c_str());
+        }
+    }
 
     // 5) 存档点：至少一个 light 标记 savepoint
     bool hasSave = false;
@@ -457,8 +623,154 @@ bool WorldRuntime::VerifyRoute() const {
         }
     }
 
+    // 9) B-11：登顶判定数据可解——半径为正、必经交互物 id 全部存在
+    if (!(d.summitRadius > 0.0f)) {
+        fail("summit_radius 必须为正");
+    }
+    for (const std::string& req : d.summitRequires) {
+        if (m_interact.FindById(req) < 0) {
+            fail(("登顶前置 " + req + " 不是已定义的交互物").c_str());
+        }
+    }
+
+    // 10) B-10：推块槽位数据可解——槽位在岛域内、不泡水、行程合理、沿途有陆地
+    for (const InteractableDesc& item : d.interactables) {
+        if (item.kind != InteractKind::Push || !item.hasTarget) continue;
+        if (!insideWorld(item.targetX, item.targetZ)) {
+            fail(("推块 " + item.id + " 的槽位超出岛域").c_str());
+            continue;
+        }
+        const float total = Dist2D(item.x, item.z, item.targetX, item.targetZ);
+        if (total < 0.5f || total > 24.0f) {
+            fail(("推块 " + item.id + " 槽位行程 " + std::to_string(total) + " m 不合理（须 0.5~24 m）").c_str());
+        }
+        if (m_terrain) {
+            const SurfaceInfo slot = QuerySurface(item.targetX, item.targetZ);
+            if (slot.height < 0.2f) {
+                fail(("推块 " + item.id + " 的槽位泡在水里（height=" + std::to_string(slot.height) + " < 0.2m）").c_str());
+            }
+            // 沿途抽 1 m 一点：石块不能被推过深水/断崖
+            const int steps = std::max(2, static_cast<int>(total));
+            int dryHits = 0;
+            for (int i = 0; i <= steps; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(steps);
+                const float x = item.x + (item.targetX - item.x) * t;
+                const float z = item.z + (item.targetZ - item.z) * t;
+                if (QuerySurface(x, z).height >= 0.2f) ++dryHits;
+            }
+            const float ratio = static_cast<float>(dryHits) / static_cast<float>(steps + 1);
+            if (ratio < 1.0f) {
+                fail(("推块 " + item.id + " 的推行路线只有 " + std::to_string(ratio * 100.0f) +
+                      "% 在陆地（石块会推进水里）").c_str());
+            }
+            LogInfo("  推块槽位 %s：行程 %.1f m / 每档 %.1f m / 槽位 h=%.2f / 沿途陆地 100%%", item.id.c_str(), total,
+                    item.pushStep, slot.height);
+        } else {
+            LogInfo("  推块槽位 %s：行程 %.1f m / 每档 %.1f m（terrain 未绑定，未校验高度）", item.id.c_str(), total,
+                    item.pushStep);
+        }
+    }
+
+    // 11) B-10 + B-11 联合：整条交互链模拟完成后，summit_requires 必须全部 Done（推块到位才解锁登顶）
+    for (const std::string& req : d.summitRequires) {
+        const int idx = sim.FindById(req);
+        if (idx < 0) continue;   // 已由第 9 项报错
+        if (sim.State(static_cast<uint16_t>(idx)) != InteractState::Done) {
+            fail(("模拟完整交互链后登顶前置 " + req + " 仍未完成（推块未进槽位？）").c_str());
+        }
+    }
+
+    // 12) B-09：收集物数据与拾取链
+    //   · 第一关要求恰好 8 个；每个点在岛域/岛半径内、在陆地上且不被水淹（height >= 0.2 m）
+    //   · 互不重叠（两拾取圆不相交，避免一次进圈同时触发两个点）
+    //   · 整链模拟：拷贝一份运行时，按 ini 顺序从 spawn 逐点走过去（每 1 m 采样、真实 TryCollect
+    //     判定半径），8 个全部拾取、事件 param 依次 1..8；已拾取点再经过不重复计数
+    if (d.collectibles.size() != 8) {
+        fail(("收集物 " + std::to_string(d.collectibles.size()) + " 个（第一关要求恰好 8 个）").c_str());
+    }
+    for (const CollectibleDesc& c : d.collectibles) {
+        if (!insideWorld(c.pos.x, c.pos.z)) fail(("收集物 " + c.id + " 超出岛域").c_str());
+        if (Dist2D(c.pos.x, c.pos.z, d.center.x, d.center.z) > d.radius) {
+            fail(("收集物 " + c.id + " 落在岛半径外").c_str());
+        }
+        if (!(c.radius > 0.0f)) fail(("收集物 " + c.id + " 的拾取半径必须为正").c_str());
+        if (m_terrain) {
+            const SurfaceInfo s = QuerySurface(c.pos.x, c.pos.z);
+            if (s.height < 0.2f) {
+                fail(("收集物 " + c.id + " 泡在水里（height=" + std::to_string(s.height) + " < 0.2m）").c_str());
+            } else if (!s.walkable) {
+                fail(("收集物 " + c.id + " 不在可走陆地上（坡度过陡）").c_str());
+            }
+            LogInfo("  收集点 %s「%s」@(%.1f, %.1f) r=%.1f  h=%.2f walkable=%d", c.id.c_str(),
+                    c.name.empty() ? c.id.c_str() : c.name.c_str(), c.pos.x, c.pos.z, c.radius, s.height,
+                    s.walkable ? 1 : 0);
+        }
+    }
+    for (size_t i = 0; i < d.collectibles.size(); ++i) {
+        for (size_t j = i + 1; j < d.collectibles.size(); ++j) {
+            const CollectibleDesc& a = d.collectibles[i];
+            const CollectibleDesc& b = d.collectibles[j];
+            const float dist = Dist2D(a.pos.x, a.pos.z, b.pos.x, b.pos.z);
+            if (dist < a.radius + b.radius) {
+                fail(("收集物 " + a.id + " 与 " + b.id + " 重叠（距离 " + std::to_string(dist) +
+                      " m < 拾取半径和）").c_str());
+            }
+        }
+    }
+    {
+        WorldRuntime sim = *this;   // 拷贝一份做纯内存模拟（真实拾取状态不被改动）
+        std::vector<WorldEvent> simEvents;
+        auto simCollect = [&](float x, float z) {
+            sim.TryCollect(x, z);
+            sim.DrainEvents(simEvents);
+        };
+
+        simCollect(d.spawn.x, d.spawn.z);   // 出生点若已在某点半径内，开局即拾取
+        float px = d.spawn.x, pz = d.spawn.z;
+        for (const CollectibleDesc& c : d.collectibles) {
+            const float dx = c.pos.x - px, dz = c.pos.z - pz;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (m_terrain) {
+                // 直连段陆地覆盖率与主路线同口径（>= 50% 陆地/潮间带），避免收集点被水隔开
+                checkRouteSegment((std::string("收集段 ") + c.id).c_str(), px, pz, c.pos.x, c.pos.z);
+            }
+            const int steps = std::max(1, static_cast<int>(std::ceil(len / 1.0f)));   // 每 1 m 采样
+            for (int s = 1; s <= steps; ++s) {
+                const float t = static_cast<float>(s) / static_cast<float>(steps);
+                simCollect(px + dx * t, pz + dz * t);
+            }
+            px = c.pos.x;
+            pz = c.pos.z;
+        }
+
+        uint32_t collectEvents = 0;
+        bool paramsOk = true;
+        for (const WorldEvent& e : simEvents) {
+            if (e.type != EventType::Collected) continue;
+            ++collectEvents;
+            if (static_cast<uint32_t>(e.param + 0.5f) != collectEvents) paramsOk = false;
+        }
+        const uint32_t total = static_cast<uint32_t>(d.collectibles.size());
+        if (collectEvents != total) {
+            fail(("收集链模拟只拾取 " + std::to_string(collectEvents) + " / " + std::to_string(total) + " 个").c_str());
+        }
+        if (sim.CollectedCount() != total) {
+            fail(("收集链模拟后计数 " + std::to_string(sim.CollectedCount()) + " ≠ " + std::to_string(total)).c_str());
+        }
+        if (!paramsOk) fail("收集事件 param 不是 1..8 连续递增（计数会错）");
+        if (!d.collectibles.empty()) {
+            const uint32_t before = sim.CollectedCount();
+            sim.TryCollect(d.collectibles.front().pos.x, d.collectibles.front().pos.z);   // 再走一次已拾取点
+            if (sim.CollectedCount() != before) fail("已拾取的收集点被重复计数");
+        }
+        LogInfo("  收集链模拟：spawn→8 点，拾取 %u / %zu 个，事件 param 1..%u %s", collectEvents,
+                d.collectibles.size(), collectEvents, paramsOk ? "连续" : "跳变");
+    }
+
     LogInfo("  交互物 %zu 个（light/break/push = %d/%d/%d），模拟事件链 %s",
             d.interactables.size(), hasLight, hasBreak, hasPush, anyEvent ? "通" : "断");
+    LogInfo("  登顶判定：山顶 (%.1f, %.1f) r=%.1f m，必经 %zu 个%s", d.summit.x, d.summit.z, d.summitRadius,
+            d.summitRequires.size(), d.summitRequires.empty() ? "（只看位置）" : "");
     LogInfo("── --verify-route 结果: %s ──", pass ? "PASS" : "FAIL");
     return pass;
 }

@@ -17,10 +17,19 @@
 #include "common/SharedTypes.h"
 #include "common/Common.hlsl"
 #include "common/Noise.hlsl"
+// V-25：水面接收阴影直接复用地形/植被/道具的 V-20 软阴影 + V-21 级联混合实现
+//       （该头文件声明 t2 阴影数组与 s1 比较采样器；WaterPass 根签名已同步挂上 s1）
+#include "common/StylizedLighting.hlsl"
 
 Texture2D<float4> gRamp : register(t1);
 Texture2D<float> gSceneDepth : register(t3);
 SamplerState gPointClamp : register(s3);
+
+// ── V-25 水面接收阴影（改这两个数即可调观感，不需要重编 C++） ──
+//   强度取 0.75 → 影内亮度约 −20%，与 V-23 地形/植被阴影的 −21% 对齐；
+//   色相只压 R/G、B 略保 → 影内水体偏冷蓝，泡沫也一起变成冷白（不会发灰）。
+#define SI_WATER_SHADOW_STRENGTH 0.75f
+#define SI_WATER_SHADOW_TINT float3(0.62f, 0.76f, 0.95f)
 
 // ── A-06 船尾航迹常量（b1，与 src/passes/WaterPass.h 的 WakeConstantsCB 布局逐字节一致） ──
 struct WakePoint {
@@ -176,6 +185,14 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float3 N = normalize(float3(-grad.x * 2.6f, 1.0f, -grad.y * 2.6f));
     const float3 V = -dir;
 
+    // ── V-25 水面接收阴影：采样点 = 水面交点（抬 2 cm），法线固定为 up ──
+    //    · 与地形/植被/道具调用同一个 SampleShadow → V-20 软阴影（半影 Poisson + 每像素旋转）
+    //      与 V-21 级联交界混合在水面上逐像素一致，不会多出新硬边；
+    //    · 法线固定 up 而不是波浪法线：bias / normalOffset 不随波高动画逐帧变化，半影里不会读出闪烁；
+    //    · 阴影图里没有水面本身（不投水），所以浅滩不会被海床误遮；远处超出级联覆盖时 uv 越界直接算全亮。
+    const float shadowVis = SampleShadow(float3(P.x, 0.02f, P.z), float3(0.0f, 1.0f, 0.0f), input.position.xy);
+    const float shadowMask = (1.0f - shadowVis) * SI_WATER_SHADOW_STRENGTH;
+
     // ── 深度分层色：Ramp LUT 行 1（浅碧透青 → 深蓝） ──
     const float depthT = saturate(waterDepth / 13.0f);
     const float2 rampUv = float2(depthT * (255.0f / 256.0f) + 0.5f / 256.0f, (1.0f + 0.5f) / 8.0f);
@@ -211,13 +228,14 @@ float4 PSMain(VSOutput input) : SV_Target {
     water = lerp(water, float3(0.30f, 0.62f, 0.95f), crestRim * 0.08f * steepFade); // 波峰顶部一条亮青边
 
     // ── 太阳高光：只在朝向太阳的方位出现（太阳在身后时海面保持干净块面） ──
+    //    V-25：高光是直射分量，影子里直接按 shadowVis 收敛到 0（岸边树影/船影里不再有碎钻闪光）
     const float3 L = gFrame.sunDirection.xyz;
     const float3 H = normalize(L + V);
     const float2 viewXZ = normalize(dir.xz + float2(1e-5f, 0.0f));
     const float2 sunXZ = normalize(L.xz + float2(1e-5f, 0.0f));
     const float towardSun = smoothstep(0.10f, 0.60f, saturate(dot(viewXZ, sunXZ)));
     float spec = pow(saturate(dot(N, H)), 380.0f);
-    spec = smoothstep(0.42f, 0.72f, spec) * towardSun * gFrame.sunDirection.w;
+    spec = smoothstep(0.42f, 0.72f, spec) * towardSun * gFrame.sunDirection.w * shadowVis;
     const float shimmer = smoothstep(0.62f, 0.86f, Fbm2(P.xz * 0.32f + float2(time * 0.22f, -time * 0.15f), 2));
     water += gFrame.sunColor.rgb * spec * (0.55f + 0.45f * shimmer) * 0.95f;
 
@@ -324,6 +342,11 @@ float4 PSMain(VSOutput input) : SV_Target {
     const float3 latticeColor = float3(0.80f, 0.94f, 1.0f);   // 格网线用淡青白，不要纯白硬边
     water = lerp(water, foamColor, saturate(foam + whitecap * 0.85f) * 0.88f);
     water = lerp(water, latticeColor, foamLattice * 0.72f);
+
+    // ── V-25：落在阴影里的水体整体压暗并偏冷（泡沫/格网/反射一起走冷调，浪尖不残留亮块）──
+    //    只乘颜色、不动 alpha → 浅水透明度与反射混合比例保持原样；
+    //    shadowMask 由连续的 SampleShadow 结果派生，所以影边是 V-20 的半影渐变，不是新的硬边。
+    water *= lerp(float3(1.0f, 1.0f, 1.0f), SI_WATER_SHADOW_TINT, shadowMask);
 
     // 混合系数：浅水透出海床（含焦散），深水不透明；白沫/白浪强制不透明
     float alpha = lerp(0.30f, 0.985f, saturate(waterDepth / 5.5f));

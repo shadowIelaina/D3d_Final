@@ -97,23 +97,23 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
             depth = kSeaLevel - nextH;  // 水深（负 = 在水上）
         }
 
-        if (slopeOk) {
-            // ── 台阶/涉水阻挡（简化）：高度差 > 0.45 m 或水深 > 0.8 m 则不许走 ──
-            const float heightDelta = nextH - m_pose.y;
-            const bool stepOk = std::abs(heightDelta) <= kStepHeight;
-            const bool wadeOk = depth <= kPlayerWadeDepth;
-            // P1 V-08：交互物 XZ 碰撞（未碎岩石 / 石灯 / 石块）；撞到则停在原地
-            const bool hitObstacle = m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius);
-            if (stepOk && wadeOk && !hitObstacle) {
-                m_pose.x = nextX;
-                m_pose.z = nextZ;
-                m_pose.y = nextH;
-                m_pose.speed = targetSpeed;
-                m_pose.onGround = nextH >= kSeaLevel;
-                m_pose.inWater = (depth > 0.0f);
-            } else {
-                m_pose.speed = 0.0f;
-            }
+        // ── 台阶/涉水阻挡（简化）：高度差 > 0.45 m 或水深 > 0.8 m 则不许走 ──
+        const float heightDelta = nextH - m_pose.y;
+        const bool stepOk = std::abs(heightDelta) <= kStepHeight;
+        const bool wadeOk = depth <= kPlayerWadeDepth;
+        // P1 V-08：交互物 XZ 碰撞（未碎岩石 / 石灯 / 石块）；撞到则停在原地
+        const bool hitObstacle = m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius);
+        // P2 V-17：水线坡度通常 >38°，正常规则会让角色永远停在岸边、无法「落水」。
+        //   这里只额外允许「朝下走进水里」的小落差（≤2 m）；真正落水后由 GameSession 的
+        //   FallGuard 判定（水深 0.65 m 起）并在短表现后送回存档点，岸边浪花不触发。
+        const bool waterEntry = (depth > 0.0f) && (nextH < m_pose.y) && (m_pose.y - nextH <= 2.0f);
+        if (!hitObstacle && ((slopeOk && stepOk && wadeOk) || waterEntry)) {
+            m_pose.x = nextX;
+            m_pose.z = nextZ;
+            m_pose.y = nextH;
+            m_pose.speed = targetSpeed;
+            m_pose.onGround = nextH >= kSeaLevel;
+            m_pose.inWater = (depth > 0.0f);
         } else {
             m_pose.speed = 0.0f;
         }

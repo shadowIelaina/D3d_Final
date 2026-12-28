@@ -17,8 +17,8 @@ struct PerFrameConstants {
     float4 sunColor;         // rgb = 阳光颜色, a = 环境光强度
     float4 skyTop;           // rgb = 天顶色
     float4 skyHorizon;       // rgb = 地平线/雾色
-    float4 shadowParams;     // x = 级联数, y = 阴影强度, z = PCF 半径(纹素), w = 边缘淡出(未用)
-    float4 cascadeSplits;    // x,y,z = 各级远距离(米), w = 阴影贴图纹素世界尺寸
+    float4 shadowParams;     // x = 级联数, y = 阴影强度, z = Poisson 核半径统一缩放, w = 1/阴影图边长
+    float4 cascadeSplits;    // x..w = 各级远距离(米)；3 级配置下 w 写 0，4 级配置下 w 为第 4 级
     float4 fogParams;        // x = 起始距离, y = 结束距离, z = 浓度, w = 高度衰减
     float4 windParams;       // x = 强度, y = 频率, z = 相位, w = 时间缩放
     float4 screenParams;     // xy = 分辨率, zw = 1/分辨率
@@ -28,6 +28,7 @@ struct PerFrameConstants {
     row_major float4x4 prevViewProj;  // M5b TAA：上一帧未抖动 viewProj（历史重投影）
     float4 taaParams;        // M5b：x = 历史权重, y = 上一帧历史可用, z/w = 当前抖动 NDC x/y
     float4 taaParams2;       // M5b：x/y = 上一帧抖动 NDC x/y, z = TAA 开关, w = 保留
+    float4 shadowParams2;    // V-27：xyz = 各 1/2/3 级一个阴影纹素的世界尺寸(米), w = 保留
 };
 
 ConstantBuffer<PerFrameConstants> gFrame : register(b0);

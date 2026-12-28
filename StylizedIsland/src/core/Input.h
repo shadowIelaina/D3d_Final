@@ -16,6 +16,8 @@ public:
     bool IsDown(int vk) const;
     bool WasPressed(int vk) const;   // 本帧刚按下
     bool WasReleased(int vk) const;  // 本帧刚抬起
+    // P2 V-14：本帧是否有任意键 / 鼠标键刚按下（或滚轮滚动）——开场运镜「任意键跳过」用
+    bool AnyPressed() const;
 
     // ── 鼠标 ──
     void OnMouseMove(int x, int y);           // 未捕获时的绝对坐标

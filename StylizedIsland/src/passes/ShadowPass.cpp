@@ -82,6 +82,9 @@ void ShadowPass::Create(ID3D12Device* device, ShaderCompiler& compiler, Descript
     pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // 地形为开放曲面，双面渲染更稳
     pso.RasterizerState.FrontCounterClockwise = FALSE;
     pso.RasterizerState.DepthClipEnable = TRUE;
+    // V-27：rake 斜率相关的 acne 仍由硬件斜率偏置兜住（V-20~V-25 一直用这组值，实测无 acne）；
+    // 接收端再叠加「按纹素世界尺寸 × tanθ 推导」的深度 bias 与法线偏移（见 StylizedLighting.hlsl），
+    // 从而把近距离的浮空（旧法线偏移 50~70 mm ≈ 十几到几十个纹素）压回几个毫米。
     pso.RasterizerState.DepthBias = 1200;
     pso.RasterizerState.SlopeScaledDepthBias = 1.8f;
     pso.RasterizerState.DepthBiasClamp = 0.0f;
@@ -115,11 +118,15 @@ void ShadowPass::Destroy() {
 void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, float cameraNear, float cameraFar,
                         float cameraDistance, const XMFLOAT3& sunDir, PerFrameConstants& pfc) {
     // 级联距离随视距自适应：近看时更细，远景全景也能覆盖整岛
-    const float splits[kCascadeCount] = {
-        std::clamp(cameraDistance * 0.35f, cameraNear + 1.0f, cameraFar * 0.5f),
-        std::clamp(cameraDistance * 0.85f, cameraNear + 2.0f, cameraFar * 0.75f),
-        std::clamp(cameraDistance * 2.20f, cameraNear + 3.0f, cameraFar * 0.95f),
-    };
+    // V-21：级联数（kMaxCascades）与阴影图边长（kSize）都是编译期配置，两张表与 kCascadeCount 一一对应
+    static constexpr float kSplitRatios[kCascadeCount] = {0.35f, 0.85f, 2.20f};
+    static constexpr float kSplitFarLimit[kCascadeCount] = {0.50f, 0.75f, 0.95f};
+    float splits[kCascadeCount]{};
+    float texelWorld[kCascadeCount]{};
+    for (uint32_t c = 0; c < kCascadeCount; ++c) {
+        splits[c] = std::clamp(cameraDistance * kSplitRatios[c], cameraNear + static_cast<float>(c + 1),
+                               cameraFar * kSplitFarLimit[c]);
+    }
 
     const XMVECTOR eye = XMVectorSet(cameraPos.x, cameraPos.y, cameraPos.z, 1.0f);
     const XMMATRIX invVP = invViewProj;
@@ -177,9 +184,17 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
 
         XMStoreFloat4x4(&m_matrices[c], lightVP);
         pfc.lightViewProj[c] = m_matrices[c];
+        // V-27：一个纹素在该级联覆盖范围内的世界尺寸（正交投影：整级宽度 = 2 * radius）
+        texelWorld[c] = 2.0f * radius / static_cast<float>(kSize);
     }
 
-    pfc.cascadeSplits = XMFLOAT4(splits[0], splits[1], splits[2], 0.0f);
+    // V-27：xyz = 各级纹素世界尺寸，供接收端按「纹素 × tanθ」推导法线偏移与深度 bias
+    pfc.shadowParams2 = XMFLOAT4(texelWorld[0], texelWorld[1], texelWorld[2], 0.0f);
+
+    // V-21：x..w = 各级远距离（3 级时 w 写 0；着色器按 shadowParams.x 的级数决定是否读 w）
+    float packed[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (uint32_t c = 0; c < kCascadeCount; ++c) packed[c] = splits[c];
+    pfc.cascadeSplits = XMFLOAT4(packed[0], packed[1], packed[2], packed[3]);
 }
 
 void ShadowPass::Render(ID3D12GraphicsCommandList* list, const Terrain& terrain, const Vegetation& vegetation,

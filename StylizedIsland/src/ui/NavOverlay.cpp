@@ -557,16 +557,41 @@ void NavOverlay::UpdateInput(const Input& input, NavState& st, float dt, bool ha
 // ─────────────────────────────────────────────────────────────
 // 每帧排版
 // ─────────────────────────────────────────────────────────────
-void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam) {
+void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t eventCount, bool roam,
+                       const char* objectiveText, const FlowUi* flowUi) {
     m_bg.clear();
     m_chart.clear();
     m_fog.clear();
     m_fg.clear();
+    m_objectiveText = objectiveText;   // P2 V-13：横幅让位判断也读它
 
     const float W = state.screenW ? static_cast<float>(state.screenW) : 1920.0f;
     const float H = state.screenH ? static_cast<float>(state.screenH) : 1080.0f;
     const float s = std::min(W / 1920.0f, H / 1080.0f);
     m_uiScale = s;
+
+    // P2 V-14：开场运镜——只画字幕 + 全屏淡入黑场；罗盘 / 提示 / 箭头 / 横幅 / 海图全部隐藏
+    //          （未过期横幅一并清空，避免开场结束瞬间一次性刷出旧事件）
+    if (flowUi && flowUi->introActive) {
+        m_banners.clear();
+        m_promptAlpha = 0.0f;
+        m_pressValid = false;
+        m_dragging = false;
+        BuildIntro(*flowUi, W, H, s);
+        BuildFade(flowUi->introFade, W, H);
+        return;
+    }
+
+    // P2 V-15：登顶结算——只画金色横幅 + 结算面板（导航件全部让位，面板是这一刻唯一焦点）
+    if (flowUi && flowUi->resultActive) {
+        m_banners.clear();
+        m_promptAlpha = 0.0f;
+        m_pressValid = false;
+        m_dragging = false;
+        BuildResult(*flowUi, W, H, s);
+        BuildFade(flowUi->introFade, W, H);
+        return;
+    }
 
     // P0.5：漫游镜头下一律不画罗盘 / 目标箭头 / [E] 提示 / 事件横幅 / 海图（不干扰取景），
     //       清空未过期横幅与提示淡入避免退出漫游瞬间出现残影；只画「漫游镜头」徽标 + 操作行
@@ -576,6 +601,7 @@ void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t
         m_pressValid = false;
         m_dragging = false;
         BuildRoam(W, H, s);
+        BuildFade(flowUi ? flowUi->introFade : 0.0f, W, H);
         return;
     }
 
@@ -588,10 +614,154 @@ void NavOverlay::Build(const NavState& state, const WorldEvent* events, uint32_t
         if (state.showCompass) {
             BuildCompass(state, W, H, s);
             BuildObjectiveArrow(state, W, H, s);
+            BuildObjectiveLine(state, W, H, s);   // P2 V-13：目标引导行（罗盘读数之下）
         }
         BuildPrompt(state, W, H, s);
     }
     BuildBanners(state, W, H, s);
+}
+
+// ── P2 V-13：顶部目标引导行「当前目标 : xxx」 ──
+// 位置：罗盘带（34）+ HDG 行（7+19）+ 目标距离行（19）+ 6 间距之后，独占一行 32 s 高的深底金线小条。
+// 文案由调用方按 GameFlow 阶段从 UiText 取（本层不认识 gameplay，不 include GameFlow）。
+void NavOverlay::BuildObjectiveLine(const NavState& st, float W, float H, float s) {
+    (void)st;
+    (void)H;
+    const char* text = m_objectiveText;
+    if (!text || !text[0]) return;
+
+    const float cx = W * 0.5f;
+    const float top = CompassTop(s);
+    const float y = top + (34.0f + 7.0f + 19.0f + 19.0f + 6.0f) * s;   // 罗盘读数两行之下
+
+    float sc = 1.7f * s;
+    const char* prefix = UiText::ObjectivePrefix;
+    float wPre = TextWidth(sc, prefix);
+    float wText = TextWidth(sc, text);
+    const float maxTw = W - 140.0f * s;   // 窄屏（720p）不溢出：整体等比缩小
+    if (wPre + wText > maxTw && wPre + wText > 0.0f) {
+        sc *= maxTw / (wPre + wText);
+        wPre = TextWidth(sc, prefix);
+        wText = TextWidth(sc, text);
+    }
+
+    const float tw = wPre + wText;
+    const float pw = tw + 44.0f * s;
+    const float ph = 32.0f * s;
+    const float x = cx - pw * 0.5f;
+
+    AddRect(m_fg, x, y, pw, ph, 0xC00B1220u);
+    AddRect(m_fg, x, y + ph - 2.0f * s, pw, 2.0f * s, 0xA0D9A441u);
+    AddRect(m_fg, x, y, 3.0f * s, ph, 0xB0FFC24Du);
+    AddRect(m_fg, x + pw - 3.0f * s, y, 3.0f * s, ph, 0xB0FFC24Du);
+
+    const float tx = cx - tw * 0.5f;
+    const float ty = y + (ph - BitmapFont::kGlyphH * sc) * 0.5f;
+    AddText(m_fg, tx, ty, sc, kColGold, prefix);
+    AddText(m_fg, tx + wPre, ty, sc, kColCream, text);
+}
+
+// ── P2 V-14：开场字幕（标题 / 首操作提示 / 任意键跳过） ──
+// 位置：屏幕下方偏中（面板 HUD 之上），深底 + 上下金线；进度 0→0.33 淡入，跳过时随黑场一起消失。
+void NavOverlay::BuildIntro(const FlowUi& ui, float W, float H, float s) {
+    const float a = Sat(ui.introProgress * 3.0f);
+    if (a <= 0.01f) return;
+    const float cx = W * 0.5f;
+
+    // 三行文案（标题 / 操作提示 / 跳过提示），窄屏按屏宽缩字
+    const char* lines[3] = {UiText::IntroTitle, UiText::IntroHint, UiText::IntroSkip};
+    float scales[3] = {3.0f * s, 1.6f * s, 1.3f * s};
+    const float maxTw = W - 200.0f * s;
+    for (int i = 0; i < 3; ++i) {
+        const float tw = TextWidth(scales[i], lines[i]);
+        if (tw > maxTw && tw > 0.0f) scales[i] *= maxTw / tw;
+    }
+    float bw = 0.0f;
+    for (int i = 0; i < 3; ++i) bw = std::max(bw, TextWidth(scales[i], lines[i]));
+    bw += 120.0f * s;
+
+    const float ph = 140.0f * s;
+    const float x = cx - bw * 0.5f;
+    const float y = H - 330.0f * s;
+
+    AddRect(m_fg, x, y, bw, ph, WithAlpha(0x8C0B1220u, a));
+    AddRect(m_fg, x, y, bw, 2.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, x, y + ph - 2.0f * s, bw, 2.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, x, y, 3.0f * s, ph, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, x + bw - 3.0f * s, y, 3.0f * s, ph, WithAlpha(kColGoldBright, a));
+
+    AddTextCentered(m_fg, cx, y + 20.0f * s, scales[0], WithAlpha(kColGold, a), lines[0]);
+    AddTextCentered(m_fg, cx, y + 72.0f * s, scales[1], WithAlpha(kColCream, a), lines[1]);
+    // 跳过提示轻微呼吸，避免与静止字幕混在一起
+    const float pulse = 0.65f + 0.35f * std::sin(ui.introProgress * 12.0f);
+    AddTextCentered(m_fg, cx, y + 106.0f * s, scales[2], WithAlpha(kColTextDim, a * pulse), lines[2]);
+}
+
+// ── P2 V-15：登顶结算——金色横幅「第一关通关」+ 结算面板（用时 / 收集 x/8 / 石灯 / [E] 关闭） ──
+void NavOverlay::BuildResult(const FlowUi& ui, float W, float H, float s) {
+    const float a = Sat(ui.resultAlpha);
+    if (a <= 0.01f) return;
+    const float cx = W * 0.5f;
+    const float maxW = W - 160.0f * s;
+
+    // ── 金色横幅 ──
+    float tsc = 3.4f * s;
+    const char* title = UiText::ResultTitle;
+    float tw = TextWidth(tsc, title);
+    if (tw > maxW - 180.0f * s && tw > 0.0f) {
+        tsc *= (maxW - 180.0f * s) / tw;
+        tw = TextWidth(tsc, title);
+    }
+    const float bw = std::min(maxW, tw + 200.0f * s);
+    const float bh = 84.0f * s;
+    const float bx = cx - bw * 0.5f;
+    const float by = H * 0.24f;
+
+    AddRect(m_fg, bx, by, bw, bh, WithAlpha(0xE00B1220u, a));
+    // 上下金线 + 左右金边，做出「金色横幅」的实体感
+    AddRect(m_fg, bx, by, bw, 4.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, bx, by + bh - 4.0f * s, bw, 4.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, bx, by, 4.0f * s, bh, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, bx + bw - 4.0f * s, by, 4.0f * s, bh, WithAlpha(kColGoldBright, a));
+    AddTextCentered(m_fg, cx, by + (bh - BitmapFont::kGlyphH * tsc) * 0.5f, tsc, WithAlpha(kColGold, a), title);
+
+    // ── 结算面板 ──
+    const float pw = std::min(maxW, 520.0f * s);
+    const float ph = 208.0f * s;
+    const float px = cx - pw * 0.5f;
+    const float py = by + bh + 24.0f * s;
+
+    AddRect(m_fg, px, py, pw, ph, WithAlpha(0xD80B1220u, a));
+    AddRect(m_fg, px, py, pw, 2.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, px, py + ph - 2.0f * s, pw, 2.0f * s, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, px, py, 3.0f * s, ph, WithAlpha(kColGoldBright, a));
+    AddRect(m_fg, px + pw - 3.0f * s, py, 3.0f * s, ph, WithAlpha(kColGoldBright, a));
+
+    const float rowSc = 1.9f * s;
+    const float rowH = 42.0f * s;
+    char buf[128];
+    const uint32_t mins = static_cast<uint32_t>(ui.elapsedSeconds / 60.0f);
+    const float secs = ui.elapsedSeconds - static_cast<float>(mins) * 60.0f;
+    std::snprintf(buf, sizeof(buf), UiText::ResultTime, mins, secs);
+    AddTextCentered(m_fg, cx, py + 26.0f * s, rowSc, WithAlpha(kColCream, a), buf);
+
+    std::snprintf(buf, sizeof(buf), UiText::ResultCollected, ui.collected, ui.collectedTotal);
+    AddTextCentered(m_fg, cx, py + 26.0f * s + rowH, rowSc, WithAlpha(kColCream, a), buf);
+
+    std::snprintf(buf, sizeof(buf), UiText::ResultLantern, ui.lanternLit ? UiText::ResultLit : UiText::ResultUnlit);
+    AddTextCentered(m_fg, cx, py + 26.0f * s + rowH * 2.0f, rowSc,
+                    WithAlpha(ui.lanternLit ? kColMint : kColTextDim, a), buf);
+
+    AddRect(m_fg, px + 28.0f * s, py + ph - 62.0f * s, pw - 56.0f * s, 1.5f * s, WithAlpha(kColEdgeSoft, a));
+    const float hintPulse = 0.75f + 0.25f * std::sin(static_cast<float>(ui.elapsedSeconds) * 3.0f);
+    AddTextCentered(m_fg, cx, py + ph - 42.0f * s, 1.4f * s, WithAlpha(kColGold, a * hintPulse), UiText::ResultClose);
+}
+
+// ── P2 V-14：全屏黑场（开场淡入）——最后画，盖住场景与叠层 ──
+void NavOverlay::BuildFade(float fade, float W, float H) {
+    const float a = Sat(fade);
+    if (a <= 0.004f) return;
+    AddRect(m_fg, 0.0f, 0.0f, W, H, WithAlpha(0xFF070B14u, a));
 }
 
 // ── P0.5 漫游镜头 HUD：顶部居中徽标 + 下方一行操作提示（按分辨率自适应缩放，不溢出屏宽） ──
@@ -921,9 +1091,11 @@ void NavOverlay::BuildBanners(const NavState& st, float W, float H, float s) {
     const float now = st.timeSeconds;
     const float cx = W * 0.5f;
     // 罗盘带（bandH 34）+ HDG 行（19）+ OBJ 行（19）之后再留 12；
+    // P2 V-13：有目标引导行时再让出一行（6 间距 + 32 高 + 10 间距 = 48 → 净 36）；
     // 同时不让横幅压到屏中下方的交互提示（提示顶 = H - 150*s，高 54*s，留 10*s 间距）
+    const float objRows = (m_objectiveText && m_objectiveText[0]) ? 36.0f * s : 0.0f;
     const float topBase =
-        std::min(CompassTop(s) + (34.0f + 7.0f + 19.0f + 19.0f + 12.0f) * s, H - 214.0f * s);
+        std::min(CompassTop(s) + (34.0f + 7.0f + 19.0f + 19.0f + 12.0f) * s + objRows, H - 214.0f * s);
 
     for (const Banner& b : m_banners) {
         const float age = now - b.start;

@@ -43,6 +43,7 @@ void Camera::Reset() {
 
 void Camera::SnapFollowBehind(float headingYaw, bool boating) {
     m_mode = Mode::Follow;
+    m_cinematic = false;   // V-14/V-15：正常落位即退出演出机位
     m_boating = boating;
     m_headingYaw = headingYaw;
     m_followYaw = headingYaw + 3.14159265f;   // 相机在目标背后
@@ -77,6 +78,7 @@ void Camera::SetMode(Mode mode) {
 // ── P0.5 漫游镜头：从当前 Follow 机位无缝接管 Orbit（支点/偏航/俯仰/视距全部沿用，不跳镜） ──
 void Camera::EnterRoamFromFollow(const XMFLOAT3& target, float followYaw, float followPitch, float followDist) {
     m_mode = Mode::Orbit;
+    m_cinematic = false;
     m_target = target;
     m_yaw = followYaw;
     m_pitch = std::clamp(followPitch, kMinPitch, kMaxPitch);
@@ -108,6 +110,40 @@ void Camera::ExitRoamToFollow() {
     // → 下一帧 UpdateFollow 原位恢复进入前的跟拍机位（玩家位置/朝向未变，不跳镜）
     m_mouseIdle = 0.0f;
     m_dragging = false;
+}
+
+// ── P2 V-14/V-15：流程演出机位（开场推镜 / 登顶环绕） ──
+void Camera::SetCinematicOrbit(const XMFLOAT3& target, float yaw, float pitch, float distance) {
+    m_mode = Mode::Orbit;
+    m_cinematic = true;
+    m_target = target;
+    m_yaw = yaw;
+    m_pitch = std::clamp(pitch, 0.02f, kMaxPitch);
+    m_distance = std::clamp(distance, 0.5f, kMaxDistance);
+    m_dragging = false;
+    m_lastMouseX = 0.0f;
+    m_lastMouseY = 0.0f;
+}
+
+void Camera::EndCinematic() {
+    m_cinematic = false;
+    m_mode = Mode::Follow;
+    // Orbit 字段跟随 Follow 状态：演出运镜的收束终点就是这里算出的机位，切回不跳镜
+    m_target = m_followTarget;
+    m_yaw = m_followYaw;
+    m_pitch = m_followPitch;
+    m_distance = m_followDistance;
+    m_dragging = false;
+    m_mouseIdle = 0.0f;
+}
+
+void Camera::FollowPose(XMFLOAT3& outEye, XMFLOAT3& outTarget) const {
+    outTarget = m_followTarget;
+    const float cp = std::cos(m_followPitch);
+    const float sp = std::sin(m_followPitch);
+    outEye = XMFLOAT3(outTarget.x + m_followDistance * cp * std::sin(m_followYaw),
+                      outTarget.y + m_followDistance * sp,
+                      outTarget.z + m_followDistance * cp * std::cos(m_followYaw));
 }
 
 XMFLOAT3 Camera::EyePosition() const {
