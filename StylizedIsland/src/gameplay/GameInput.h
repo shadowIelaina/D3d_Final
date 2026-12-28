@@ -4,8 +4,8 @@
 // 职责：把键鼠/手柄原始输入映射成"玩法动作"，供 PlayerController / BoatController /
 //       Camera / GameSession / NavOverlay 消费；屏蔽底层 VK 码，后续 A-02 可选接入 XInput。
 // 键位（WORKSTREAMS §4.4 + P0.5 漫游镜头）：
-//   步行：WASD 移动 / Shift 跑 / RMB 环绕 / 滚轮推拉 / E 交互·上下船 / M 海图 / R 回存档点
-//   航行：W/S 油门 / A/D 舵 / RMB 环视 / 滚轮拉远 / E 下船 / M 海图 / R 回存档点
+//   步行：WASD 移动 / Shift 跑 / 鼠标移动 视角（原神式自由视角，Camera 直接读 Input）/ 滚轮推拉 / E 交互·上下船 / M 海图 / R 回存档点
+//   航行：W/S 油门 / A/D 舵 / 鼠标移动 视角（闲置 2.2 s 回正船尾）/ 滚轮拉远 / E 下船 / M 海图 / R 回存档点
 //   漫游（Tab 开/关）：所有游玩动作冻结（本层不输出 move/interact/map/reset），
 //       只留 roamTogglePressed（Tab）与 backPressed（Esc，由 main 的 HandleBack 分层处理）；
 //       相机按键（WASD/Shift/QE/拖拽/滚轮/R）由 Camera::UpdateOrbit 直接读原始输入
@@ -26,7 +26,7 @@ struct GameActions {
     // 移动轴：[-1,1]，x = 右（+X），z = 前（-Z 北）
     float moveX = 0.0f;
     float moveZ = 0.0f;
-    // 视角增量：像素/度（RMB 按住时消费）
+    // 视角增量：像素（契约字段保留；实际由 Camera::UpdateFollow 直接读 Input::MouseDeltaX/Y）
     float lookDeltaX = 0.0f;
     float lookDeltaY = 0.0f;
     // 滚轮：正负 = 推拉

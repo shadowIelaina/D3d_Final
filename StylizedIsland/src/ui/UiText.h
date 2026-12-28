@@ -26,7 +26,7 @@
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
-    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 右键 环视 / 滚轮 推拉 / E 交互 / R 回存档点 / TAB 漫游镜头") \
+    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / R 回存档点 / TAB 漫游镜头") \
     X(HudKeyMisc, "M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / ESC 关闭海图或退出") \
     /* ── P0.5 漫游镜头（Tab 开关；徽标 + 操作行 + F1 面板读数） ── */                              \
     X(RoamBadge, "漫游镜头")                                                                          \

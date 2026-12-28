@@ -27,7 +27,7 @@ public:
     Input& GetInput() { return m_input; }
     void RequestQuit() { m_quit = true; }
 
-    // 鼠标捕获（漫游 Orbit 用：右键按下临时捕获，松开释放）
+    // 鼠标捕获（漫游 Orbit 拖拽旋转用：按住右键临时捕获，松开释放；游玩态持续捕获见下方 SetActiveCapture）
     void SetMouseCapture(bool enable);
     bool MouseCaptured() const { return m_captured; }
     // 捕获闸门（路线 C 海图用）：关闭后任何来源都不再捕获、光标立即归还；重新打开后恢复。
