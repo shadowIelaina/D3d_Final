@@ -1239,3 +1239,5 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 
 **遗留 / 待实机确认**：鼠标灵敏度（0.0032 / 0.0026 rad/px）、俯仰范围与贴地抬升幅度、航行回正延迟 2.2 s 需用户手感确认；相机无墙体/树干碰撞（仅高度场贴地）；`--island 2` 仍加载首岛；推石块缓动/音效、落盘存档未做。
 **文档**：`README.md` 文首最后更新 + 现状段 + §1 状态表新增两行；`docs/STATUS.md` 最后更新行 + 键位表 + 五-2 + 五-1k；本文件；`.workbuddy/memory/2026-12-28.md`。
+
+**14:12 追加（用户实机反馈「鼠标左右转向和现在这版反转一下」）**：用户实测其余项均正常，唯独水平转向手感相反。原因：`Camera.cpp` `UpdateFollow` 里 `m_followYaw -= dx * kFollowYawPerPixel` 符号写反——`Eye = target + dist*(cp·sin yaw, sp, cp·cos yaw)` 使视线 `viewYaw = yaw + π`，而引擎约定 `forward=(sin v, cos v)` 中 `v` 增大 = 朝屏幕右转，所以鼠标右移（`dx > 0`）应让 `yaw` **增大**（旧版反而减小 → 右移镜头往左转）。改为 `m_followYaw += dx * kFollowYawPerPixel` 并补注释（上下俯仰 `+dy` 方向本身正确，未动；Orbit 漫游拖拽方向未动）。Release 0 warning、启动冒烟通过（日志「Raw Input 鼠标已启用」「交互物实体 1_lantern_01 @(-20.0, 134.0) h=4.65」、exit 0）。

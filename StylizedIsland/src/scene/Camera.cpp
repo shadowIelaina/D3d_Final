@@ -192,7 +192,10 @@ void Camera::UpdateFollow(const Input& input, float deltaSeconds) {
         // 单帧钳制：防止窗口刚获得焦点 / 高回报率鼠标单帧巨大增量把镜头甩飞
         const float dx = std::clamp(rawDx, -200.0f, 200.0f);
         const float dy = std::clamp(rawDy, -200.0f, 200.0f);
-        m_followYaw -= dx * kFollowYawPerPixel;   // 鼠标右移 → 镜头视角右转
+        // 鼠标右移 → 镜头视角右转（2026-12-28 14:12 用户实机反馈：上一版方向反了，水平转向取反）
+        // 约定：Eye = target + dist*(cp*sin(yaw), sp, cp*cos(yaw)) ⇒ 视线 viewYaw = yaw + π；
+        // 而 forward = (sin v, cos v) 中 v 增大 = 朝屏幕右转，所以鼠标右移（dx>0）要让 yaw 增大。
+        m_followYaw += dx * kFollowYawPerPixel;
         m_followPitch = std::clamp(m_followPitch + dy * kFollowPitchPerPixel, kFollowMinPitch, kFollowMaxPitch);
         m_mouseIdle = 0.0f;
     } else {
