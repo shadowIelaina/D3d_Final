@@ -24,6 +24,7 @@
     X(HudPost, "后处理 : 抗锯齿 %s  环境光遮蔽 %s  泛光 %s  ACES  HDR16F")                            \
     X(HudVeg, "植被 : 树 %u  灌木 %u  岩石 %u  草 %u")                                                \
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
+    X(HudHero, "角色 : 动画 %s")                                                                      \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
     X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / R 回存档点（通关后重开）/ TAB 漫游镜头") \

@@ -15,6 +15,9 @@ public:
     // 根 CBV：直接绑定一个常量缓冲的 GPU 地址（每帧常量首选，省一张描述符表）
     RootSignatureBuilder& AddRootCbv(uint32_t shaderRegister, D3D12_SHADER_VISIBILITY visibility, uint32_t space = 0);
 
+    // 根 SRV：直接绑定一个缓冲的 GPU 地址（结构化缓冲 / 无描述符的数据表，如主角动画表）
+    RootSignatureBuilder& AddRootSrv(uint32_t shaderRegister, D3D12_SHADER_VISIBILITY visibility, uint32_t space = 0);
+
     // 单区间描述符表（SRV: type=SRV, numDescriptors=count）
     RootSignatureBuilder& AddSrvTable(uint32_t shaderRegister, uint32_t count, D3D12_SHADER_VISIBILITY visibility,
                                       uint32_t space = 0);

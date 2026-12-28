@@ -164,6 +164,10 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零
     m_actions = m_input.Poll(rawInput, m_mapOpen, m_roam);
 
+    // 1.1) P1.5 H-06：主角动画状态机——每帧都推进（含演出/漫游冻结帧，避免姿态卡死）；
+    //      驾船/上下船过渡时 onFoot=false → 角色隐藏并复位成待机
+    m_heroAnim.Update(deltaSeconds, m_player.Pose(), m_mode == GameMode::OnFoot);
+
     // 1.2) P2 V-15：登顶结算演出（环绕运镜 + 金色横幅 + 结算面板）——期间冻结玩法，
     //      只推进演出时钟；面板弹出后按 E 关闭 → 镜头收束 kResultReturnSeconds 后回到可控状态。
     //      阶段机不受影响：结算结束后仍是 Cleared，上船后由 GameFlow 自行进入 Epilogue「乘船离岛」。
@@ -273,6 +277,8 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
                     const char* promptKey = InteractKindToPrompt(d.kind);
                     if (sys.Trigger(static_cast<uint16_t>(idx), m_player.Pose())) {
                         LogInfo("P1/V-11 交互触发：%s promptKey=%s", d.id.c_str(), promptKey ? promptKey : "?");
+                        // P1.5 H-07：交互成功 → 主角播一次性动作（击碎岩石 = Chop，其余 = Interact）
+                        m_heroAnim.NotifyInteract(promptKey);
                     }
                     // 命中交互物就消费这次 E：推块缓动中再按 E 只是继续排队下一档（Trigger 返回 false
                     // 时不能落到下面的上船分支，否则玩家在石块旁连按 E 会被判「上船拒绝」）
@@ -366,6 +372,7 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_cineSeconds = 0.0f;
             m_player.Stop();
             m_boat.Stop();
+            m_heroAnim.NotifyCleared();   // P1.5 H-07：登顶欢呼（停在末帧等环绕运镜走完）
             LogInfo("[V-15] 登顶结算开始：环绕 %.2f s → 面板（用时 %.2f s / 收集 %u / %u / 石灯 %s）",
                     kResultOrbitSeconds, m_flow.Elapsed(), CollectedCount(), CollectibleTotal(),
                     LanternLit() ? "已点亮" : "未点亮");

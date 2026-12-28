@@ -79,8 +79,10 @@ core  ←─ render ←─ passes
    - `Render(list, frameConstants, rtv, dsv, ...)`：`OMSetRenderTargets` → `RSSetViewports/ScissorRects` → `SetDescriptorHeaps`
      → `SetPipelineState` → `SetGraphicsRootSignature` → 绑根参数 → `IASet*` → `Draw*`；
    - `Destroy()`：释放全部 ComPtr（**设备丢失时会重新 Create，Destroy 必须干净**）。
-4. **根签名**：用 `RootSignatureBuilder`（`AddRootCbv` / `AddRootConstants` / `AddSrvTable` / `AddStaticSampler`）；
-   不要手写 `D3D12_ROOT_SIGNATURE_DESC` 序列化。
+4. **根签名**：用 `RootSignatureBuilder`（`AddRootCbv` / `AddRootConstants` / `AddSrvTable` / `AddRootSrv` / `AddStaticSampler`）；
+   不要手写 `D3D12_ROOT_SIGNATURE_DESC` 序列化。`AddRootSrv(reg, visibility)` 是**无描述符**的缓冲直绑
+   （主角逐帧动画表 `t3` 用的就是它：`SetGraphicsRootShaderResourceView(idx, props.HeroAnimGpuAddress())`），
+   适合「一个结构化缓冲、每 Pass 只换地址」的场景；占 1 个根参数槽，比描述符表少一次堆间接寻址。
 5. **描述符**：shader-visible SRV 统一从 `Renderer::m_srvHeap` 线性分配（`Allocate(n)`），
    连续描述的 SRV 才能放进同一张表；分配顺序在 `Renderer::CreateSceneResources()` 里集中管理。
 6. **接线 `Renderer::Frame`**：用 `m_profiler.BeginPass(list, frameIndex, slot, "WATER")` / `EndPass` 包住，
@@ -102,7 +104,7 @@ core  ←─ render ←─ passes
 ## 5. 每帧常量与着色器约定
 
 `shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
-字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==624)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608）。
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==672)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608，V-27 新增 `shadowParams2` 在 624，**P1.5 新增 `heroAnim0` 在 640、`heroAnim1` 在 656 → 总长 672 B**）。
 `waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。
 `postParams` = `(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`，由 `Renderer::Frame` 填；把 Bloom / SSAO 强度置 0 即可关闭对应效果（后处理链路照常跑，方便 A/B 对比，`B` / `N` 键切换）。`taaParams` = `(历史权重 0.90, 上一帧历史可用, 当前抖动 NDC x/y)`、`taaParams2` = `(上一帧抖动 NDC x/y, TAA 开关, 0)`、`prevViewProj` = 上一帧**未抖动** viewProj；`T` 键开关 TAA（关闭时抖动为 0、下一帧 `taaReset` 丢弃历史）。改动步骤：
 
@@ -124,8 +126,10 @@ core  ←─ render ←─ passes
   说明：TerrainPass 的根签名描述符表只声明 3 张（t0..t2），VegetationPass（M3）与 PropPass（M4）用同构根签名并**直接复用 TerrainPass 的表**（只用 t1 ramp 与 t2 shadow，t0 不采样），WaterPass 声明 4 张（t0..t3），四者共用 `m_srvTableBase` 起始的同一段连续描述符。
 - 道具（M4，`PropPass.cpp` ↔ `shaders/Prop.hlsl` ↔ `scene/Props.h`）：
   - 顶点槽 0 = `PropVertex`（48 B：POSITION / NORMAL / COLOR(rgb=albedo×AO, a=Ramp 行 0) / TEXCOORD(roughness, emissive)，即 `assets/props.siprop` 的顶点）；槽 1 = `PropInstance`（48 B，`PER_INSTANCE_DATA`，stepRate=1：INSTPOS / INSTYAW / INSTSCALE / INSTBOB / INSTSWAY / INSTTINT / INSTOUTLINE，偏移 0/12/16/20/24/28/32）。
-  - 同一个根签名挂 4 个 PSO：主通道（CULL_NONE、写深度、`VSMain/PSMain`）、描边（CULL_FRONT、`DepthWriteMask ZERO`、`VSOutline/PSOutline`，外扩 `0.022 m × instOutline × scale`）、接触阴影（alpha 混合 `SRC_ALPHA/INV_SRC_ALPHA`、不写深度、输入 `ContactVertex` 28 B：POSITION / TEXCOORD0(uv) / TEXCOORD1(strength)）、以及阴影通道（独立根签名 = 16 个根常量 + `ShadowDepth.hlsl::VSMainInstanced`，只读 INSTPOS/INSTYAW/INSTSCALE）。
-  - `Render` 顺序：接触阴影 1 次 `DrawIndexedInstanced` → 道具主体（每个有实例的网格 1 次）→ 描边（只画 `Mesh(i).outlineUsed` 的网格，可由 `O` 键关闭）。`RenderShadow` 对全部有实例的网格实例化绘制，由 `ShadowPass::Render` 在每级级联调用。
+  - 同一个根签名挂 **7 个 PSO**：主通道（CULL_NONE、写深度、`VSMain/PSMain`）、**主角主通道**（`VSMainHero/PSMain`）、描边（CULL_FRONT、`DepthWriteMask ZERO`、`VSOutline/PSOutline`，外扩 `0.022 m × instOutline × scale`）、**主角描边**（`VSOutlineHero/PSOutline`，用烘焙的逐帧平滑法线 `snrm` 外扩）、接触阴影（alpha 混合 `SRC_ALPHA/INV_SRC_ALPHA`、不写深度、输入 `ContactVertex` 28 B：POSITION / TEXCOORD0(uv) / TEXCOORD1(strength)）、以及阴影通道（独立根签名 = 16 个根常量 `b0` + **8 个根常量 `b1` = heroAnim0/1** + **根 SRV `t3` = 主角动画表**，两个入口：`ShadowDepth.hlsl::VSMainInstanced`（只读 INSTPOS/INSTYAW/INSTSCALE）与 `VSMainHero`）。
+  - **P1.5 教训（别踩）**：`Prop.hlsl` 的 `VSInput` / `VSMain` / `VSOutline` 被 **`CollectiblePass` 复用**（收集物沿用同一套 Ramp/Cel/描边）。给 `VSInput` 加字段（例如动画标记）会让 `CollectiblePass` 的旧输入布局对不上，**启动时 `CreateGraphicsPipelineState(Collectible)` 直接 `E_INVALIDARG` 退出**。需要给道具加新顶点语义时的正确做法：**另开一套入口 + 入口自己的结构体 + 自己的 PSO**（主角就是这么做的：`HeroVSInput` / `VSMainHero` / `VSOutlineHero`），共享入口一行不动。
+  - 主角动画表走**根 SRV（`t3`，无描述符）**：`Props::HeroAnimGpuAddress()` 为空时绑 0 也合法（静态道具的着色器分支不读它）。`props.Mesh(i).heroAnim == true` 的网格才用 Hero PSO。
+  - `Render` 顺序：接触阴影 1 次 `DrawIndexedInstanced` → 道具主体（每个有实例的网格 1 次，主角换 Hero PSO）→ 描边（只画 `Mesh(i).outlineUsed` 的网格，可由 `O` 键关闭）。`RenderShadow` 对全部有实例的网格实例化绘制（按 `heroAnim` 选 PSO），由 `ShadowPass::Render` 在每级级联调用。
   - 新增道具只需改 `tools/bake_props.py` 的 `PROPS` 清单重新烘焙 + 在 `Props::Place` 里加摆放规则，**不用动 Pass**。
   - `Prop.hlsl` 的 `PropLocalMotion()`（船随波 + 梢部风摆）被主体与描边共用——改幅度/频率只改这一处；`PropRotateY()` 同理。
   - 摆放缩放基准：`Props.cpp::Place` 里 `kS = 1.5f` 是比例基准（各道具在 1.35~1.68 之间取值），摆位偏移与 `anchors` 半径都乘了 `kS`，放大/缩小整套道具时一起改。

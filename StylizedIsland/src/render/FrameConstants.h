@@ -33,6 +33,10 @@ struct alignas(16) PerFrameConstants {
     // V-27：xyz = 第 0/1/2 级级联的「一个阴影纹素」对应的世界尺寸（米），w = 保留
     // 接收端法线偏移 / 深度 bias 全部按纹素世界尺寸等比推导，换 kSize 或改级联半径都自动跟随
     DirectX::XMFLOAT4 shadowParams2;
+    // P1.5 H-06：主角逐帧顶点动画（HeroAnimPose）
+    //   heroAnim0 = (A0, A1, fracA, B0)，heroAnim1 = (B1, fracB, 混合权重, 保留)
+    DirectX::XMFLOAT4 heroAnim0;
+    DirectX::XMFLOAT4 heroAnim1;
 };
 
 static_assert(offsetof(PerFrameConstants, invViewProj) == 64, "布局漂移");
@@ -45,6 +49,8 @@ static_assert(offsetof(PerFrameConstants, prevViewProj) == 528, "布局漂移");
 static_assert(offsetof(PerFrameConstants, taaParams) == 592, "布局漂移");
 static_assert(offsetof(PerFrameConstants, taaParams2) == 608, "布局漂移");
 static_assert(offsetof(PerFrameConstants, shadowParams2) == 624, "布局漂移");
-static_assert(sizeof(PerFrameConstants) == 640, "布局漂移：需同步 shaders/common/SharedTypes.h");
+static_assert(offsetof(PerFrameConstants, heroAnim0) == 640, "布局漂移");
+static_assert(offsetof(PerFrameConstants, heroAnim1) == 656, "布局漂移");
+static_assert(sizeof(PerFrameConstants) == 672, "布局漂移：需同步 shaders/common/SharedTypes.h");
 
 }  // namespace si

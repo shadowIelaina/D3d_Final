@@ -11,6 +11,7 @@
 #include "gameplay/FallRespawn.h"
 #include "gameplay/GameFlow.h"
 #include "gameplay/GameInput.h"
+#include "gameplay/HeroAnim.h"
 #include "gameplay/PlayerController.h"
 #include "gameplay/BoatController.h"
 
@@ -109,6 +110,9 @@ public:
     // A-04：角色位姿（Follow 相机与 NavState 都读这个）
     const PlayerController& Player() const { return m_player; }
     PlayerController& Player() { return m_player; }
+
+    // P1.5 H-06/H-07：主角逐帧顶点动画状态（Renderer 每帧取 Pose() 写进帧常量与道具 pass）
+    const HeroAnim& Hero() const { return m_heroAnim; }
 
     // A-05：船位姿（Follow 相机与 NavState 都读这个）
     const BoatController& Boat() const { return m_boat; }
@@ -214,6 +218,9 @@ private:
 
     // P2 V-12：第一关流程状态机（Intro → … → Epilogue），目标点供 NavState.objective* 使用
     GameFlow m_flow;
+
+    // P1.5：主角动画状态机（Idle/Walk/Run 循环 + 交互/劈砍/欢呼一次性动作）
+    HeroAnim m_heroAnim;
 
     // P2 V-14/V-15：流程演出（登顶结算的环绕运镜与面板；开场由 m_flow 的 Intro 阶段承载）
     CineKind m_cine = CineKind::None;

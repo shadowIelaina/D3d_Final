@@ -40,11 +40,13 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC BasePso(ID3D12RootSignature* root, DXGI_FORMA
 }  // namespace
 
 void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMAT rtvFormat) {
-    // ── 主通道根签名：与 TerrainPass / VegetationPass 完全一致（共用它的 SRV 表） ──
+    // ── 主通道根签名：与 TerrainPass / VegetationPass 相同的前两项（共用它的 SRV 表），
+    //      P1.5 追加根 SRV t3 = 主角逐帧动画表（无描述符；静态道具不读它，零回归） ──
     {
         RootSignatureBuilder builder;
         builder.AddRootCbv(0, D3D12_SHADER_VISIBILITY_ALL);
         builder.AddSrvTable(0, 3, D3D12_SHADER_VISIBILITY_PIXEL);  // t0(未用) / t1 ramp / t2 shadow array
+        builder.AddRootSrv(3, D3D12_SHADER_VISIBILITY_VERTEX);     // t3 hero anim
         builder.AddStaticSampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
                                  D3D12_SHADER_VISIBILITY_PIXEL);
         builder.AddStaticSampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
@@ -62,6 +64,10 @@ void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMA
     ComPtr<IDxcBlob> outlinePs = compiler.Compile(L"Prop.hlsl", L"PSOutline", compiler.PsProfile());
     ComPtr<IDxcBlob> contactVs = compiler.Compile(L"Prop.hlsl", L"VSContact", compiler.VsProfile());
     ComPtr<IDxcBlob> contactPs = compiler.Compile(L"Prop.hlsl", L"PSContact", compiler.PsProfile());
+    // P1.5 H-04：主角入口（查逐帧动画表）。单独一套 PSO 而不是给共享入口加分支，
+    //   是因为 CollectiblePass 也复用 VSMain/VSOutline，改共享顶点签名会让它的 PSO 建不出来。
+    ComPtr<IDxcBlob> heroVs = compiler.Compile(L"Prop.hlsl", L"VSMainHero", compiler.VsProfile());
+    ComPtr<IDxcBlob> heroOutlineVs = compiler.Compile(L"Prop.hlsl", L"VSOutlineHero", compiler.VsProfile());
 
     // 槽 0：PropVertex（48B）；槽 1：PropInstance（48B，PER_INSTANCE_DATA）
     D3D12_INPUT_ELEMENT_DESC layout[] = {
@@ -85,6 +91,11 @@ void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMA
         pso.PS = {psBlob->GetBufferPointer(), psBlob->GetBufferSize()};
         pso.InputLayout = {layout, _countof(layout)};
         SI_CHECK(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pso)), "CreateGraphicsPipelineState(Prop)");
+
+        // P1.5：主角主通道 PSO（同布局、同根签名，只有 VS 换成查动画表的 VSMainHero）
+        pso.VS = {heroVs->GetBufferPointer(), heroVs->GetBufferSize()};
+        SI_CHECK(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_heroPso)),
+                 "CreateGraphicsPipelineState(PropHero)");
     }
 
     // ── 描边 PSO：CULL_FRONT（只画背面壳）+ 不写深度 ──
@@ -97,6 +108,11 @@ void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMA
         pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         SI_CHECK(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_outlinePso)),
                  "CreateGraphicsPipelineState(PropOutline)");
+
+        // P1.5：主角描边 PSO（用逐帧平滑法线外扩，重合顶点不裂）
+        pso.VS = {heroOutlineVs->GetBufferPointer(), heroOutlineVs->GetBufferSize()};
+        SI_CHECK(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_heroOutlinePso)),
+                 "CreateGraphicsPipelineState(PropHeroOutline)");
     }
 
     // ── 接触阴影 PSO：alpha 混合、不写深度、双面 ──
@@ -123,15 +139,19 @@ void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMA
                  "CreateGraphicsPipelineState(PropContact)");
     }
 
-    // ── 阴影通道：与 VegetationPass 阴影相同的根常量布局，复用 ShadowDepth.hlsl 的实例化入口 ──
+    // ── 阴影通道：与 VegetationPass 相同的 b0 布局，P1.5 追加 b1（heroAnim0/1）+ 根 SRV t3，
+    //      主角另用 VSMainHero 入口（植被/静态道具仍走 VSMainInstanced，输入布局与前一致） ──
     {
         RootSignatureBuilder builder;
         builder.AddRootConstants(0, 16, D3D12_SHADER_VISIBILITY_VERTEX);
+        builder.AddRootConstants(1, 8, D3D12_SHADER_VISIBILITY_VERTEX);   // heroAnim0 / heroAnim1
+        builder.AddRootSrv(3, D3D12_SHADER_VISIBILITY_VERTEX);            // t3 hero anim
         m_shadowRootSignature = builder.Build(device, L"PropShadowRootSignature",
                                               D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
     }
 
     ComPtr<IDxcBlob> shadowVs = compiler.Compile(L"ShadowDepth.hlsl", L"VSMainInstanced", compiler.VsProfile());
+    ComPtr<IDxcBlob> heroShadowVs = compiler.Compile(L"ShadowDepth.hlsl", L"VSMainHero", compiler.VsProfile());
     D3D12_INPUT_ELEMENT_DESC shadowLayout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"INSTPOS", 0, DXGI_FORMAT_R32G32B32_FLOAT, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1},
@@ -165,10 +185,18 @@ void PropPass::Create(ID3D12Device* device, ShaderCompiler& compiler, DXGI_FORMA
     SI_CHECK(device->CreateGraphicsPipelineState(&spso, IID_PPV_ARGS(&m_shadowPso)),
              "CreateGraphicsPipelineState(PropShadow)");
 
-    LogInfo("道具 Pass 就绪（主通道 + 接触阴影 + 细描边 + 阴影实例化）");
+    // P1.5：主角阴影 PSO（同布局、同根签名，VS 换成查动画表的 VSMainHero）
+    spso.VS = {heroShadowVs->GetBufferPointer(), heroShadowVs->GetBufferSize()};
+    SI_CHECK(device->CreateGraphicsPipelineState(&spso, IID_PPV_ARGS(&m_heroShadowPso)),
+             "CreateGraphicsPipelineState(PropHeroShadow)");
+
+    LogInfo("道具 Pass 就绪（主通道 + 接触阴影 + 细描边 + 阴影实例化；主角 3 套 Hero PSO）");
 }
 
 void PropPass::Destroy() {
+    m_heroShadowPso.Reset();
+    m_heroOutlinePso.Reset();
+    m_heroPso.Reset();
     m_shadowPso.Reset();
     m_contactPso.Reset();
     m_outlinePso.Reset();
@@ -195,6 +223,8 @@ void PropPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS
     list->SetGraphicsRootSignature(m_rootSignature.Get());
     list->SetGraphicsRootConstantBufferView(0, frameConstants);
     list->SetGraphicsRootDescriptorTable(1, srvHeap.Gpu(srvTableBase));
+    // P1.5 H-04：主角动画表走根 SRV（静态道具不读它）
+    list->SetGraphicsRootShaderResourceView(2, props.HeroAnimGpuAddress());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     // 1) 接触阴影（贴地暗斑，先画；不写深度，道具再覆盖上去）
@@ -207,11 +237,12 @@ void PropPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS
         list->DrawIndexedInstanced(props.ContactIndexCount(), 1, 0, 0, 0);
     }
 
-    // 2) 道具主体
-    list->SetPipelineState(m_pso.Get());
+    // 2) 道具主体（主角网格换 Hero PSO：位置从逐帧动画表取）
     for (uint32_t i = 0; i < props.MeshCount(); ++i) {
         const PropDrawData& d = props.Draw(i);
         if (d.indexCount == 0 || d.instanceCount == 0) continue;
+        const bool heroMail = props.Mesh(i).heroAnim && m_heroPso;
+        list->SetPipelineState(heroMail ? m_heroPso.Get() : m_pso.Get());
         const D3D12_VERTEX_BUFFER_VIEW vbs[2] = {d.meshVb, d.instanceVb};
         list->IASetVertexBuffers(0, 2, vbs);
         list->IASetIndexBuffer(&d.meshIb);
@@ -220,11 +251,12 @@ void PropPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS
 
     // 3) 细描边（inverted hull，只画背面壳；不写深度）
     if (drawOutline && m_outlinePso) {
-        list->SetPipelineState(m_outlinePso.Get());
         for (uint32_t i = 0; i < props.MeshCount(); ++i) {
             if (!props.Mesh(i).outlineUsed) continue;
             const PropDrawData& d = props.Draw(i);
             if (d.indexCount == 0 || d.instanceCount == 0) continue;
+            const bool heroMail = props.Mesh(i).heroAnim && m_heroOutlinePso;
+            list->SetPipelineState(heroMail ? m_heroOutlinePso.Get() : m_outlinePso.Get());
             const D3D12_VERTEX_BUFFER_VIEW vbs[2] = {d.meshVb, d.instanceVb};
             list->IASetVertexBuffers(0, 2, vbs);
             list->IASetIndexBuffer(&d.meshIb);
@@ -242,11 +274,17 @@ void PropPass::RenderShadow(ID3D12GraphicsCommandList* list, const XMMATRIX& lig
     list->SetPipelineState(m_shadowPso.Get());
     list->SetGraphicsRootSignature(m_shadowRootSignature.Get());
     list->SetGraphicsRoot32BitConstants(0, 16, &mat._11, 0);
+    // P1.5 H-05：阴影 pass 与主通道吃同一份姿态 → 主角影子跟着动作走，不与身体错开
+    const XMFLOAT4 anim01[2] = {props.HeroAnim0(), props.HeroAnim1()};
+    list->SetGraphicsRoot32BitConstants(1, 8, anim01, 0);
+    list->SetGraphicsRootShaderResourceView(2, props.HeroAnimGpuAddress());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     for (uint32_t i = 0; i < props.MeshCount(); ++i) {
         const PropDrawData& d = props.Draw(i);
         if (d.indexCount == 0 || d.instanceCount == 0) continue;
+        const bool heroMail = props.Mesh(i).heroAnim && m_heroShadowPso;
+        list->SetPipelineState(heroMail ? m_heroShadowPso.Get() : m_shadowPso.Get());
         const D3D12_VERTEX_BUFFER_VIEW vbs[2] = {d.meshVb, d.instanceVb};
         list->IASetVertexBuffers(0, 2, vbs);
         list->IASetIndexBuffer(&d.meshIb);

@@ -7,13 +7,16 @@
 
 #include <cmath>
 #include <cwchar>
+#include <filesystem>
 #include <string>
 
 #include "core/Log.h"
 #include "core/Timer.h"
 #include "core/Window.h"
 #include "gameplay/GameFlow.h"
+#include "gameplay/HeroAnim.h"
 #include "render/Renderer.h"
+#include "scene/Props.h"
 #include "scene/Terrain.h"
 #include "world/WorldRuntime.h"
 
@@ -88,6 +91,122 @@ std::wstring Utf8ToWide(const char* text) {
     std::wstring out(static_cast<size_t>(len - 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text, -1, out.data(), len);
     return out;
+}
+
+// 资源目录：与 Renderer::ResolveAssetRoot 同规则（优先 exe 同级 assets/，其次工作目录）
+std::wstring AssetRoot() {
+    wchar_t exePath[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (len > 0) {
+        const std::filesystem::path candidate = std::filesystem::path(exePath).parent_path() / L"assets";
+        if (std::filesystem::exists(candidate)) return candidate.wstring();
+    }
+    return L"assets";
+}
+
+// P1.5 H-04：--hero-check —— 只读 hero.sihero 做格式/统计自检（无窗口、无 GPU）
+bool RunHeroCheck() {
+    si::Props props;
+    const std::wstring path = AssetRoot() + L"/hero.sihero";
+    const bool ok = props.LoadHero(path);
+    if (!ok) {
+        // 具体失败原因已由 LoadHero 打印（路径/长度/常量不一致）
+        si::LogError("--hero-check 失败：资产读不出或与着色器常量不一致");
+        return false;
+    }
+    // 逐段核对 HeroAnim.h 的段表与文件一致（错位会让动作整体串帧）
+    bool tableOk = true;
+    for (size_t i = 0; i < static_cast<size_t>(si::HeroClip::Count); ++i) {
+        const si::HeroClipDesc& d = si::kHeroClips[i];
+        si::LogInfo("  段表 %zu：%s first=%u frames=%u loop=%d", i, d.name, d.firstFrame, d.frameCount,
+                    d.loop ? 1 : 0);
+        if (d.firstFrame + d.frameCount > si::kHeroFrameCount) tableOk = false;
+    }
+    if (!tableOk) si::LogError("--hero-check：HeroAnim.h 的段表越界（与烘焙脚本不同步）");
+    si::LogInfo("--hero-check 结果：v=%u f=%u %s", props.HeroAnimVertexCount(), props.HeroAnimFrameCount(),
+                tableOk ? "OK" : "段表不一致");
+    return tableOk;
+}
+
+// P1.5 H-06：--anim-sim —— 离线跑动画状态机时间线（Idle→Walk→Run→交互→欢呼→驾船隐藏）
+bool RunAnimSim() {
+    constexpr float kDt = 1.0f / 60.0f;
+    bool ok = true;
+    auto check = [&](bool cond, const char* what) {
+        if (!cond) {
+            ok = false;
+            si::LogError("--anim-sim 断言失败：%s", what);
+        }
+    };
+    // 每个 tick 都验证帧号合法（越界会读到别的段的帧 → 动作诡异但不崩溃）
+    auto frameOk = [](const si::HeroAnimPose& p) {
+        const float v[6] = {p.anim0.x, p.anim0.y, p.anim0.w, p.anim1.x, p.anim0.z, p.anim1.y};
+        for (int i = 0; i < 6; ++i) {
+            if (!(v[i] >= 0.0f) || v[i] > static_cast<float>(si::kHeroFrameCount - 1) + 0.001f) return false;
+        }
+        return true;
+    };
+
+    si::HeroAnim anim;
+    anim.Reset();
+    si::PlayerPose pose{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, false};
+
+    auto tick = [&](float seconds, float speed, bool onFoot) {
+        pose.speed = speed;
+        const int steps = static_cast<int>(seconds / kDt);
+        for (int i = 0; i < steps; ++i) {
+            anim.Update(kDt, pose, onFoot);
+            if (!frameOk(anim.Pose())) check(false, "帧号越界");
+        }
+    };
+
+    // 1) 静止 1 s → Idle
+    tick(1.0f, 0.0f, true);
+    check(std::string(anim.BaseClipName()) == "Idle", "静止应播 Idle");
+    check(anim.Pose().anim0.x >= 0.0f && anim.Pose().anim0.x <= 12.0f, "Idle 帧应在 0..12");
+
+    // 2) 走 1 s（2 m/s）→ Walking_A（13..25）
+    tick(1.0f, 2.0f, true);
+    check(std::string(anim.BaseClipName()) == "Walking_A", "低速应播 Walking_A");
+    check(anim.Pose().anim0.x >= 13.0f && anim.Pose().anim0.x <= 25.0f, "Walk 帧应在 13..25");
+
+    // 3) 跑 1 s（7 m/s）→ Running_A（26..35）
+    tick(1.0f, 7.0f, true);
+    check(std::string(anim.BaseClipName()) == "Running_A", "高速应播 Running_A");
+    check(anim.Pose().anim0.x >= 26.0f && anim.Pose().anim0.x <= 35.0f, "Run 帧应在 26..35");
+
+    // 4) 击碎岩石 → Chop（B 层 53..66），1.5 s 后自动混出
+    anim.NotifyInteract("BREAK");
+    tick(0.1f, 0.0f, true);
+    check(anim.OneShotActive(), "Chop 应处于激活");
+    check(std::string(anim.OneShotName()) == "1H_Melee_Attack_Chop", "BREAK 应播 Chop");
+    check(anim.Pose().anim0.w >= 53.0f && anim.Pose().anim0.w <= 66.0f, "Chop 帧应在 53..66");
+    tick(2.0f, 0.0f, true);
+    check(!anim.OneShotActive() && anim.OneShotWeight() <= 0.0001f, "Chop 播完应回到基础循环");
+
+    // 5) 点亮石灯（非 BREAK）→ Interact（36..52）
+    anim.NotifyInteract("LIGHT");
+    tick(0.05f, 0.0f, true);
+    check(std::string(anim.OneShotName()) == "Interact", "LIGHT 应播 Interact");
+    check(anim.Pose().anim0.w >= 36.0f && anim.Pose().anim0.w <= 52.0f, "Interact 帧应在 36..52");
+    tick(2.0f, 0.0f, true);
+
+    // 6) 通关 → Cheer（67..87），播完停在末帧保持到 3.2 s 后再混出
+    anim.NotifyCleared();
+    tick(2.5f, 0.0f, true);
+    check(std::string(anim.OneShotName()) == "Cheer", "通关应播 Cheer");
+    check(anim.OneShotWeight() > 0.99f, "Cheer 保持段权重应为 1");
+    check(anim.Pose().anim0.w >= 67.0f && anim.Pose().anim0.w <= 87.0f, "Cheer 帧应在 67..87");
+    tick(3.0f, 0.0f, true);
+    check(!anim.OneShotActive(), "Cheer 保持结束应混出");
+
+    // 7) 驾船 → 隐藏并复位待机
+    tick(0.5f, 0.0f, false);
+    check(anim.Hidden(), "驾船应隐藏角色");
+    check(anim.Pose().anim1.z <= 0.0001f, "隐藏时不应残留一次性动作权重");
+
+    si::LogInfo("--anim-sim 结束：%s", ok ? "全部断言通过" : "存在失败项");
+    return ok;
 }
 
 }  // namespace
@@ -166,6 +285,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::LogInfo("--flow-sim 结束（岛 %u），code=%d", islandId, code);
         si::LogShutdown();
         return code;
+    }
+
+    // P1.5 H-04：--hero-check 只读 assets/hero.sihero 做格式/段表自检（无窗口、无 GPU）
+    if (std::wcsstr(GetCommandLineW(), L"--hero-check") != nullptr) {
+        const bool ok = RunHeroCheck();
+        si::LogInfo("--hero-check 结束，code=%d", ok ? 0 : 1);
+        si::LogShutdown();
+        return ok ? 0 : 1;
+    }
+
+    // P1.5 H-06：--anim-sim 只跑动画状态机时间线与断言（无窗口、无 GPU）
+    if (std::wcsstr(GetCommandLineW(), L"--anim-sim") != nullptr) {
+        const bool ok = RunAnimSim();
+        si::LogInfo("--anim-sim 结束，code=%d", ok ? 0 : 1);
+        si::LogShutdown();
+        return ok ? 0 : 1;
     }
 
     int exitCode = 0;

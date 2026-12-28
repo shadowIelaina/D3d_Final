@@ -131,6 +131,7 @@
     <ClCompile Include="src\audio\Audio.cpp" />
     <ClCompile Include="src\gameplay\GameSession.cpp" />
     <ClCompile Include="src\gameplay\GameFlow.cpp" />
+    <ClCompile Include="src\gameplay\HeroAnim.cpp" />
     <ClCompile Include="src\gameplay\GameInput.cpp" />
     <ClCompile Include="src\gameplay\PlayerController.cpp" />
     <ClCompile Include="src\gameplay\BoatController.cpp" />
@@ -183,6 +184,7 @@
     <ClInclude Include="src\gameplay\GameContract.h" />
     <ClInclude Include="src\gameplay\GameSession.h" />
     <ClInclude Include="src\gameplay\GameFlow.h" />
+    <ClInclude Include="src\gameplay\HeroAnim.h" />
     <ClInclude Include="src\gameplay\FallRespawn.h" />
     <ClInclude Include="src\gameplay\GameInput.h" />
     <ClInclude Include="src\gameplay\PlayerController.h" />
@@ -199,6 +201,7 @@
     <None Include="shaders\Water.hlsl" />
     <None Include="shaders\CloudBillboard.hlsl" />
     <None Include="shaders\ShadowDepth.hlsl" />
+    <None Include="shaders\common\HeroAnim.hlsl" />
     <None Include="shaders\Post.hlsl" />
     <None Include="shaders\common\Common.hlsl" />
     <None Include="shaders\common\Noise.hlsl" />

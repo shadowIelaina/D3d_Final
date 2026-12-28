@@ -1879,3 +1879,111 @@ Daniel Ilett「Stylised Water」复刻（Voronoi 泡沫纹理 + 暗色环纹 + �
 - 本轮没有逐帧 A/B diff（水面、植被、云本身在动画，两次运行无法逐像素对齐），移动稳定性以「无时间项」的代码性质 + 固定机位近 / 远景截图作证；**走动 / 转镜头 / 航行的观感仍需用户实机确认**。
 - `GameContract.h` 零改动；`PerFrameConstants` 从 624 → 640 B（纯渲染常量，双端 `static_assert` 已同步）。
 - 着色器里留了一个**默认不定义**的 #ifdef SI_SHADOW_DEBUG（定义后 StylizedShade 直接输出阴影可见度灰度），用于以后核对 acne / 影落地；正常构建不含该分支，零运行时开销。
+
+## 2026-12-29 02:30 [主角] P1.5 H-01~H-09：KayKit Knight 离线逐帧顶点动画接入
+
+**目标**：把程序化 Q 版占位主角换成 **KayKit Adventurers「Knight」原版完整外观**（CC0，头盔 + 披风 + 右手剑 + 左手盾），保持工程零第三方依赖。
+
+**做法**：离线逐帧烘焙顶点动画，运行时只查表。
+`Knight.glb ──tools/bake_hero.py（纯 Python 标准库）──▶ assets/hero.sihero ──▶ 根 SRV t3 ──▶ VS 两次查表 + 一次插值`
+
+**H-01 资产入库**
+- `tools/hero_src/Knight.glb`（3.49 MiB）：41 骨 / 6 蒙皮件（身/头/双臂/双腿）/ 4 刚体挂件（`Knight_Helmet` / `Knight_Cape` / `1H_Sword` / `Spike_Shield`）/ 7 段动画，另隐藏 5 个重复备选件（`2H_Sword`、`1H_Sword_Offhand`、3 面备用盾）。
+- 许可 → `assets/licenses/KayKit_Adventurers_LICENSE.txt`；`ASSETS.md` 新增「主角（P1.5）」整节 + 授权行 + 复现命令，并修正「CC0_KayKit_* ❌ 不用」的口径（那行说的是四个场景包；Adventurers 角色包只取一个模型，图集贴图问题用「离线取样写进顶点色」绕过）。
+
+**H-02 烘焙脚本 `tools/bake_hero.py`**
+- 自写 GLB 解析（chunk 拆 JSON/BIN）+ 访问器读取（含 byteStride 非紧凑、归一化整数）。
+- 节点树在每帧按采样 TRS 重算全局矩阵（四元数 slerp、平移/缩放 lerp）；蒙皮件走 **4 影响 LBS**：`jointGlobal × inverseBind`，权重和归一化；刚体挂件直接乘自身节点全局矩阵。
+- **左手系转换**：`x = -x` 同时翻转三角形绕序（KayKit 是右手系，不转会导致左右手互换 + 面朝 -Z）。
+- **配色**：调色板贴图（glb 内嵌 PNG，自写 PNG 解码含 Paeth 反滤波）按 `TEXCOORD_0` 最近邻取样写进顶点色，`a` 通道填 0 = Ramp 行 0（Cel 三阶），`extra = (0.80, 0)`。
+- **归一化**：以 Idle 第 0 帧包围盒把高度缩到 **1.60 m**（= `kPlayerHeight`），脚底 y=0、XZ 居中。
+- **平滑法线**：逐帧把重合顶点按 **1 mm 量化分组**求平均（与原始法线同向），供 inverted-hull 描边用——直接用法线外扩会在蒙皮接缝处裂开。
+- 段表：循环段 `frames = round(dur×12)`、一次性段 `+1` 帧，`t` 均匀采样；共 **88 帧**（Idle 0-12 / Walking_A 13-25 / Running_A 26-35 / Interact 36-52 / Chop 53-66 / Cheer 67-87）。
+- 输出格式（小端）：`64 B 头`（magic `SIHERO1\n` + 6×u32 + 32 B 保留）+ `44 B×6 段表` + `bbox 24 B` + `u32 索引` + `float4×N 顶点色` + `float2×N extra` + `float3×N×F pos / nrm / snrm` 三段。
+- 产物：`assets/hero.sihero` **16,750,120 B（15.97 MB）**；脚本自检「文件长度 == 声明长度」逐字节相等。
+- `--sheet` 额外用纯 Python 光栅化（正交投影 + 简单 Lambert + z-buffer + 自写 PNG 编码）出 `docs/assets/preview_hero_bake.png`（8 姿态：正面 / 3-4 / 侧面 / 背面）。
+
+**H-03 离线核对**
+- 拼图与原版预览一致：**剑在右手、盾在左手**（镜像没造成左右互换）、面朝 +Z、灰甲 + 红宝石 + 红裙红披风 + 尖刺头盔与尖刺盾、脚底贴地、高 1.600 m。
+
+**H-04 引擎加载与静态显示**
+- `core/RootSignatureBuilder`：新增 `AddRootSrv(reg, visibility, space)`（`D3D12_ROOT_PARAMETER_TYPE_SRV`，无描述符）。
+- `scene/Props`：`LoadHero(path)`（magic/version/文件长度/顶点数/帧数/段表全校验，失败保留程序化兜底并 `LogWarn` 说明原因）、`HeroAnimGpuAddress()`、`SetHeroAnim/HeroAnim0/1`、CPU 侧 `m_heroAnim` 保留（设备重建可重传）；`PropMeshInfo::heroAnim` 标记该网格走 Hero 入口。
+- 日志中文化坑：`LogWarn("...%ls", wstring)` 在 C locale 下 `%ls` 转换失败，**整行变空**；改为 `PathToUtf8()` + `%s`。
+- `FrameConstants.h` / `SharedTypes.h`：`PerFrameConstants` **640 → 672 B**（末尾加 `heroAnim0` / `heroAnim1`），偏移 640/656 与 size 672 双端 `static_assert`。
+- `shaders/common/HeroAnim.hlsl`：`#define SI_HERO_VERT_COUNT 5227`、`StructuredBuffer<float3> gHeroAnim : register(t3)`、`HeroSampleFrame` / `SampleHeroPose`（A/B 各取相邻两帧 lerp，再按权重混合；法线同样 lerp + normalize）。
+- `shaders/Prop.hlsl`：新增 `HeroVSInput`（字段与 `VSInput` 相同 + `SV_VertexID`）、`VSMainHero`、`VSOutlineHero`（用 `hp.snrm` 外扩）；`PropLocalMotion` 参数摊平成标量以便两套结构复用。
+- `PropPass`：主/描边/阴影各加一套 Hero PSO（同一根签名、同一输入布局，只换 VS 入口）；`Render` 按 `props.Mesh(i).heroAnim` 选 PSO；主通道与阴影都 `SetGraphicsRootShaderResourceView(2, props.HeroAnimGpuAddress())`。
+
+**H-05 阴影同步**
+- `ShadowDepth.hlsl`：新增 `cbuffer HeroAnimConstants : register(b1)` + `VSMainHero`（`VSMainInstanced` 保持原样给植被）。
+- `PropPass::RenderShadow`：每个级联额外喂 `b1 = (heroAnim0, heroAnim1)` + 根 SRV t3 → **主通道 / 描边 / 阴影三 Pass 同一份姿态**，影子跟动作走。
+
+**H-06 动画状态机 `gameplay/HeroAnim`**
+- 纯逻辑、不 include 渲染头；输入 `dt + PlayerPose + onFoot`，输出 `HeroAnimPose{anim0, anim1}`。
+- 基础循环段按 `pose.speed` 选 Idle / Walk / Run，播放速率按速度缩放（Walk `speed/4.2`、Run `speed/6.4`，各带上下限）；切段时 A = 旧段继续走、B = 新段从 0 帧起，**0.12 s 交叉淡入**。
+- 一次性动作：**0.08 s 混入**、播完 **0.12 s 混出**；Cheer 带「停末帧 3.2 s」保持（覆盖 3.6 s 结算环绕运镜）。新动作可打断旧动作且权重不跳变。
+- `onFoot=false`（驾船 / 上下船过渡）→ 隐藏标记 + 状态复位待机；从船上回步行直接落回 Idle，不做交叉淡入（避免切回瞬间抽一帧）。
+- `--anim-sim`：离线 1/60 s 步进跑完整条时间线，逐 tick 断言帧号合法，覆盖「静止 Idle / 2 m/s Walk / 7 m/s Run / BREAK→Chop 自动混出 / LIGHT→Interact / 通关 Cheer 保持 / 驾船隐藏」。
+
+**H-07 接线**
+- `GameSession::Update` 每帧 `m_heroAnim.Update(dt, m_player.Pose(), m_mode == OnFoot)`（放在 `actions = Poll` 之后、所有演出早退之前，冻结帧也推进）。
+- 交互成功（`InteractableSystem::Trigger` 返回 true）→ `NotifyInteract(promptKey)`：`BREAK` → Chop，其余 → Interact。
+- `stageChanged → FlowStage::Cleared` → `NotifyCleared()`（Cheer）。
+
+**H-08 视觉收尾**
+- 缩放 1.2 → **1.0**（新模型已按 1.60 m 实高烘焙，`HeroAnimLoaded()` 时生效，兜底占位仍 1.2）；描边系数 0.6（世界墨线 ≈1.32 cm）。
+- F1 面板新增「角色 : 动画 %s」（`UiText::HudHero`）；`HeroAnim::DebugLine` **只输出 ASCII**（汉字字形由 `UiText::Vocabulary()` 统一收集，散写中文会变成 '?'）。
+- 实机截图（`--bench --bench-view=0` 固定机位，俯视角色脚下）：骑士完整出图，头盔/盔甲/红宝石/右手剑/左手盾/墨线描边/接触阴影正常，站在坡面上不浮空；HUD 读数 `角色 : 动画 Idle f4.4  0.0 m/s` 正常刷新。
+
+**踩坑（重要）**：初版把动画标记做成 `PropInstance.pad0 → anim`，并在 `Prop.hlsl` 的共享 `VSInput` 里加 `INSTANIM` + `SV_VertexID`。结果 **`CollectiblePass` 复用同一个 `VSMain` / `VSOutline`，输入布局还是旧的** → 启动 `CreateGraphicsPipelineState(Collectible)` 返回 `E_INVALIDARG`，游戏直接 `code=1` 退出（收集物 Pass 建 PSO 在道具 Pass 之后）。改成「共享入口一行不动 + 主角单独 `VSMainHero`/`VSOutlineHero`/`VSMainHero` 入口与独立 PSO」后恢复正常，`CollectiblePass` / `VegetationPass` 零改动。教训写进 `COLLABORATION.md`：**`Prop.hlsl` 的共享入口被别的 Pass 复用，改共享顶点签名等于改别人的 PSO。**
+
+**验证**
+- `MSBuild /p:Configuration=Release /p:Platform=x64`：exit 0、**0 warning / 0 error**。
+- `--hero-check`：PASS（`主角资产就绪：hero（5227 v / 5432 tri / 88 帧 / 6 段，15.97 MB，高 1.60 m）`，6 段表与 `HeroAnim.h` 逐项对齐）。
+- `--anim-sim`：`全部断言通过`，exit 0。
+- 实机启动（`--bench --bench-view=0`）：`island.log` **无 ERROR**；截图见 `bin/_hero_shot.png`。
+- `--flow-sim --island 1`：exit 0、PASS（主角动画不影响流程）。
+
+**遗留 / 取舍**
+- 只烘 6 段，缺 Jump / 受击 / 死亡；加段落要同步改 `HeroAnim.h` 的段表并重烘（`--hero-check` 会拦住不一致）。
+- 步频按速度线性缩放，**脚是否打滑只能真机看**；`kWalkRef` / `kRunRef` / `kFade*` 都是 `HeroAnim.h` 里的可调常量。
+- 未做 LOD / 远处降帧；主角 5432 三角 + 15.79 MB 动画缓冲（一次性常驻）。
+- 真人交互手感（点灯 / 击碎 / 推块 / 登顶欢呼）与走跑观感**待用户实机复测**；本轮自动注入的按键没能送进前台窗口（`SetForegroundWindow` 被系统拒绝），HUD 读数停在 `Idle`，所以走/跑只由 `--anim-sim` 覆盖。
+- 改动留工作区，未提交。
+
+## 2026-12-29 02:35 [主角] P1.5 修复：动画表寻址布局不匹配（待机 3 倍速 + 奔跑模型炸开）
+
+**用户复测反馈**：「人物不动的时候也会播放跑动的动画，正常按 shift 奔跑时反而会变成一坨乱七八糟的形状。」
+
+**根因**：`hero.sihero` 的 pos / nrm / snrm 三段是**整块连续存放**（块主序：全部位置 → 全部法线 → 全部平滑法线，每块 `F×N` 个 float3），而 `shaders/common/HeroAnim.hlsl` 首版沿用详案里的 `(frame * 3 + kind) * N + vid`，那是「按帧交错」的寻址。两者错位后：
+- 位置实际读到第 `frame*3` 帧 → **播放速度 3 倍**，站着不动也像在跑步（Idle 只覆盖 0..12 帧，`f*3` 会直接跨到 36+）；
+- `frame ≥ F/3 ≈ 30` 之后索引越过位置段、**把法线当坐标读** → Run 段（26~35）后半全部错乱，整只模型炸开。
+
+**修复**：
+- `HeroAnim.hlsl`：新增 `#define SI_HERO_FRAME_COUNT 88`，`HeroFetch` 改为 `kind * (F*N) + frame * N + vid`，并加注释说明为什么不能写成按帧交错（含失败症状，避免后人"优化"回去）。
+- `HeroAnim.h`：`static_assert(kHeroFrameCount == 88)`，注释标明块主序公式，与 HLSL 宏一一对应。
+- `Props::LoadHero`：新增**加载期布局自检**——① 法线块按 `F*N` 偏移抽样必须是单位向量；② 逐帧对全部顶点求最低 `y`，全部帧都必须 ≥ −0.35 m（读到法线段会塌到 −1 附近）。任一条不过就 `LogWarn` 明确指向「着色器 HeroFetch 寻址/块序不一致」。
+- 道具侧 `LoadHero` 解析第 0 帧静止顶点的偏移（`animF + v*3` / `animF + F*N*3 + v*3`）本来就是块主序，无需改动——也就是说**只有着色器写错了**，C++ 与烘焙脚本两侧一直是一致的。
+
+**验证**：
+- Release 重建：0 warning / 0 error。
+- `--hero-check`：`主角动画表布局自检通过：块主序 3×88×5227，逐帧最低点 -0.032 ~ 0.069 m`（88 帧全部落在位置段且脚底贴地；若仍是旧寻址，后 58 帧会读法线、最低点掉到 ≈ −1）。
+- `--anim-sim`：全部断言通过（状态机未受影响）。
+- 实机（`--bench --bench-view=0` 固定俯视机位）：骑士呈自然待机站姿（双臂垂下、右手剑尖朝下、左手盾贴身、双腿并拢贴地），不再是跑步/错乱姿态；截图 `bin/_hero_shot.png`。
+
+**教训**：二进制自定义格式「写」和「读」必须共享同一个布局声明。本轮 `bake_hero.py`（写）、`Props.cpp`（读）一致，只有 `HeroAnim.hlsl`（另一处读）写成了另一种排布——**凡是第三处读同一份数据，就要在加载期加一条能证伪的自检**，不要只靠肉眼看画面。
+
+
+## 2026-12-29 02:40 [主角] P1.5 用户实机复测通过，阶段收口
+
+**结论**：用户复测「没问题了」——待机 / 走 / 跑 / Shift 加速 / 点灯 / 击碎 / 推块 / 登顶欢呼全部正常，P1.5（H-01~H-09）**完成并验收**。
+
+**本轮交付清单（工作区，未提交）**：
+- 新增：`tools/bake_hero.py`、`tools/hero_src/Knight.glb`、`assets/hero.sihero`（15.97 MB）、`assets/licenses/KayKit_Adventurers_LICENSE.txt`、`docs/assets/preview_hero_bake.png`、`src/gameplay/HeroAnim.h/.cpp`、`shaders/common/HeroAnim.hlsl`
+- 修改（代码）：`RootSignatureBuilder.h/.cpp`（`AddRootSrv`）、`Props.h/.cpp`（`LoadHero` + 动画缓冲 + 布局自检）、`PropPass.h/.cpp`（3 套 Hero PSO）、`Prop.hlsl`（`HeroVSInput` / `VSMainHero` / `VSOutlineHero`）、`ShadowDepth.hlsl`（`VSMainHero` + `b1`）、`SharedTypes.h` + `FrameConstants.h`（640→672 B）、`GameSession.h/.cpp`（状态机与一次性动作接线）、`Renderer.cpp`（加载 + 每帧姿态 + F1 读数 + 缩放 1.0）、`main.cpp`（`--hero-check` / `--anim-sim`）、`UiText.h`（`HudHero`）、`StylizedIsland.vcxproj`（新文件登记）
+- 修改（文档）：`README.md`、`ASSETS.md`、`STATUS.md`（三·二十一 + 三·/四/一）、`WORKLOG.md`、`ROADMAP_V2.md`、`PLAN_HERO.md`、`COLLABORATION.md`、`PERFORMANCE.md`
+
+**收口状态**：Release 0 warning / 0 error；`--hero-check` PASS（含布局自检）；`--anim-sim` PASS；`--flow-sim --island 1` PASS；显存 +15.79 MiB。
+
+**仍待做（不在本轮范围）**：F9 设备重建后主角复查；走跑步频打滑的细调（`kWalkRef` / `kRunRef`）；P2 V-18 数据收口与 P3 V-22 / V-26、P4、P5。

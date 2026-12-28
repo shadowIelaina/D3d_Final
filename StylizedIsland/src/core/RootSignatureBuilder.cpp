@@ -27,6 +27,17 @@ RootSignatureBuilder& RootSignatureBuilder::AddRootCbv(uint32_t shaderRegister,
     return *this;
 }
 
+RootSignatureBuilder& RootSignatureBuilder::AddRootSrv(uint32_t shaderRegister,
+                                                       D3D12_SHADER_VISIBILITY visibility, uint32_t space) {
+    D3D12_ROOT_PARAMETER p{};
+    p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    p.ShaderVisibility = visibility;
+    p.Descriptor.ShaderRegister = shaderRegister;
+    p.Descriptor.RegisterSpace = space;
+    m_params.push_back(p);
+    return *this;
+}
+
 RootSignatureBuilder& RootSignatureBuilder::AddSrvTable(uint32_t shaderRegister, uint32_t count,
                                                         D3D12_SHADER_VISIBILITY visibility, uint32_t space) {
     auto ranges = std::make_unique<D3D12_DESCRIPTOR_RANGE[]>(1);

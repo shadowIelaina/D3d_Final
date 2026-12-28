@@ -189,6 +189,8 @@
 
 ### 阶段 P1.5 —— 主角模型与动画（KayKit Knight，2.5~3 天；详案 `docs/PLAN_HERO.md`）
 
+> **状态（2026-12-29 02:30）：✅ H-01~H-09 全部落地**（改动留工作区），实施记录见 `STATUS.md` 三·二十一。实际数字与下面验收表的差异：`hero.sihero` **15.97 MB**（非 16.6）；`PerFrameConstants` **640→672 B**（V-27 已先加到 640）；动画标记**没有进共享 `VSInput`**，而是主角单开 `HeroVSInput` / `VSMainHero` / `VSOutlineHero` 入口 + 3 套 Hero PSO（`CollectiblePass` 复用 `Prop.hlsl` 的 `VSMain`，改共享签名会让它 `E_INVALIDARG` 致命退出）。`--hero-check` / `--anim-sim` 双 PASS，实机固定机位出图正常；**用户实机复测通过（2026-12-29 02:40，待机/走/跑/交互全部正常）**，F9 设备重建后的主角复查未做。
+
 > 模型已定：KayKit Adventurers 1.0 · Knight，**原版完整外观**（头盔 + 披风 + 右手 1H_Sword + 左手 Spike_Shield），不改模型不改配色；休闲版仅作 `bake_hero.py --variant casual`。技术路线：**离线逐帧烘焙顶点动画**（`hero.sihero` ≈16.6 MB，5227 顶点 / 5432 三角 / 6 段动画 88 帧 @12fps），主通道 / 背面描边 / 阴影三个 pass 共读一块 StructuredBuffer，天然一致。可与 P0 并行，H-07 依赖 V-11/V-15。
 
 | 任务 | 内容 | 验收 |

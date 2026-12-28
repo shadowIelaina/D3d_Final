@@ -33,6 +33,10 @@ private:
     ComPtr<ID3D12RootSignature> m_rootSignature;
     ComPtr<ID3D12RootSignature> m_shadowRootSignature;
     ComPtr<ID3D12PipelineState> m_pso;
+    // P1.5 H-04/H-05：主角专用 PSO（同一套根签名与输入布局，VS 换成查逐帧动画表的入口）
+    ComPtr<ID3D12PipelineState> m_heroPso;
+    ComPtr<ID3D12PipelineState> m_heroOutlinePso;
+    ComPtr<ID3D12PipelineState> m_heroShadowPso;
     ComPtr<ID3D12PipelineState> m_outlinePso;
     ComPtr<ID3D12PipelineState> m_contactPso;
     ComPtr<ID3D12PipelineState> m_shadowPso;

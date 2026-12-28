@@ -7,6 +7,7 @@
 
 #include "core/Log.h"
 #include "core/Uploader.h"
+#include "gameplay/HeroAnim.h"   // P1.5：kHeroVertexCount / kHeroFrameCount（与 hero.sihero、HLSL 宏同步）
 #include "scene/Terrain.h"
 #include "scene/Vegetation.h"
 #include "world/WorldRuntime.h"
@@ -1086,6 +1087,204 @@ void Props::CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* d
     uploader.UploadBuffer(out.Get(), data, bytes, 0, finalState);
 }
 
+// P1.5 H-04：主角逐帧顶点动画文件 assets/hero.sihero（tools/bake_hero.py 烘焙）
+//   头部/段表布局与 bake_hero.py 的写出一一对应：magic + 6 个 u32 + 保留到 64 B，
+//   然后 Clip[clipCount]（44 B/条）、bboxMin/Max、索引、顶点色、extra、逐帧 pos/nrm/snrm。
+namespace {
+
+constexpr char kHeroMagic[8] = {'S', 'I', 'H', 'E', 'R', 'O', '1', '\n'};
+
+struct HeroFileHeader {
+    char magic[8];
+    uint32_t version;
+    uint32_t vertexCount;
+    uint32_t indexCount;
+    uint32_t frameCount;
+    uint32_t clipCount;
+    uint32_t flags;
+};
+static_assert(sizeof(HeroFileHeader) == 32, "hero.sihero 头部前 32 B 布局");
+// 头部后面还有 32 B 保留区（对齐到 64 B），与 bake_hero.py 的 header += b"\\x00" * (64 - len) 对应
+constexpr size_t kHeroHeaderBytes = 64;
+static_assert(sizeof(HeroFileHeader) <= kHeroHeaderBytes, "头部超出预留区");
+
+struct HeroFileClip {
+    char name[24];
+    uint32_t firstFrame;
+    uint32_t frameCount;
+    float fps;
+    uint32_t loop;
+    float duration;
+};
+static_assert(sizeof(HeroFileClip) == 44, "hero.sihero 段表项应为 44 B（bake_hero.py 同步）");
+
+// 日志统一用窄字符串：printf 的 %ls 在 C locale 下无法把中文宽字符转出去（会整行变空）
+std::string PathToUtf8(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    const int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return std::string();
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+}  // namespace
+
+bool Props::LoadHero(const std::wstring& path) {
+    const std::string pathU8 = PathToUtf8(path);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        LogWarn("主角资产缺失：%s（保留程序化 Q 版占位；bake_hero.py 可重烘）", pathU8.c_str());
+        return false;
+    }
+    const std::streamoff total = in.tellg();
+    in.seekg(0, std::ios::beg);
+    std::vector<char> raw(static_cast<size_t>(total));
+    if (!in.read(raw.data(), total)) {
+        LogWarn("主角资产读取失败：%s", pathU8.c_str());
+        return false;
+    }
+    in.close();
+
+    if (raw.size() < kHeroHeaderBytes + 24) {
+        LogWarn("主角资产过短：%s（%lld B）", pathU8.c_str(), static_cast<long long>(raw.size()));
+        return false;
+    }
+
+    HeroFileHeader hdr{};
+    std::memcpy(&hdr, raw.data(), sizeof(hdr));
+    if (std::memcmp(hdr.magic, kHeroMagic, 8) != 0 || hdr.version != 1) {
+        LogWarn("主角资产格式不符（magic/version）：%s", pathU8.c_str());
+        return false;
+    }
+
+    const uint64_t expect = kHeroHeaderBytes +
+                            static_cast<uint64_t>(hdr.clipCount) * sizeof(HeroFileClip) + 24 +
+                            static_cast<uint64_t>(hdr.indexCount) * 4 + static_cast<uint64_t>(hdr.vertexCount) * 24 +
+                            static_cast<uint64_t>(hdr.frameCount) * hdr.vertexCount * 36;
+    if (raw.size() != expect) {
+        LogWarn("主角资产长度不符：%s 实际 %lld B / 预期 %llu B", pathU8.c_str(),
+                static_cast<long long>(raw.size()), static_cast<unsigned long long>(expect));
+        return false;
+    }
+    if (hdr.vertexCount != kHeroVertexCount || hdr.frameCount != kHeroFrameCount) {
+        LogWarn("主角资产与着色器常量不一致：v=%u（期望 %u）f=%u（期望 %u）——请同步 HeroAnim.h / HeroAnim.hlsl",
+                hdr.vertexCount, kHeroVertexCount, hdr.frameCount, kHeroFrameCount);
+        return false;
+    }
+
+    size_t off = kHeroHeaderBytes;
+    std::vector<HeroFileClip> clips(hdr.clipCount);
+    std::memcpy(clips.data(), raw.data() + off, clips.size() * sizeof(HeroFileClip));
+    off += clips.size() * sizeof(HeroFileClip);
+
+    XMFLOAT3 bmin{}, bmax{};
+    float bb[6] = {};
+    std::memcpy(bb, raw.data() + off, sizeof(bb));
+    off += sizeof(bb);
+    bmin = XMFLOAT3(bb[0], bb[1], bb[2]);
+    bmax = XMFLOAT3(bb[3], bb[4], bb[5]);
+
+    const uint32_t* indices = reinterpret_cast<const uint32_t*>(raw.data() + off);
+    off += static_cast<size_t>(hdr.indexCount) * 4;
+
+    const float* colorF = reinterpret_cast<const float*>(raw.data() + off);
+    off += static_cast<size_t>(hdr.vertexCount) * 16;
+
+    const float* extraF = reinterpret_cast<const float*>(raw.data() + off);
+    off += static_cast<size_t>(hdr.vertexCount) * 8;
+
+    // 逐帧三段（pos / nrm / snrm）本身在文件里就是连续的，直接整块留作 GPU StructuredBuffer
+    const float* animF = reinterpret_cast<const float*>(raw.data() + off);
+    const size_t animFloats = static_cast<size_t>(hdr.frameCount) * hdr.vertexCount * 3 * 3;
+    m_heroAnim.assign(animF, animF + animFloats);
+    m_heroVertexCount = hdr.vertexCount;
+    m_heroFrameCount = hdr.frameCount;
+
+    // ── 布局自检（P1.5 回归）：确认「块主序」布局与着色器寻址一致 ──
+    //   kind * (F*N) + frame * N + vid；kind = 0 位置 / 1 着色法线 / 2 描边平滑法线
+    //   法线段抽样必须是单位向量；位置段逐帧脚底 y 不该沉到地面以下（读到法线段就会塌到 -1 附近）
+    {
+        const size_t n = hdr.vertexCount;
+        const size_t f = hdr.frameCount;
+        const float* posBlock = animF;
+        const float* nrmBlock = animF + f * n * 3;
+        bool normalOk = true;
+        for (size_t v = 0; v < n; v += 97) {
+            const float* c = nrmBlock + v * 3;
+            const float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            if (len < 0.9f || len > 1.1f) {
+                normalOk = false;
+                break;
+            }
+        }
+        float lowest = 1e9f;
+        float highestMin = -1e9f;
+        for (size_t fr = 0; fr < f; ++fr) {
+            float frameMin = 1e9f;
+            for (size_t v = 0; v < n; ++v) {
+                const float y = posBlock[(fr * n + v) * 3 + 1];
+                if (y < frameMin) frameMin = y;
+            }
+            if (frameMin < lowest) lowest = frameMin;
+            if (frameMin > highestMin) highestMin = frameMin;
+        }
+        if (!normalOk || lowest < -0.35f) {
+            LogWarn("主角动画表布局异常：法线块%s，逐帧最低点 %.3f m —— 着色器 HeroFetch 的寻址/块序可能不一致",
+                    normalOk ? "正常" : "非单位向量", static_cast<double>(lowest));
+        } else {
+            LogInfo("主角动画表布局自检通过：块主序 3×%u×%u，逐帧最低点 %.3f ~ %.3f m", hdr.frameCount,
+                    hdr.vertexCount, static_cast<double>(lowest), static_cast<double>(highestMin));
+        }
+    }
+
+    // ── 替换（或新建）hero 网格：静态顶点缓冲只放第 0 帧，动画由 VS 查表覆盖 ──
+    int idx = FindMesh("hero");
+    if (idx < 0) {
+        MeshData m{};
+        m.info.name = "hero";
+        m_meshes.push_back(std::move(m));
+        idx = static_cast<int>(m_meshes.size()) - 1;
+    }
+    MeshData& mesh = m_meshes[static_cast<size_t>(idx)];
+    mesh.verts.assign(hdr.vertexCount, PropVertex{});
+    mesh.indices.assign(indices, indices + hdr.indexCount);
+    for (uint32_t v = 0; v < hdr.vertexCount; ++v) {
+        PropVertex& pv = mesh.verts[v];
+        const float* rest = animF + v * 3;   // 第 0 帧位置
+        const float* restN = animF + static_cast<size_t>(hdr.frameCount) * hdr.vertexCount * 3 + v * 3;
+        pv.position = XMFLOAT3(rest[0], rest[1], rest[2]);
+        pv.normal = XMFLOAT3(restN[0], restN[1], restN[2]);
+        pv.color = XMFLOAT4(colorF[v * 4 + 0], colorF[v * 4 + 1], colorF[v * 4 + 2], colorF[v * 4 + 3]);
+        pv.extra = XMFLOAT2(extraF[v * 2 + 0], extraF[v * 2 + 1]);
+    }
+    mesh.info.triangleCount = hdr.indexCount / 3;
+    mesh.info.bboxMin = bmin;
+    mesh.info.bboxMax = bmax;
+    mesh.info.outlineUsed = true;
+    mesh.info.heroAnim = true;   // 主通道/描边/阴影改用 Hero 入口（查逐帧动画表）
+
+    if (mesh.instances.empty()) {
+        PropInstance inst{};
+        inst.position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+        inst.yaw = 0.0f;
+        inst.scale = 0.0f;      // 隐藏待 UpdateHeroInstance 驱动
+        inst.outline = 0.6f;    // 世界墨线宽 0.022×0.6 ≈ 1.32 cm（与旧占位一致）
+        mesh.instances.push_back(inst);
+    }
+    mesh.instances[0].outline = 0.6f;
+    mesh.info.instanceCount = 1;
+
+    LogInfo("主角资产就绪：%s（%u v / %u tri / %u 帧 / %u 段，%.2f MB，高 %.2f m）", mesh.info.name.c_str(),
+            hdr.vertexCount, hdr.indexCount / 3, hdr.frameCount, hdr.clipCount,
+            static_cast<double>(raw.size()) / (1024.0 * 1024.0), static_cast<double>(bmax.y - bmin.y));
+    for (uint32_t i = 0; i < hdr.clipCount && i < 8; ++i) {
+        LogInfo("  段 %u：%-22s first=%-3u frames=%-3u loop=%u dur=%.3f", i, clips[i].name, clips[i].firstFrame,
+                clips[i].frameCount, clips[i].loop, static_cast<double>(clips[i].duration));
+    }
+    return true;
+}
+
 void Props::CreateGpu(ID3D12Device* device, Uploader& uploader) {
     m_gpuReady = false;
     for (MeshData& m : m_meshes) {
@@ -1133,11 +1332,19 @@ void Props::CreateGpu(ID3D12Device* device, Uploader& uploader) {
         m_contactIndexCount = static_cast<uint32_t>(m_contactIndices.size());
     }
 
+    // P1.5 H-04：主角逐帧动画缓冲（根 SRV 直绑，无描述符；设备丢失重建时也走这里恢复）
+    if (!m_heroAnim.empty()) {
+        const uint64_t animBytes = static_cast<uint64_t>(m_heroAnim.size()) * sizeof(float);
+        CreateBuffer(device, uploader, m_heroAnim.data(), animBytes,
+                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, m_heroAnimGpu);
+        LogInfo("主角动画缓冲：%u 帧 × 3 段 × %u 顶点 = %.2f MB（根 SRV t3）", m_heroFrameCount,
+                m_heroVertexCount, static_cast<double>(animBytes) / (1024.0 * 1024.0));
+    }
+
     m_gpuReady = true;
     LogInfo("道具 GPU 缓冲就绪：%u 件网格 / %u 实例 / 接触阴影 %u 三角", MeshCount(), InstanceTotal(),
             m_contactIndexCount / 3);
 }
-
 void Props::DestroyGpu() {
     for (MeshData& m : m_meshes) {
         m.vb.Reset();
@@ -1147,6 +1354,7 @@ void Props::DestroyGpu() {
     }
     m_contactVb.Reset();
     m_contactIb.Reset();
+    m_heroAnimGpu.Reset();   // P1.5：动画缓冲随设备重建重新上传（CPU 侧 m_heroAnim 保留）
     m_contactVbView = D3D12_VERTEX_BUFFER_VIEW{};
     m_contactIbView = D3D12_INDEX_BUFFER_VIEW{};
     m_gpuReady = false;

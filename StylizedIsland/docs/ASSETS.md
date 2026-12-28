@@ -76,10 +76,54 @@ glb ──tools/bake_props.py（纯 Python 标准库）──▶ assets/props.si
 
 ![baked props](assets/preview_baked_props.png)
 
+## 主角（P1.5）：KayKit Adventurers「Knight」→ `assets/hero.sihero`
+
+| 项 | 值 |
+|---|---|
+| 来源 | KayKit Adventurers（Kay Lousberg）里的 `Knight.glb`，CC0 |
+| 授权 | `assets/licenses/KayKit_Adventurers_LICENSE.txt`（CC0，无需署名，仍记录来源） |
+| 源文件 | `tools/hero_src/Knight.glb`（3.49 MiB，41 骨 / 6 蒙皮件 / 4 刚体挂件 / 7 段动画；含内嵌调色板 PNG） |
+| 烘焙脚本 | `tools/bake_hero.py`（纯 Python 标准库，含自写的 glb 解析 / 蒙皮 / PNG 编解码） |
+| 产物 | `assets/hero.sihero` 15.97 MB：5227 顶点 / 5432 三角 / 88 帧 / 6 段（12 fps 逐帧顶点动画） |
+| 预览 | `docs/assets/preview_hero_bake.png`（8 个姿态：正面 / 3-4 / 侧面 / 背面，离线正交投影渲染） |
+
+和道具不同，主角是**动起来**的，所以没有走「运行时骨骼蒙皮」，而是**离线逐帧烘焙顶点动画**：
+
+```
+Knight.glb ──bake_hero.py──▶ hero.sihero ──▶ 运行时 StructuredBuffer（根 SRV t3）+ 一次查表
+```
+
+- 烘焙时完成：41 骨 LBS 蒙皮（每个动画帧解一次）、`x = -x` 转左手系并翻转绕序（KayKit 是右手系，
+  直接塞进本工程会左右手互换 + 面朝 -Z）、调色板贴图**最近邻取色写进顶点色**（本工程没有 albedo 贴图管线，
+  4 色以内完全够用）、以 Idle 第 0 帧归一化到 1.60 m 高（= `kPlayerHeight`，脚底 y=0、XZ 居中）、
+  每帧算一份**平滑法线**（重合顶点按 1 mm 量化求平均）供 inverted-hull 描边用，避免外扩壳裂缝。
+- 运行时只做：`gHeroAnim[kind * (88 * 5227) + frame * 5227 + vid]` 两次查表 + 一次插值（**块主序**：整块位置 →
+  整块法线 → 整块平滑法线），**零骨骼、零矩阵数组**。写成「按帧交错」`(frame*3+kind)*N` 会让位置以 3 倍速度前进，
+  且 `frame ≥ 30` 之后越界读到法线段（奔跑段模型炸开）——这一条有加载期自检兜底，见 `Props::LoadHero`。
+- 保留外观：头盔 + 披风 + 右手剑 + 左手盾（`--variant casual` 可烘休闲版：去头盔/披风/武器）。
+- 段表（绝对帧号，`src/gameplay/HeroAnim.h` 与脚本必须一致，`--hero-check` 会核对）：
+  `Idle 0-12 / Walking_A 13-25 / Running_A 26-35 / Interact 36-52 / 1H_Melee_Attack_Chop 53-66 / Cheer 67-87`。
+
+复现：
+
+```
+python tools/bake_hero.py                     # 只重烘 assets/hero.sihero
+python tools/bake_hero.py --sheet             # 顺便重出 docs/assets/preview_hero_bake.png
+python tools/bake_hero.py --variant casual    # 休闲版（无头盔/披风/武器）
+StylizedIsland.exe --hero-check               # 离线自检：格式 / 长度 / 段表 / 顶点数
+StylizedIsland.exe --anim-sim                 # 离线自检：动画状态机时间线断言
+```
+
+> 注：结论速览里「CC0_KayKit_* 全部 ❌ 不用」指的是 **CityBuilder / Furniture / MedievalHexagon / Restaurant 四个场景包**
+> （chibi 六边形地块比例、图集贴图）；**Adventurers 角色包**只取 Knight 一个模型，图集贴图的问题用
+> 「离线取样写进顶点色」绕过了，所以单独列在本节。
+
 ## 授权与合规
 
 - **SakuraRally（MIT）**：再分发需保留版权与许可声明。已将 `LICENSE` 与 `README.md` 复制到 `assets/licenses/`（`SakuraRally_LICENSE.txt` / `SakuraRally_README.md`）；`README.md` 的致谢段落需注明来源 `SummerEngine/sakura-rally`。其音乐/环境音不纳入本项目。
 - **Quaternius（CC0）**：无需署名，仍在此记录来源（Poly Pizza）。
+- **KayKit Adventurers（CC0）**：主角 Knight 模型来自 Kay Lousberg 的 KayKit Adventurers 包，CC0 可商用可改；
+  许可文本已复制到 `assets/licenses/KayKit_Adventurers_LICENSE.txt`，工程内只保留该 glb 与烘焙产物。
 - 原始素材仍留在 `资源/场景素材/`，工程内只保留烘焙产物与许可文本，不复制原始 glb。
 
 ## 复现
@@ -87,6 +131,7 @@ glb ──tools/bake_props.py（纯 Python 标准库）──▶ assets/props.si
 ```
 python tools/bake_props.py            # 按 PROPS 清单重新烘焙 assets/props.siprop
 python tools/bake_props.py --list     # 检查清单里的源文件是否存在
+python tools/bake_hero.py             # 重烘主角 assets/hero.sihero（源文件 tools/hero_src/Knight.glb）
 ```
 
 ---

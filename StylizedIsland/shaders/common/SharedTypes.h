@@ -29,6 +29,10 @@ struct PerFrameConstants {
     float4 taaParams;        // M5b：x = 历史权重, y = 上一帧历史可用, z/w = 当前抖动 NDC x/y
     float4 taaParams2;       // M5b：x/y = 上一帧抖动 NDC x/y, z = TAA 开关, w = 保留
     float4 shadowParams2;    // V-27：xyz = 各 1/2/3 级一个阴影纹素的世界尺寸(米), w = 保留
+    // P1.5 H-06：主角逐帧顶点动画的两组姿态索引（绝对帧号，CPU 已处理循环环绕/钳制）
+    //   heroAnim0 = (A0, A1, fracA, B0)，heroAnim1 = (B1, fracB, 混合权重, 保留)
+    float4 heroAnim0;
+    float4 heroAnim1;
 };
 
 ConstantBuffer<PerFrameConstants> gFrame : register(b0);

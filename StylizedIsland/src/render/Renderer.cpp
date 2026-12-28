@@ -154,6 +154,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     if (!m_propsGenerated) {
         if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
             m_props.Place(m_terrain, m_vegetation, worldSeed);
+            // P1.5 H-04：主角换成正版 KayKit Knight 逐帧烘焙网格（缺文件时保留程序化 Q 版兜底）
+            m_props.LoadHero(ResolveAssetRoot() + L"/hero.sihero");
         }
         m_propsGenerated = true;
     }
@@ -968,9 +970,17 @@ void Renderer::Frame(const FrameContext& ctx) {
             const bool heroVisible = (m_gameSession.Mode() == GameMode::OnFoot) ||
                                      (m_gameSession.Mode() == GameMode::Transition &&
                                       m_gameSession.TransitionTarget() == GameMode::OnFoot);
+            // P1.5 H-04：正版骑士已按 1.60 m 实高烘焙，缩放直接用 1.0（原 Q 版占位是 1.2）
+            const float heroScale = m_props.HeroAnimLoaded() ? 1.0f : 1.2f;
             // P2 V-17：落水/越界短表现期间角色加速下沉；其余时刻偏移为 0
             m_props.UpdateHeroInstance(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z, hp.yaw,
-                                       heroVisible ? 1.2f : 0.0f, m_uploader);
+                                       heroVisible ? heroScale : 0.0f, m_uploader);
+
+            // P1.5 H-05/H-06：本帧姿态同时喂帧常量（主通道/描边 + 本帧常量缓冲）与道具 pass（阴影 b1）
+            const HeroAnimPose heroPose = m_gameSession.Hero().Pose();
+            pfc.heroAnim0 = heroPose.anim0;
+            pfc.heroAnim1 = heroPose.anim1;
+            m_props.SetHeroAnim(heroPose.anim0, heroPose.anim1);
         }
 
         // A-06 船尾航迹：BoatController 24 点环形缓冲 → b1 WakeConstantsCB（Water.hlsl 画渐隐弧形尾迹）
@@ -1292,6 +1302,14 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     std::snprintf(buf, sizeof(buf), UiText::HudProp, m_props.InstanceTotal(), propMeshes, m_props.BoatCount(),
                   m_outlineVisible ? UiText::On : UiText::Off);
     m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+
+    // P1.5 H-08：主角动画读数（基础循环段 + 一次性动作混入权重；驾船时显示隐藏态）
+    {
+        char animBuf[128] = {};
+        std::snprintf(buf, sizeof(buf), UiText::HudHero,
+                      m_gameSession.Hero().DebugLine(animBuf, static_cast<int>(sizeof(animBuf))));
+        m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+    }
 
     // CAM YAW 卷绕到 [0, 360)，避免航行相机跟随 headingYaw 时一直累加（451°→91°）
     const bool roaming = m_gameSession.RoamMode();

@@ -1,6 +1,7 @@
 # 主角模型与动画接入计划（KayKit Knight · 详案）
 
-> 状态：**方案已定、尚未开工**（2026-12-27 01:10）｜对应 `ROADMAP_V2.md` 排期新增阶段 **P1.5（H-01 ~ H-09）**
+> 状态：**✅ 已全部落地（2026-12-29 02:30，H-01 ~ H-09）**，实施记录与验证见 `STATUS.md` 三·二十一｜对应 `ROADMAP_V2.md` 排期阶段 **P1.5（H-01 ~ H-09）**
+> 落地口径差异（以实际实现为准）：`PerFrameConstants` 是 **640 → 672 B**（V-27 已先把 624 加到 640）；`hero.sihero` 实际 **15.97 MB / 88 帧**；动画标记没有进共享 `VSInput`，而是**主角单开一套 `VSMainHero` / `VSOutlineHero` 入口 + 3 套 Hero PSO**（因为 `CollectiblePass` 复用 `Prop.hlsl` 的 `VSMain`，改共享签名会让它 `E_INVALIDARG`）。
 > 模型决定：**使用 KayKit Adventurers 1.0 · Knight，原版完整外观，不改模型、不改配色**（即 `.workbuddy/hero_candidates/preview_knight.png` 左半三姿态）。休闲版（去头盔/披风/武器，右半）仅作为 `bake_hero.py --variant casual` 备选开关保留，切换不需要改引擎代码。
 
 ---

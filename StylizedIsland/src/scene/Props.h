@@ -6,6 +6,7 @@
 //   · 描边：实例的 outline 字段给出宽度系数，PropPass 用 inverted-hull 画细墨线
 #include <DirectXMath.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -67,6 +68,8 @@ struct PropMeshInfo {
     uint32_t triangleCount = 0;
     uint32_t instanceCount = 0;
     bool outlineUsed = false;  // 是否有实例开启描边（描边通道据此跳过整件网格）
+    // P1.5：该网格走「主角逐帧动画」入口（主通道 / 描边 / 阴影各用一套 Hero PSO）
+    bool heroAnim = false;
     DirectX::XMFLOAT3 bboxMin{};
     DirectX::XMFLOAT3 bboxMax{};
 };
@@ -111,6 +114,24 @@ public:
     // 满足 WORKSTREAMS §2.4 B-03 的 hero 网格要求（B-03 落 bake_props.py 后由离线烘焙替换）。
     // 在 Load() 末尾调用，作为一件运行时网格追加（不进 props.siprop）。
     bool AppendHeroMesh();
+
+    // P1.5 H-04：读 assets/hero.sihero（tools/bake_hero.py 离线烘焙的 KayKit Knight），
+    //   用它的顶点色/索引/包围盒替换 hero 网格，并把逐帧位置/法线/平滑法线留成动画缓冲；
+    //   失败/缺文件时保留 AppendHeroMesh() 的程序化兜底并打 WARN（实例 anim=0，走静态路径）。
+    bool LoadHero(const std::wstring& path);
+    bool HeroAnimLoaded() const { return !m_heroAnim.empty(); }
+    uint32_t HeroAnimVertexCount() const { return m_heroVertexCount; }
+    uint32_t HeroAnimFrameCount() const { return m_heroFrameCount; }
+    D3D12_GPU_VIRTUAL_ADDRESS HeroAnimGpuAddress() const {
+        return m_heroAnimGpu ? m_heroAnimGpu->GetGPUVirtualAddress() : 0;
+    }
+    // P1.5 H-05：本帧姿态（Renderer 每帧写；PropPass::RenderShadow 读它喂 b1 根常量）
+    void SetHeroAnim(const DirectX::XMFLOAT4& a0, const DirectX::XMFLOAT4& a1) {
+        m_heroAnim0 = a0;
+        m_heroAnim1 = a1;
+    }
+    const DirectX::XMFLOAT4& HeroAnim0() const { return m_heroAnim0; }
+    const DirectX::XMFLOAT4& HeroAnim1() const { return m_heroAnim1; }
 
     // P1 V-08：交互物实体化（早于 CreateGpu 调用；须在 Place 之后）——
     //   石灯复用 stone_lantern 网格 + 发光块（点燃后显形）；岩石 rock_block / 石块 stone_block 用程序化低模。
@@ -169,6 +190,14 @@ private:
 
     std::vector<MeshData> m_meshes;
     std::vector<ContactVertex> m_contactVerts;
+
+    // P1.5：主角逐帧动画（szhero 的 pos/nrm/snrm 三段连续拷成一块 float3 数组）
+    std::vector<float> m_heroAnim;             // CPU 侧（CreateGpu 上传后仍保留，供设备丢失重建）
+    ComPtr<ID3D12Resource> m_heroAnimGpu;      // NON_PIXEL_SHADER_RESOURCE，走根 SRV（t3）
+    uint32_t m_heroVertexCount = 0;
+    uint32_t m_heroFrameCount = 0;
+    DirectX::XMFLOAT4 m_heroAnim0{};           // 本帧姿态（H-05 阴影 pass 读）
+    DirectX::XMFLOAT4 m_heroAnim1{};
     std::vector<uint32_t> m_contactIndices;
     ComPtr<ID3D12Resource> m_contactVb;
     ComPtr<ID3D12Resource> m_contactIb;

@@ -12,6 +12,7 @@
 #include "common/SharedTypes.h"
 #include "common/Noise.hlsl"
 #include "common/StylizedLighting.hlsl"
+#include "common/HeroAnim.hlsl"
 
 Texture2D<float4> gRamp : register(t1);
 SamplerState gPointClamp : register(s3);
@@ -30,6 +31,24 @@ struct VSInput {
     float instOutline : INSTOUTLINE;
 };
 
+// P1.5 H-04：主角专用顶点输入——字段与 VSInput 完全一致，只多一个 SV_VertexID（不进输入布局）。
+// 单独一套入口而不是在 VSInput 里加标记，是因为 CollectiblePass 也复用 VSMain/VSOutline，
+// 改共享签名会让它的输入布局/根签名对不上（CreateGraphicsPipelineState E_INVALIDARG）。
+struct HeroVSInput {
+    float3 position : POSITION;
+    float3 normal : NORMAL;
+    float4 color : COLOR0;
+    float2 extra : TEXCOORD0;
+    float3 instPos : INSTPOS;
+    float instYaw : INSTYAW;
+    float instScale : INSTSCALE;
+    float instBob : INSTBOB;
+    float instSway : INSTSWAY;
+    float instTint : INSTTINT;
+    float instOutline : INSTOUTLINE;
+    uint vid : SV_VertexID;
+};
+
 struct PSInput {
     float4 position : SV_Position;
     float3 worldPos : TEXCOORD0;
@@ -40,15 +59,16 @@ struct PSInput {
 };
 
 // 局部空间变形（已乘 instScale）：船随波 + 梢部风摆。主体与描边壳共用，保证外扩壳跟着动、不错位
-float3 PropLocalMotion(VSInput input, float3 lp) {
+// 参数摊平成标量：VSInput 与 HeroVSInput 两套结构都能调（HLSL 没有函数模板）
+float3 PropLocalMotion(float3 lp, float bob, float sway, float yaw, float scale, float2 instPos) {
     const float t = gFrame.windParams.z;
 
     // ── 船：升沉 + 横摇 + 纵摇（绕局部 X/Z 的小角度旋转） ──
-    if (input.instBob > 0.001f) {
-        const float phase = input.instPos.x * 0.13f + input.instPos.z * 0.17f;
-        const float heave = sin(t * 1.15f + phase) * 0.055f * input.instBob;
-        const float roll = sin(t * 0.95f + phase * 1.7f) * 0.040f * input.instBob;
-        const float pitch = sin(t * 1.35f + phase * 0.6f) * 0.026f * input.instBob;
+    if (bob > 0.001f) {
+        const float phase = instPos.x * 0.13f + instPos.y * 0.17f;
+        const float heave = sin(t * 1.15f + phase) * 0.055f * bob;
+        const float roll = sin(t * 0.95f + phase * 1.7f) * 0.040f * bob;
+        const float pitch = sin(t * 1.35f + phase * 0.6f) * 0.026f * bob;
         float3 q = lp;
         const float y1 = q.y * cos(roll) - q.z * sin(roll);
         const float z1 = q.y * sin(roll) + q.z * cos(roll);
@@ -61,8 +81,8 @@ float3 PropLocalMotion(VSInput input, float3 lp) {
         lp = q;
     }
 
-    // ── 风摆：局部高度 1.1m 以上开始弯，梢部摆幅 = instSway * scale ──
-    if (input.instSway > 1e-4f) {
+    // ── 风摆：局部高度 1.1m 以上开始弯，梢部摆幅 = sway * scale ──
+    if (sway > 1e-4f) {
         float bend = saturate((lp.y - 1.1f) * 0.30f);
         bend *= bend;
         if (bend > 1e-4f) {
@@ -70,17 +90,27 @@ float3 PropLocalMotion(VSInput input, float3 lp) {
             const float freq = gFrame.windParams.y;
             const float2 wdir = float2(0.86f, 0.50f);
             const float2 wperp = float2(-0.50f, 0.86f);
-            const float2 p = input.instPos.xz;
-            const float phase = input.instPos.x * 0.31f + input.instPos.z * 0.27f;
+            const float2 p = instPos;
+            const float phase = instPos.x * 0.31f + instPos.y * 0.27f;
             const float wave = sin(t * 2.2f * freq + phase + dot(p, wdir) * 0.30f) * 0.65f +
                                sin(t * 3.7f * freq + phase * 1.7f + dot(p, wperp) * 0.45f) * 0.35f;
             const float gust = 0.60f + 0.40f * sin(t * 0.55f * freq + dot(p, wdir) * 0.045f);
             const float flutter = sin(t * 5.3f * freq + phase * 2.3f + dot(p, wperp) * 1.10f) * 0.22f;
-            const float gain = input.instSway * input.instScale * bend * (strength / 0.6f);
+            const float gain = sway * scale * bend * (strength / 0.6f);
             lp.xz += wdir * (wave * gust * gain) + wperp * (flutter * gain);
         }
     }
     return lp;
+}
+
+float3 PropLocalMotion(VSInput input, float3 lp) {
+    return PropLocalMotion(lp, input.instBob, input.instSway, input.instYaw, input.instScale,
+                           float2(input.instPos.x, input.instPos.z));
+}
+
+float3 PropLocalMotion(HeroVSInput input, float3 lp) {
+    return PropLocalMotion(lp, input.instBob, input.instSway, input.instYaw, input.instScale,
+                           float2(input.instPos.x, input.instPos.z));
 }
 
 float3 PropRotateY(float3 lp, float yaw) {
@@ -98,6 +128,22 @@ PSInput VSMain(VSInput input) {
     o.position = mul(float4(wp, 1.0f), gFrame.viewProj);
     o.worldPos = wp;
     o.normal = n;
+    o.color = input.color;
+    o.extra = input.extra;
+    o.tint = input.instTint;
+    return o;
+}
+
+// ── P1.5 H-04：主角入口——位置/法线改从逐帧动画表查表（主角不随波、不摆风） ──
+PSInput VSMainHero(HeroVSInput input) {
+    const HeroPose hp = SampleHeroPose(input.vid, gFrame.heroAnim0, gFrame.heroAnim1);
+    const float3 lp = PropLocalMotion(input, hp.pos * input.instScale);
+    const float3 wp = PropRotateY(lp, input.instYaw) + input.instPos;
+
+    PSInput o;
+    o.position = mul(float4(wp, 1.0f), gFrame.viewProj);
+    o.worldPos = wp;
+    o.normal = PropRotateY(hp.nrm, input.instYaw);
     o.color = input.color;
     o.extra = input.extra;
     o.tint = input.instTint;
@@ -134,6 +180,19 @@ struct OutlinePSIn {
 OutlinePSIn VSOutline(VSInput input) {
     const float width = 0.022f * input.instOutline;
     const float3 lp = PropLocalMotion(input, (input.position + input.normal * width) * input.instScale);
+    const float3 wp = PropRotateY(lp, input.instYaw) + input.instPos;
+
+    OutlinePSIn o;
+    o.position = mul(float4(wp, 1.0f), gFrame.viewProj);
+    o.worldPos = wp;
+    return o;
+}
+
+// P1.5 H-04：主角描边——用烘焙好的逐帧平滑法线外扩，inverted-hull 不会在重合顶点处裂开
+OutlinePSIn VSOutlineHero(HeroVSInput input) {
+    const float width = 0.022f * input.instOutline;
+    const HeroPose hp = SampleHeroPose(input.vid, gFrame.heroAnim0, gFrame.heroAnim1);
+    const float3 lp = PropLocalMotion(input, (hp.pos + hp.snrm * width) * input.instScale);
     const float3 wp = PropRotateY(lp, input.instYaw) + input.instPos;
 
     OutlinePSIn o;
