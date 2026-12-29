@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "core/Log.h"
+#include "gameplay/FallRespawn.h"   // P2 V-18：上船点水深阈值与 FallGuard 同源（kFallDepthIn）
 #include "scene/Terrain.h"
 #include "world/IniDoc.h"
 
@@ -41,6 +42,15 @@ std::string NarrowForLog(const std::wstring& w) {
     for (wchar_t c : w) out.push_back((c > 0 && c < 128) ? static_cast<char>(c) : '?');
     return out;
 }
+
+// P1 V-08 / P2 V-18：交互物 XZ 碰撞半径（米）——物理阻挡用，和 ini 的可交互半径 radius 是两件事。
+//   CollidesInteractable（玩家走路）与 --verify-route 的「岩石挡不挡路 / 上船点」共用这一份，避免各写一套魔数。
+constexpr float kLanternBlockRadius = 0.55f;
+constexpr float kRockBlockRadius = 0.95f;
+constexpr float kBlockBlockRadius = 0.70f;
+// P2 V-18：岩石的「必须路过」判定上限——主路径（BFS 最短路）距岩石中心超过这个距离，
+//   说明玩家可以完全不碰它走到山顶，岩石就没有起到「堵路」作用（数据需把它挪到路中）。
+constexpr float kRockOnPathDist = 3.0f;
 
 }  // namespace
 
@@ -352,15 +362,15 @@ bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
         const InteractableDesc& d = m_interact.Desc(idx);
         const InteractState st = m_interact.State(idx);
         float ox = d.x, oz = d.z;
-        float r = 0.55f;
+        float r = kLanternBlockRadius;
         if (d.kind == InteractKind::Break) {
             if (st == InteractState::Done) continue;   // 已击碎：不再挡路
-            r = 0.95f;
+            r = kRockBlockRadius;
         } else if (d.kind == InteractKind::Push) {
             InteractableWorldPos(idx, ox, oz);
-            r = 0.70f;
+            r = kBlockBlockRadius;
         } else if (d.kind == InteractKind::Light) {
-            r = 0.55f;
+            r = kLanternBlockRadius;
         } else {
             continue;
         }
@@ -457,6 +467,319 @@ bool WorldRuntime::FindWalkableSpawn(float& outX, float& outZ) const {
     }
     return found;
 }
+
+// ── P2 V-18：走路可达性 + 岩石挡路（--verify-route 扩展）──
+//   之前的路线校验是「沿直线每 10 m 抽样、陆地覆盖率 ≥ 50%」——只能说明两点之间没有被整段水隔开，
+//   不能说明玩家真能走过去（能不能绕过悬崖/深水、岩石是否真的在必经之路上）。这里把地形按
+//   QuerySurface 口径（高度 ≥ 0.2 m 且可走）栅格化成 2 m 网格，8 邻接 BFS 求真实可达域：
+//     · spawn 必须走得到：山顶 / 3 个交互物 / 8 个收集点 / 推块槽位 / 上船点
+//     · 岩石必须落在 spawn→山顶主路径 3 m 内（否则玩家可以不碰它就上山，「击碎岩石」目标形同虚设）
+//     · 顺带报告岩石的绕行成本与主路径上最窄的几处走廊（改关卡数据时用来挑「堵路」位置）
+//   网格口径只在离线自检里用，运行时行走仍是逐帧 QuerySurface，不改任何玩法数值。
+void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
+    if (m_terrain == nullptr) {
+        LogWarn("  可达性未校验（terrain 未绑定）");
+        return;
+    }
+    const IslandDesc& d = m_desc;
+    constexpr float kCell = 2.0f;
+    const float half = d.worldSize * 0.5f;
+    const int n = std::max(4, static_cast<int>(d.worldSize / kCell));
+    const int total = n * n;
+    const float originX = d.center.x - half;
+    const float originZ = d.center.z - half;
+
+    auto idxOf = [&](int ix, int iz) { return iz * n + ix; };
+    auto cellOf = [&](float x, float z, int& ix, int& iz) {
+        ix = static_cast<int>(std::floor((x - originX) / kCell));
+        iz = static_cast<int>(std::floor((z - originZ) / kCell));
+        return ix >= 0 && iz >= 0 && ix < n && iz < n;
+    };
+    auto centerOf = [&](int ix, int iz, float& x, float& z) {
+        x = originX + (ix + 0.5f) * kCell;
+        z = originZ + (iz + 0.5f) * kCell;
+    };
+    auto walkableAt = [&](float x, float z) {
+        const SurfaceInfo s = QuerySurface(x, z);
+        return s.height >= 0.2f && s.walkable;
+    };
+
+    // 栅格化（可走 = 陆地上、坡度/水深都在玩家行走口径内）
+    std::vector<uint8_t> walk(static_cast<size_t>(total), 0);
+    for (int iz = 0; iz < n; ++iz) {
+        for (int ix = 0; ix < n; ++ix) {
+            float x = 0.0f, z = 0.0f;
+            centerOf(ix, iz, x, z);
+            walk[idxOf(ix, iz)] = walkableAt(x, z) ? 1 : 0;
+        }
+    }
+    const size_t walkCells = static_cast<size_t>(std::count(walk.begin(), walk.end(), static_cast<uint8_t>(1)));
+    if (walkCells == 0) {
+        LogError("  FAIL: 2 m 网格没有任何可走格（地形/QuerySurface 口径异常）");
+        pass = false;
+        return;
+    }
+
+    // 8 邻接 BFS（斜向不许穿墙角）；blocked 非空时为「把岩石算成障碍」的版本
+    auto flood = [&](int start, const std::vector<uint8_t>& blocked, std::vector<int>* parent) {
+        std::vector<int> dist(static_cast<size_t>(total), -1);
+        if (start < 0 || start >= total || !walk[start] || blocked[start]) return dist;
+        std::vector<int> queue;
+        queue.reserve(static_cast<size_t>(total));
+        queue.push_back(start);
+        dist[start] = 0;
+        if (parent) parent->assign(static_cast<size_t>(total), -1);
+        static const int kDirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const int cur = queue[head];
+            const int cx = cur % n, cz = cur / n;
+            for (const auto& dir : kDirs) {
+                const int ax = cx + dir[0], az = cz + dir[1];
+                if (ax < 0 || az < 0 || ax >= n || az >= n) continue;
+                const int ai = idxOf(ax, az);
+                if (!walk[ai] || blocked[ai] || dist[ai] >= 0) continue;
+                if (dir[0] != 0 && dir[1] != 0 &&
+                    (!walk[idxOf(cx + dir[0], cz)] || !walk[idxOf(cx, cz + dir[1])])) {
+                    continue;   // 斜向穿墙角
+                }
+                dist[ai] = dist[cur] + 1;
+                if (parent) (*parent)[ai] = cur;
+                queue.push_back(ai);
+            }
+        }
+        return dist;
+    };
+
+    // 离某点最近的可走格（用于起点；半径上限 8 m）
+    auto nearestWalkable = [&](float x, float z, float maxDist) {
+        int ix = 0, iz = 0;
+        if (!cellOf(x, z, ix, iz)) return -1;
+        int best = -1;
+        float bestD = maxDist + 1e-3f;
+        const int rc = static_cast<int>(std::ceil(maxDist / kCell));
+        for (int dz = -rc; dz <= rc; ++dz) {
+            for (int dx = -rc; dx <= rc; ++dx) {
+                const int ax = ix + dx, az = iz + dz;
+                if (ax < 0 || az < 0 || ax >= n || az >= n) continue;
+                const int ai = idxOf(ax, az);
+                if (!walk[ai]) continue;
+                float cx = 0.0f, cz = 0.0f;
+                centerOf(ax, az, cx, cz);
+                const float dd = Dist2D(cx, cz, x, z);
+                if (dd <= maxDist && dd < bestD) {
+                    bestD = dd;
+                    best = ai;
+                }
+            }
+        }
+        return best;
+    };
+    auto nearestReachable = [&](float x, float z, float maxDist, const std::vector<int>& dist) {
+        int ix = 0, iz = 0;
+        if (!cellOf(x, z, ix, iz)) return -1;
+        int best = -1;
+        float bestD = maxDist + 1e-3f;
+        const int rc = static_cast<int>(std::ceil(maxDist / kCell));
+        for (int dz = -rc; dz <= rc; ++dz) {
+            for (int dx = -rc; dx <= rc; ++dx) {
+                const int ax = ix + dx, az = iz + dz;
+                if (ax < 0 || az < 0 || ax >= n || az >= n) continue;
+                const int ai = idxOf(ax, az);
+                if (dist[ai] < 0) continue;
+                float cx = 0.0f, cz = 0.0f;
+                centerOf(ax, az, cx, cz);
+                const float dd = Dist2D(cx, cz, x, z);
+                if (dd <= maxDist && dd < bestD) {
+                    bestD = dd;
+                    best = ai;
+                }
+            }
+        }
+        return best;
+    };
+
+    const std::vector<uint8_t> none(static_cast<size_t>(total), 0);
+    const int startCell = nearestWalkable(d.spawn.x, d.spawn.z, 8.0f);
+    if (startCell < 0) {
+        LogError("  FAIL: 出生点 (%.1f, %.1f) 周围 8 m 内没有可走格", d.spawn.x, d.spawn.z);
+        pass = false;
+        return;
+    }
+    std::vector<int> parent;
+    const std::vector<int> dist = flood(startCell, none, &parent);
+    LogInfo("  可达性网格：%d×%d（%.0f m 格），可走格 %zu 个，spawn 可达 %d 格", n, n, kCell, walkCells,
+            static_cast<int>(std::count_if(dist.begin(), dist.end(), [](int v) { return v >= 0; })));
+
+    auto requireReach = [&](const std::string& what, float x, float z, float reach) {
+        if (nearestReachable(x, z, reach, dist) < 0) {
+            LogError("  FAIL: %s @(%.1f, %.1f) 从出生点走不到（%.1f m 内无可达可走格）", what.c_str(), x, z, reach);
+            pass = false;
+            return false;
+        }
+        return true;
+    };
+
+    // 1) 关键点可达：山顶 / 交互物 / 收集物 / 推块槽位
+    const int summitCell = nearestReachable(d.summit.x, d.summit.z, std::max(d.summitRadius, kCell), dist);
+    if (summitCell < 0) {
+        LogError("  FAIL: 山顶 (%.1f, %.1f) 从出生点走不到（登顶目标无法完成）", d.summit.x, d.summit.z);
+        pass = false;
+    }
+    for (const InteractableDesc& item : d.interactables) {
+        requireReach("交互物 " + item.id, item.x, item.z, std::max(item.interactRadius, kCell));
+    }
+    for (const CollectibleDesc& c : d.collectibles) {
+        requireReach("收集物 " + c.id, c.pos.x, c.pos.z, std::max(c.radius, kCell));
+    }
+    int pushSlotOk = 0, pushSlotTotal = 0;
+    for (const InteractableDesc& item : d.interactables) {
+        if (item.kind != InteractKind::Push || !item.hasTarget) continue;
+        ++pushSlotTotal;
+        if (requireReach("推块槽位 " + item.id, item.targetX, item.targetZ, 1.5f)) ++pushSlotOk;
+    }
+    if (pushSlotTotal > 0) {
+        LogInfo("  可达性：山顶 %s / 交互物 %d 个 / 收集点 %zu 个 / 推块槽位 %d/%d", summitCell >= 0 ? "OK" : "FAIL",
+                static_cast<int>(d.interactables.size()), d.collectibles.size(), pushSlotOk, pushSlotTotal);
+    }
+
+    // 2) 上船点：船（dock）周围 kBoardRadius 内必须有「走得到 + 不会触发落水」的格子。
+    //    V-19 把出生点从 (-22,149) 后撤到 (-22,143) 后，出生瞬间不再在上船半径内——这里确认
+    //    「只是多走几步」，浅滩上确实存在能上船的位置（水深 ≤ kFallDepthIn，走过去不会被 FallGuard 判定落水）。
+    {
+        int ix = 0, iz = 0;
+        int bestCell = -1;
+        float bestDist = kBoardRadius + 1e-3f;
+        if (cellOf(d.dock.x, d.dock.z, ix, iz)) {
+            const int rc = static_cast<int>(std::ceil(kBoardRadius / kCell));
+            for (int dz = -rc; dz <= rc; ++dz) {
+                for (int dx = -rc; dx <= rc; ++dx) {
+                    const int ax = ix + dx, az = iz + dz;
+                    if (ax < 0 || az < 0 || ax >= n || az >= n) continue;
+                    const int ai = idxOf(ax, az);
+                    if (dist[ai] < 0) continue;   // 走不到
+                    float cx = 0.0f, cz = 0.0f;
+                    centerOf(ax, az, cx, cz);
+                    const float dd = Dist2D(cx, cz, d.dock.x, d.dock.z);
+                    const SurfaceInfo s = QuerySurface(cx, cz);
+                    if (dd > kBoardRadius || s.depth > kFallDepthIn) continue;
+                    if (dd < bestDist) {
+                        bestDist = dd;
+                        bestCell = ai;
+                    }
+                }
+            }
+        }
+        if (bestCell < 0) {
+            LogError("  FAIL: 码头 (%.1f, %.1f) 周围 %.1f m 内没有「走得到且水深 ≤ %.2f m」的上船点（上不了船）",
+                     d.dock.x, d.dock.z, kBoardRadius, kFallDepthIn);
+            pass = false;
+        } else {
+            float cx = 0.0f, cz = 0.0f;
+            centerOf(bestCell % n, bestCell / n, cx, cz);
+            LogInfo("  上船点：(%.1f, %.1f) 距船 %.2f m / 水深 %.2f m（从出生点走得到；出生点距船 %.2f m，需走一段浅滩）",
+                    cx, cz, bestDist, QuerySurface(cx, cz).depth,
+                    Dist2D(d.spawn.x, d.spawn.z, d.dock.x, d.dock.z));
+        }
+    }
+
+    // 3) 岩石「堵路」：主路径（spawn→山顶 BFS 最短路）必须经过岩石 3 m 内，
+    //    再量岩石所在处的可走走廊宽度——岩石碰撞直径 + 玩家直径 ≈ 2.6 m，走廊比它窄才算真堵死。
+    if (summitCell >= 0) {
+        std::vector<int> path;
+        for (int cur = summitCell; cur >= 0; cur = parent[cur]) path.push_back(cur);
+        std::reverse(path.begin(), path.end());
+
+        // 走廊宽度：从 (x,z) 沿 dir 的法线两侧各探到不可走为止（0.5 m 精度，单侧上限 12 m）
+        auto corridorWidth = [&](float x, float z, float dirX, float dirZ) {
+            const float perpX = -dirZ, perpZ = dirX;
+            float width = 0.0f;
+            for (int side = -1; side <= 1; side += 2) {
+                for (float t = 0.5f; t <= 12.0f; t += 0.5f) {
+                    const float sx = x + perpX * t * static_cast<float>(side);
+                    const float sz = z + perpZ * t * static_cast<float>(side);
+                    if (!walkableAt(sx, sz)) break;
+                    width += 0.5f;
+                }
+            }
+            return width;
+        };
+
+        // 点到路径折线的最近距离 + 沿途方向（量走廊用）
+        struct PathProbe { float dist; float dirX, dirZ; };
+        auto probePath = [&](float x, float z) {
+            PathProbe best{1e9f, 0.0f, 1.0f};
+            for (size_t i = 0; i + 1 < path.size(); ++i) {
+                float ax = 0.0f, az = 0.0f, bx = 0.0f, bz = 0.0f;
+                centerOf(path[i] % n, path[i] / n, ax, az);
+                centerOf(path[i + 1] % n, path[i + 1] / n, bx, bz);
+                const float vx = bx - ax, vz = bz - az;
+                const float len2 = vx * vx + vz * vz;
+                float t = 0.0f;
+                if (len2 > 1e-6f) t = ((x - ax) * vx + (z - az) * vz) / len2;
+                t = std::min(1.0f, std::max(0.0f, t));
+                const float dd = Dist2D(x, z, ax + vx * t, az + vz * t);
+                if (dd < best.dist) {
+                    const float len = std::sqrt(len2);
+                    best.dist = dd;
+                    if (len > 1e-3f) {
+                        best.dirX = vx / len;
+                        best.dirZ = vz / len;
+                    }
+                }
+            }
+            return best;
+        };
+
+        const float rockGrip = 2.0f * (kRockBlockRadius + kPlayerRadius);   // 2.6 m
+        for (const InteractableDesc& item : d.interactables) {
+            if (item.kind != InteractKind::Break) continue;
+            const PathProbe probe = probePath(item.x, item.z);
+            if (probe.dist > kRockOnPathDist) {
+                LogError("  FAIL: 岩石 %s 距主路径 %.1f m > %.1f m（玩家可以不碰到它直接上山，"
+                         "「击碎岩石」目标形同虚设——把岩石挪到主路径走廊上）",
+                         item.id.c_str(), probe.dist, kRockOnPathDist);
+                pass = false;
+            }
+            const float width = corridorWidth(item.x, item.z, probe.dirX, probe.dirZ);
+            if (width <= rockGrip) {
+                LogInfo("  岩石 %s：距主路径 %.1f m，所在走廊 %.1f m ≤ %.1f m（岩石+玩家直径）→ 堵死隘口，"
+                        "必须击碎才能上山", item.id.c_str(), probe.dist, width, rockGrip);
+            } else {
+                LogWarn("  岩石 %s：距主路径 %.1f m，所在走廊 %.1f m > %.1f m → 可从旁边绕过去"
+                        "（想做成硬堵路，把岩石挪到更窄的走廊）", item.id.c_str(), probe.dist, width, rockGrip);
+            }
+        }
+
+        // 主路径最窄的几处走廊（改数据时的候选「堵路」位置）：沿路径每 4 m 取一点量走廊宽度
+        struct Choke { float width, x, z; };
+        std::vector<Choke> chokes;
+        for (size_t i = 1; i + 1 < path.size(); i += 2) {
+            float px = 0.0f, pz = 0.0f, nx2 = 0.0f, nz2 = 0.0f;
+            centerOf(path[i] % n, path[i] / n, px, pz);
+            centerOf(path[i + 1] % n, path[i + 1] / n, nx2, nz2);
+            float dx = nx2 - px, dz = nz2 - pz;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len < 1e-3f) continue;
+            dx /= len;
+            dz /= len;
+            chokes.push_back({corridorWidth(px, pz, dx, dz), px, pz});
+        }
+        std::sort(chokes.begin(), chokes.end(), [](const Choke& a, const Choke& b) { return a.width < b.width; });
+        std::vector<Choke> picked;
+        for (const Choke& c : chokes) {
+            bool farEnough = true;
+            for (const Choke& p : picked) {
+                if (Dist2D(c.x, c.z, p.x, p.z) < 12.0f) farEnough = false;
+            }
+            if (farEnough) picked.push_back(c);
+            if (picked.size() >= 3) break;
+        }
+        for (const Choke& c : picked) {
+            LogInfo("  主路径窄处候选：(%.1f, %.1f) 可走宽度 ≈ %.1f m", c.x, c.z, c.width);
+        }
+    }
+}
+
 
 bool WorldRuntime::VerifyRoute() const {
     if (!m_loaded) {
@@ -766,6 +1089,9 @@ bool WorldRuntime::VerifyRoute() const {
         LogInfo("  收集链模拟：spawn→8 点，拾取 %u / %zu 个，事件 param 1..%u %s", collectEvents,
                 d.collectibles.size(), collectEvents, paramsOk ? "连续" : "跳变");
     }
+
+    // 13) P2 V-18：走路可达性 + 岩石堵路（2 m 网格 BFS；地形未绑定时只打 WARN）
+    VerifyRouteWalkability(pass);
 
     LogInfo("  交互物 %zu 个（light/break/push = %d/%d/%d），模拟事件链 %s",
             d.interactables.size(), hasLight, hasBreak, hasPush, anyEvent ? "通" : "断");

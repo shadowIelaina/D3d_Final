@@ -209,11 +209,39 @@ float SampleShadow(float3 worldPos, float3 N, float2 pixel) {
     return lerp(vis, SampleCascade(worldPos, N, pixel, cascade + 1u, count, viewDist), w);
 }
 
+// ─────────────────────────────────────────────────────────────
+// V-28 石灯点光（克制）——「多光源打架」坑的规避做法
+//   只做加性的暖色补光：不查 Ramp 色阶、不另算阴影、不产生第二条明暗交界，
+//   所以不会像真点光那样把已有的硬边色阶切碎（文章列的第 3 个坑）。
+//   衰减 (1 - d/r)² 在半径处连续到 0，边界无硬圈；朝向项用 wrap 半兰伯特
+//   （SI_POINT_FILL_WRAP 保底给背光面一点暖色，避免出现新的硬切）。
+//   gFrame.pointLightPosRadius    = xyz 世界位置（灯室中心）, w 影响半径（米）
+//   gFrame.pointLightColorIntensity = rgb 暖色, a 强度（0 = 关闭，未点亮石灯时全部跳过）
+// ─────────────────────────────────────────────────────────────
+#define SI_POINT_FILL_WRAP 0.55f
+
+float3 LanternFill(float3 albedo, float3 worldPos, float3 N, float scale) {
+    const float intensity = gFrame.pointLightColorIntensity.a * scale;
+    if (intensity <= 0.001f) return float3(0.0f, 0.0f, 0.0f);
+    const float3 toLight = gFrame.pointLightPosRadius.xyz - worldPos;
+    const float dist = length(toLight);
+    const float radius = max(gFrame.pointLightPosRadius.w, 0.01f);
+    float fall = saturate(1.0f - dist / radius);
+    fall *= fall;
+    if (fall <= 0.0005f) return float3(0.0f, 0.0f, 0.0f);
+    const float wrap = saturate(dot(N, toLight / max(dist, 1e-3f)) * 0.5f + 0.5f);
+    return albedo * gFrame.pointLightColorIntensity.rgb *
+           (intensity * fall * lerp(SI_POINT_FILL_WRAP, 1.0f, wrap));
+}
+
 // 主光照：albedo 为线性色彩（视觉可接受的显示色），返回合光后的显示色
 // celBias：给半兰伯特加的偏置（0 = 原行为）。沙滩这类"低坡、背对主光就整片掉进暗阶发灰"的材质
 // 用它把色阶抬回中间档，阴影里也保持沙色（冷蓝紫暗阶只属于岩石/植被）。
-float3 StylizedShade(float3 albedo, float3 N, float3 V, float shadow, float roughness, float rimScale,
-                     Texture2D<float4> ramp, SamplerState rampSampler, float celBias = 0.0f) {
+// worldPos：世界坐标（V-28 石灯点光按距离衰减用）
+// pointFill：石灯补光的缩放（1 = 全量；自发光网格传 0 → 自身不叠暖色，避免灯罩过曝）
+float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float shadow, float roughness,
+                     float rimScale, Texture2D<float4> ramp, SamplerState rampSampler, float celBias = 0.0f,
+                     float pointFill = 1.0f) {
 #ifdef SI_SHADOW_DEBUG
     return float3(shadow, shadow, shadow);   // V-27 调试：直接把阴影可见度当灰度输出
 #endif
@@ -259,7 +287,7 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float shadow, float roug
     float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
     float3 rim = sun * fres * saturate(ndl + 0.55f) * 0.55f * rimScale * lerp(SI_RIM_IN_SHADOW, 1.0f, shadow);
 
-    return lit + ambient + specular + rim;
+    return lit + ambient + specular + rim + LanternFill(albedo, worldPos, N, pointFill);
 }
 
 // 指数距离雾：低海拔（海面/海岸）更浓，把远处边界藏进地平线色

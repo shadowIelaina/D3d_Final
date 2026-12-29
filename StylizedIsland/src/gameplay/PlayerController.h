@@ -23,6 +23,10 @@ public:
     // A-07：传送（R 回存档点/下船放置/切岛），y = 地形高度，保持朝向
     void TeleportTo(float x, float z, const Terrain& terrain);
 
+    // P2 V-18：推块跟随——石块缓动时把同帧位移同步给紧贴它身后推它的玩家。
+    //   目标点不可站（坡度/水深/交互物碰撞）或台阶过大时不动，返回是否真的挪了。
+    bool Nudge(float dx, float dz, const Terrain& terrain);
+
     // P0.5：进入漫游镜头时清速度（丢弃移动输入，不滑行；位置/朝向不变）
     void Stop() { m_pose.speed = 0.0f; }
 

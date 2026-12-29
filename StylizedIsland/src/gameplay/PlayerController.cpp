@@ -43,6 +43,29 @@ void PlayerController::TeleportTo(float x, float z, const Terrain& terrain) {
     m_pose.inWater = false;
 }
 
+// P2 V-18：推块跟随——石块缓动时把同帧位移原样补给玩家（推的人跟着走，不会被甩在原地）。
+//   规则与正常行走一致：目标点必须可站（坡度/水深）、台阶差 ≤ kStepHeight、不撞交互物；
+//   任一不满足就不跟（宁可让石块自己滑走，也不把玩家推进水里/塞进坡里）。
+bool PlayerController::Nudge(float dx, float dz, const Terrain& terrain) {
+    if (dx * dx + dz * dz < 1e-8f) return false;
+    const float nx = m_pose.x + dx;
+    const float nz = m_pose.z + dz;
+    float nextH = terrain.HeightAt(nx, nz);
+    if (m_world) {
+        const SurfaceInfo s = m_world->QuerySurface(nx, nz);
+        if (!s.walkable) return false;
+        if (m_world->CollidesInteractable(nx, nz, kPlayerRadius)) return false;
+        nextH = s.height;
+    }
+    if (std::fabs(nextH - m_pose.y) > kStepHeight) return false;
+    m_pose.x = nx;
+    m_pose.z = nz;
+    m_pose.y = nextH;
+    m_pose.onGround = nextH >= kSeaLevel;
+    m_pose.inWater = (kSeaLevel - nextH) > 0.0f;
+    return true;
+}
+
 void PlayerController::FaceToward(float x, float z) {
     const float dx = x - m_pose.x;
     const float dz = z - m_pose.z;

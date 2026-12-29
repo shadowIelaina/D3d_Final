@@ -159,10 +159,13 @@ float4 PSMain(PSInput input) : SV_Target {
     float3 albedo = input.color.rgb * lerp(0.95f, 1.04f, input.tint);
     const float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     const float roughness = input.extra.x;
-    float3 color = StylizedShade(albedo, N, V, shadow, roughness, 0.32f, gRamp, gPointClamp);
-
     // 自发光（石灯纸罩、神社纸窗）：暖色补光，阴影里也亮一点
     const float emissive = input.extra.y;
+    // V-28：自发光网格不吃石灯补光（灯罩自身已经过 bloom 阈值，再叠会整片过曝）
+    const float pointFill = (emissive > 0.001f) ? 0.0f : 1.0f;
+    float3 color = StylizedShade(albedo, N, V, input.worldPos, shadow, roughness, 0.32f, gRamp, gPointClamp,
+                                 0.0f, pointFill);
+
     if (emissive > 0.001f) {
         color += albedo * float3(1.0f, 0.88f, 0.62f) * (emissive * 0.42f) * (0.65f + 0.35f * shadow);
     }

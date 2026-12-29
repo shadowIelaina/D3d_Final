@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 
+#include "audio/Audio.h"
 #include "core/Log.h"
 #include "core/Timer.h"
 #include "core/Window.h"
@@ -303,10 +304,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return ok ? 0 : 1;
     }
 
+    // P5 V-33：--audio-check 只合成音色并核对指标（无窗口、无声卡、无 GPU）
+    if (std::wcsstr(GetCommandLineW(), L"--audio-check") != nullptr) {
+        si::Audio audio;
+        const bool ok = audio.SelfCheck();
+        si::LogInfo("--audio-check 结束，code=%d", ok ? 0 : 1);
+        si::LogShutdown();
+        return ok ? 0 : 1;
+    }
+
     int exitCode = 0;
     try {
         si::Window window;
-        if (!window.Create(instance, L"StylizedIsland - Wind Isle (M5)", 1920, 1080)) {
+        if (!window.Create(instance, L"StylizedIsland - 风之屿 · 神社之岛（第一关）", 1920, 1080)) {
             throw std::runtime_error("窗口创建失败");
         }
 

@@ -216,6 +216,10 @@ private:
     float m_lastRevealZ = 0.0f;
     bool m_revealInit = false;   // 首帧强制揭示一次
 
+    // P2 V-18：推块跟随——缓存推块缓动前的位置（与交互物列表同下标），算同帧位移补给玩家
+    std::vector<float> m_pushPrevX;
+    std::vector<float> m_pushPrevZ;
+
     // P2 V-12：第一关流程状态机（Intro → … → Epilogue），目标点供 NavState.objective* 使用
     GameFlow m_flow;
 

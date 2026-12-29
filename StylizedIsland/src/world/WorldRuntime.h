@@ -76,6 +76,11 @@ public:
     const MapBaker& Baker() const { return m_mapBaker; }
 
 private:
+    // P2 V-18：--verify-route 的走路可达性扩展——把地形按 QuerySurface 口径栅格化（2 m），
+    //   BFS 校验 spawn 真的走得到山顶/交互物/收集点/推块槽位/上船点，并检查岩石是否落在主路径走廊上（挡路）。
+    //   校验结果直接写回 pass（FAIL 由这里打 ERROR）。
+    void VerifyRouteWalkability(bool& pass) const;
+
     IslandDesc m_desc;
     bool m_loaded = false;
     MapBaker m_mapBaker;

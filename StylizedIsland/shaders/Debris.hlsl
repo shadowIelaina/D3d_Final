@@ -44,7 +44,8 @@ float4 PSChunk(ChunkPSIn input) : SV_Target {
 
     const float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     // 粗糙度拉满：小块上出现高光点会闪成噪点，风格化碎片只要明暗两阶
-    float3 color = StylizedShade(input.color.rgb, N, V, shadow, 0.95f, 0.12f, gRamp, gRampSampler);
+    float3 color = StylizedShade(input.color.rgb, N, V, input.worldPos, shadow, 0.95f, 0.12f, gRamp,
+                                 gRampSampler);
     color = ApplyFog(color, input.worldPos);
     return float4(color, 1.0f);
 }

@@ -74,7 +74,8 @@ float PSSsao(VSOut input) : SV_Target {
     const float distCam = length(wp - cam);
 
     // 世界半径随视距略增（远观时仍能盖住几像素），并限制范围
-    const float radius = clamp(distCam * 0.006f, 1.0f, 4.0f) * max(gFrame.postParams.w, 0.25f);
+    // P4 V-31：半径曲线收窄一档（近处 1.0→0.85 m、远处 4.0→3.4 m），接触缝更贴脚、远山少糊
+    const float radius = clamp(distCam * 0.0055f, 0.85f, 3.4f) * max(gFrame.postParams.w, 0.25f);
     const float3 up = abs(N.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     const float3 T = normalize(cross(up, N));
     const float3 B = cross(N, T);
@@ -208,7 +209,12 @@ float4 PSOutline(VSOut input) : SV_Target {
             normalEdge = smoothstep(0.35f, 0.80f, nd) * nearFade;
         }
     }
-    const float edge = saturate(max(depthEdge, normalEdge) * strength);
+    // P4 V-32：远景描边按距离淡出——文章坑「远处描边糊成一片」。
+    //   深度边是 1 px 的 Roberts Cross，与距离无关，远山上每块碎石/树冠的剪影都会各画一根，
+    //   密度一高就成黑网；这里让 40 m 外逐渐淡到 45%（岛体剪影仍可读，细节不再抢眼）。
+    //   法线边本来就有 80~240 m 淡出（nearFade），再叠这一层只会更干净。
+    const float farFade = lerp(1.0f, 0.45f, smoothstep(40.0f, 320.0f, wC));
+    const float edge = saturate(max(depthEdge, normalEdge) * strength * farFade);
     return float4(0.10f, 0.12f, 0.24f, edge);   // 与几何描边壳同色系的深蓝墨色
 }
 

@@ -154,8 +154,10 @@ private:
     void CreateDepthTarget();
     void DestroyDepthTarget();
 
-    // 初始化时按固定太阳方位/高度算一次太阳方向与天空色板（场景固定，运行时不再调太阳）
+    // 初始化时按固定太阳方位/高度算一次太阳方向与天空色板；V-29 起每帧按流程阶段缓动后再算
     void RecomputeSun();
+    // P4 V-29：太阳时段随流程推进（开场上午 → 逐段缓降 → 登顶结算黄金时刻），指数缓动不跳变
+    void UpdateSunStage(float deltaSeconds);
     // 设备丢失 / 演练共用的 GPU 重建流程（Destroy → Create 设备、队列、交换链、全部场景资源）
     // waitForGpu：真实设备丢失时为 false（不能等已死的 GPU）；演练时设备还活着 → true（先等 GPU 用完资源再销毁）
     void RebuildGpuResources(bool waitForGpu);
@@ -242,6 +244,7 @@ private:
     double m_vramQuerySeconds = -1e9;
 
     // 太阳 / 天空（显示色，非物理单位）
+    // P4 V-29：m_sunElevation/m_sunAzimuth 由 UpdateSunStage 按流程阶段缓动（默认上午 = 初始值）
     float m_sunAzimuth = 0.72f;    // 弧度
     float m_sunElevation = 0.74f;  // 弧度（≈42°）
     DirectX::XMFLOAT3 m_sunDir{0.0f, 1.0f, 0.0f};

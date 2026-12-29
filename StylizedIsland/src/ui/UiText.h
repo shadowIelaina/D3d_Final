@@ -13,7 +13,7 @@
 
 #define SI_UI_STRINGS(X)                                                                              \
     /* ── HUD 调试面板（Renderer::ComposeHudData） ── */                                                \
-    X(HudTitle, "风之屿  /  风格化海岛 · 后处理 (TAA + 描边 + SSAO + 泛光 + ACES)")                     \
+    X(HudTitle, "风之屿  /  赛璐璐海岛 · 卡通阴影 + TAA + 描边 + SSAO + 泛光 + ACES")                   \
     X(HudAdapter, "显卡 : ")                                                                          \
     X(HudRes, "分辨率 : %ux%u  垂直同步 %s  运行 %.1f 秒")                                            \
     X(HudFps, "帧率 : %.1f   处理器 %.2f 毫秒")                                                       \
@@ -22,13 +22,14 @@
     X(HudPass, "  - %s  %.2f 毫秒")                                                                   \
     X(HudTris, "三角形 : %u  (地形 %u  植被 %u  道具 %u)  绘制调用 : %u")                             \
     X(HudPost, "后处理 : 抗锯齿 %s  环境光遮蔽 %s  泛光 %s  ACES  HDR16F")                            \
+    X(HudAudio, "音效 : %s（13 种事件音 · 主音量 45%%）")                                             \
     X(HudVeg, "植被 : 树 %u  灌木 %u  岩石 %u  草 %u")                                                \
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
     X(HudHero, "角色 : 动画 %s")                                                                      \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
-    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / R 回存档点（通关后重开）/ TAB 漫游镜头") \
-    X(HudKeyMisc, "M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / ESC 关闭海图或退出") \
+    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互（含上船·下船）/ R 回存档点 / TAB 漫游镜头") \
+    X(HudKeyMisc, "M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / F9 重建设备 / ESC 关闭海图或退出") \
     /* ── P0.5 漫游镜头（Tab 开关；徽标 + 操作行 + F1 面板读数） ── */                              \
     X(RoamBadge, "漫游镜头")                                                                          \
     X(RoamKeys, "漫游 : WASD 平移 / Shift 加速 / Q 降 E 升 / 拖拽旋转 / 滚轮推拉 / R 复位 / TAB 返回游玩") \

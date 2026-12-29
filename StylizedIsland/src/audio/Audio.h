@@ -3,7 +3,8 @@
 // Audio.h — 路线 C-06：音效占位（事件驱动，不依赖任何外部资源文件）
 //
 //   · 后端优先级：XAudio2（xaudio2.lib，Windows SDK 自带）→ winmm PlaySound(SND_MEMORY|SND_ASYNC) 回退 → 静默。
-//   · 占位音色由代码合成（22.05 kHz 单声道 PCM16，几十毫秒的提示音），启动时一次性合成，运行期只提交缓冲。
+//   · 占位音色由代码合成（44.1 kHz 单声道 PCM16）：V-33 起不再是单调提示音，而是按事件区分的
+//     钟声 / 碎石噪声 / 石面摩擦 / 水花等短音色；统一归一化到 −2.8 dBFS 并强制首尾淡入淡出（不爆音）。
 //   · 无声卡 / 后端创建失败 / 合成失败：一律静默降级（Init 返回 false），不抛异常、不阻塞主循环。
 //   · 事件映射见 PlayEvent（WorldEvent.EventType / InteractableChanged 的 param）与 OnMapOpenChanged / OnOnBoatChanged。
 //   · 归属：路线 C（导航与界面）；只读使用 gameplay/GameContract.h。
@@ -58,6 +59,10 @@ public:
     bool Available() const { return m_backend != Backend::None; }
     const char* BackendName() const;
 
+    // V-33：离线自检（不碰声卡）——逐个音色核对时长 / 归一化峰值 / 首尾样本为 0 / 无削波，
+    // 用来证明「换过的音色不会爆音」。返回是否全部通过。
+    bool SelfCheck();
+
 private:
     enum class Backend : uint8_t { None, XAudio2, WinMM };
     struct Clip {
@@ -74,7 +79,9 @@ private:
     Clip m_clips[static_cast<size_t>(Sfx::Count)];
     void* m_xaudio2 = nullptr;                                  // IXAudio2*
     void* m_master = nullptr;                                   // IXAudio2MasteringVoice*
-    void* m_voices[static_cast<size_t>(Sfx::Count)] = {};       // IXAudio2SourceVoice*
+    // V-33：每种音效两条声部轮转——上一条还在响时改用另一条，避免 Stop 把波形从半途切断（切断点不为 0 → 爆音）
+    void* m_voices[static_cast<size_t>(Sfx::Count)][2] = {};
+    uint8_t m_nextVoice[static_cast<size_t>(Sfx::Count)] = {};
     bool m_mapOpen = false;
     bool m_onBoat = false;
 };

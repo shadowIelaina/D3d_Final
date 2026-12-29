@@ -490,6 +490,15 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
                 AddInstance(static_cast<uint32_t>(body), inst);
                 m_meshes[body].info.outlineUsed = true;
             }
+            // P4 V-31：岩体底部接触暗边——半径取到轮廓外（rock_block 半宽 ≈0.99 m、对角 ≈1.26 m），
+            //   否则暗斑会整块压在岩体下面而看不见；击碎后由 SyncInteractables 熄灭
+            b.contactRadius = 1.85f;
+            b.contactStrength = 0.50f;
+            b.contactApplied = b.contactStrength;
+            b.contactAnchorX = d.x;
+            b.contactAnchorZ = d.z;
+            b.contactBaseVertex = static_cast<int>(BuildContactMesh(terrain, d.x, d.z, b.contactRadius,
+                                                                   b.contactStrength));
         } else if (d.kind == InteractKind::Push) {
             const int body = FindMesh("stone_block");
             if (body >= 0) {
@@ -506,6 +515,11 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
             }
             b.lastPushX = d.x;   // B-10：实例就摆在起点，记录初始落点
             b.lastPushZ = d.z;
+            // P4 V-31：石块底部接触暗边（stone_block 对角半宽 ≈0.85 m；每推进一档跟着搬家）
+            b.contactRadius = 1.35f;
+            b.contactStrength = 0.46f;
+            b.contactBaseVertex = static_cast<int>(BuildContactMesh(terrain, d.x, d.z, b.contactRadius,
+                                                                   b.contactStrength));
         }
         m_interactBindings.push_back(b);
         LogInfo("交互物实体 %s [%u] @(%.1f, %.1f) h=%.2f mesh=%d", d.id.c_str(), b.kind, d.x, d.z, h, b.bodyMesh);
@@ -555,6 +569,16 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
                     }
                     m.instances[b.bodyInst].scale = done ? 0.0f : 1.5f;   // 击碎 → 隐藏
                     changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
+                    // P4 V-31：岩体没了，脚下暗边一起熄掉（避免原地留一块黑影）；重开（V-19）岩体回来时再补上
+                    if (b.contactBaseVertex >= 0) {
+                        const float want = done ? 0.0f : b.contactStrength;
+                        if (std::fabs(want - b.contactApplied) > 1e-3f) {
+                            FillContactBlob(m_contactVerts.data() + b.contactBaseVertex, terrain,
+                                            b.contactAnchorX, b.contactAnchorZ, b.contactRadius, want);
+                            UploadContacts(uploader, static_cast<uint32_t>(b.contactBaseVertex), 9);
+                            b.contactApplied = want;
+                        }
+                    }
                 }
             }
         } else if (b.kind == static_cast<uint8_t>(InteractKind::Push)) {
@@ -568,6 +592,12 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
                     b.lastPushZ = wz;
                     m.instances[b.bodyInst].position = XMFLOAT3(wx, terrain.HeightAt(wx, wz) - 0.08f, wz);
                     changed |= UploadInstances(static_cast<uint32_t>(b.bodyMesh), uploader);
+                    // P4 V-31：石块底下的接触暗边跟着走（否则原地留一块黑影、石头却悬空）
+                    if (b.contactBaseVertex >= 0) {
+                        FillContactBlob(m_contactVerts.data() + b.contactBaseVertex, terrain, wx, wz,
+                                        b.contactRadius, b.contactStrength);
+                        UploadContacts(uploader, static_cast<uint32_t>(b.contactBaseVertex), 9);
+                    }
                 }
             }
         }
@@ -603,23 +633,29 @@ void Props::AddInstance(uint32_t meshIndex, const PropInstance& inst) {
     m.info.instanceCount = static_cast<uint32_t>(m.instances.size());
 }
 
-void Props::BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength) {
+void Props::FillContactBlob(ContactVertex* out, const Terrain& terrain, float x, float z, float radius,
+                            float strength) {
     constexpr int N = 3;  // 3×3 网格贴合地形起伏
-    const uint32_t base = static_cast<uint32_t>(m_contactVerts.size());
     for (int iz = 0; iz < N; ++iz) {
         for (int ix = 0; ix < N; ++ix) {
             const float u = -1.0f + 2.0f * static_cast<float>(ix) / static_cast<float>(N - 1);
             const float v = -1.0f + 2.0f * static_cast<float>(iz) / static_cast<float>(N - 1);
             const float px = x + u * radius;
             const float pz = z + v * radius;
-            ContactVertex cv{};
+            ContactVertex& cv = out[iz * N + ix];
             cv.position = XMFLOAT3(px, terrain.HeightAt(px, pz) + 0.07f, pz);
             cv.uv = XMFLOAT2(u, v);
             cv.strength = strength;
             cv.pad = 0.0f;
-            m_contactVerts.push_back(cv);
         }
     }
+}
+
+uint32_t Props::BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength) {
+    constexpr int N = 3;
+    const uint32_t base = static_cast<uint32_t>(m_contactVerts.size());
+    m_contactVerts.resize(base + static_cast<size_t>(N * N));
+    FillContactBlob(m_contactVerts.data() + base, terrain, x, z, radius, strength);
     for (int iz = 0; iz < N - 1; ++iz) {
         for (int ix = 0; ix < N - 1; ++ix) {
             const uint32_t a = base + static_cast<uint32_t>(iz * N + ix);
@@ -635,6 +671,27 @@ void Props::BuildContactMesh(const Terrain& terrain, float x, float z, float rad
         }
     }
     ++m_contactCount;
+    return base;
+}
+
+void Props::UploadContacts(Uploader& uploader, uint32_t baseVertex, uint32_t vertexCount) {
+    if (!m_contactVb || baseVertex >= m_contactVerts.size()) return;
+    const uint32_t avail = static_cast<uint32_t>(m_contactVerts.size()) - baseVertex;
+    const uint32_t count = std::min(vertexCount, avail);
+    const uint64_t offset = static_cast<uint64_t>(baseVertex) * sizeof(ContactVertex);
+    const uint64_t bytes = static_cast<uint64_t>(count) * sizeof(ContactVertex);
+    uploader.UploadBuffer(m_contactVb.Get(), m_contactVerts.data() + baseVertex, bytes, offset,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+}
+
+bool Props::UpdateHeroContact(const Terrain& terrain, float x, float z, float radius, float strength,
+                              Uploader& uploader) {
+    if (!m_gpuReady || !m_heroContactVb || m_heroContactVerts.size() < 9) return false;
+    FillContactBlob(m_heroContactVerts.data(), terrain, x, z, radius, strength);
+    const uint64_t bytes = static_cast<uint64_t>(m_heroContactVerts.size()) * sizeof(ContactVertex);
+    uploader.UploadBuffer(m_heroContactVb.Get(), m_heroContactVerts.data(), bytes, 0,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    return true;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1332,6 +1389,43 @@ void Props::CreateGpu(ID3D12Device* device, Uploader& uploader) {
         m_contactIndexCount = static_cast<uint32_t>(m_contactIndices.size());
     }
 
+    // P4 V-31：主角脚下暗斑缓冲（3×3 顶点 + 固定 24 索引；顶点每帧按 PlayerPose 重写上传）
+    m_heroContactVbView = D3D12_VERTEX_BUFFER_VIEW{};
+    m_heroContactIbView = D3D12_INDEX_BUFFER_VIEW{};
+    m_heroContactIndexCount = 0;
+    {
+        constexpr int N = 3;
+        m_heroContactVerts.assign(static_cast<size_t>(N * N), ContactVertex{});
+        std::vector<uint32_t> idx;
+        idx.reserve(24);
+        for (int iz = 0; iz < N - 1; ++iz) {
+            for (int ix = 0; ix < N - 1; ++ix) {
+                const uint32_t a = static_cast<uint32_t>(iz * N + ix);
+                const uint32_t b = a + 1;
+                const uint32_t c = a + static_cast<uint32_t>(N);
+                const uint32_t d = c + 1;
+                idx.push_back(a);
+                idx.push_back(b);
+                idx.push_back(c);
+                idx.push_back(b);
+                idx.push_back(d);
+                idx.push_back(c);
+            }
+        }
+        const uint64_t vbBytes = static_cast<uint64_t>(m_heroContactVerts.size()) * sizeof(ContactVertex);
+        const uint64_t ibBytes = static_cast<uint64_t>(idx.size()) * sizeof(uint32_t);
+        CreateBuffer(device, uploader, m_heroContactVerts.data(), vbBytes,
+                     D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, m_heroContactVb);
+        CreateBuffer(device, uploader, idx.data(), ibBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER, m_heroContactIb);
+        m_heroContactVbView.BufferLocation = m_heroContactVb->GetGPUVirtualAddress();
+        m_heroContactVbView.SizeInBytes = static_cast<UINT>(vbBytes);
+        m_heroContactVbView.StrideInBytes = sizeof(ContactVertex);
+        m_heroContactIbView.BufferLocation = m_heroContactIb->GetGPUVirtualAddress();
+        m_heroContactIbView.SizeInBytes = static_cast<UINT>(ibBytes);
+        m_heroContactIbView.Format = DXGI_FORMAT_R32_UINT;
+        m_heroContactIndexCount = static_cast<uint32_t>(idx.size());
+    }
+
     // P1.5 H-04：主角逐帧动画缓冲（根 SRV 直绑，无描述符；设备丢失重建时也走这里恢复）
     if (!m_heroAnim.empty()) {
         const uint64_t animBytes = static_cast<uint64_t>(m_heroAnim.size()) * sizeof(float);
@@ -1354,6 +1448,11 @@ void Props::DestroyGpu() {
     }
     m_contactVb.Reset();
     m_contactIb.Reset();
+    m_heroContactVb.Reset();   // V-31：主角脚下暗斑随设备重建重新上传（CPU 顶点保留）
+    m_heroContactIb.Reset();
+    m_heroContactVbView = D3D12_VERTEX_BUFFER_VIEW{};
+    m_heroContactIbView = D3D12_INDEX_BUFFER_VIEW{};
+    m_heroContactIndexCount = 0;
     m_heroAnimGpu.Reset();   // P1.5：动画缓冲随设备重建重新上传（CPU 侧 m_heroAnim 保留）
     m_contactVbView = D3D12_VERTEX_BUFFER_VIEW{};
     m_contactIbView = D3D12_INDEX_BUFFER_VIEW{};

@@ -33,6 +33,11 @@ struct PerFrameConstants {
     //   heroAnim0 = (A0, A1, fracA, B0)，heroAnim1 = (B1, fracB, 混合权重, 保留)
     float4 heroAnim0;
     float4 heroAnim1;
+    // P4 V-28：石灯点光（克制，最多 1 盏）
+    //   pointLightPosRadius = xyz 世界位置（灯室中心）, w 影响半径(米)
+    //   pointLightColorIntensity = rgb 暖色, a 强度（0 = 关闭）
+    float4 pointLightPosRadius;
+    float4 pointLightColorIntensity;
 };
 
 ConstantBuffer<PerFrameConstants> gFrame : register(b0);

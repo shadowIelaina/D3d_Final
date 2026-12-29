@@ -154,6 +154,13 @@ public:
     const D3D12_INDEX_BUFFER_VIEW& ContactIb() const { return m_contactIbView; }
     uint32_t ContactIndexCount() const { return m_contactIndexCount; }
 
+    // P4 V-31：主角脚下跟随柔边暗斑——每帧按 PlayerPose 重写 3×3 顶点并上传（strength=0 即隐藏）
+    bool UpdateHeroContact(const Terrain& terrain, float x, float z, float radius, float strength,
+                           Uploader& uploader);
+    const D3D12_VERTEX_BUFFER_VIEW& HeroContactVb() const { return m_heroContactVbView; }
+    const D3D12_INDEX_BUFFER_VIEW& HeroContactIb() const { return m_heroContactIbView; }
+    uint32_t HeroContactIndexCount() const { return m_heroContactIndexCount; }
+
 private:
     struct MeshData {
         PropMeshInfo info;
@@ -167,7 +174,13 @@ private:
     };
 
     void AddInstance(uint32_t meshIndex, const PropInstance& inst);
-    void BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength);
+    // 追加一块接触暗斑，返回其起始顶点索引（V-31 起交互物要按状态重写/熄灭）
+    uint32_t BuildContactMesh(const Terrain& terrain, float x, float z, float radius, float strength);
+    // 把一块 3×3 接触暗斑写进 out[0..8]（贴合地形 + 径向软边由 PSContact 处理）
+    static void FillContactBlob(ContactVertex* out, const Terrain& terrain, float x, float z, float radius,
+                                float strength);
+    // 把 m_contactVerts[baseVertex..baseVertex+n) 的改动上传到静态接触缓冲
+    void UploadContacts(Uploader& uploader, uint32_t baseVertex, uint32_t vertexCount);
     void CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
                       D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out);
     bool AppendInteractableMeshes();   // P1 V-08：程序化 rock_block / stone_block / lantern_glow 网格
@@ -184,6 +197,13 @@ private:
         int lastState = -1;        // -1 = 尚未同步
         float lastPushX = 0.0f;    // B-10：石块实例上次落点（多档推进时 Available 状态也会移动）
         float lastPushZ = 0.0f;
+        // P4 V-31：该交互物的接触暗斑（岩石击碎后熄灭、石块推走后跟着搬家）；-1 = 无
+        int contactBaseVertex = -1;
+        float contactRadius = 0.0f;
+        float contactStrength = 0.0f;
+        float contactApplied = 0.0f;   // 暗斑当前实际强度（击碎=0 / 复原=contactStrength，避免重复上传）
+        float contactAnchorX = 0.0f;   // 暗斑中心（岩石不动，重开复原时按它重铺）
+        float contactAnchorZ = 0.0f;
     };
     std::vector<InteractBinding> m_interactBindings;
     std::vector<BreakBurst> m_pendingBreaks;   // P1 V-08 收尾：待播粒子的击碎事件（Renderer 取走即清）
@@ -205,6 +225,14 @@ private:
     D3D12_INDEX_BUFFER_VIEW m_contactIbView{};
     uint32_t m_contactIndexCount = 0;
     uint32_t m_contactCount = 0;
+
+    // P4 V-31：主角脚下暗斑（独立的 3×3 网格 + 固定索引，顶点每帧重写）
+    std::vector<ContactVertex> m_heroContactVerts;
+    ComPtr<ID3D12Resource> m_heroContactVb;
+    ComPtr<ID3D12Resource> m_heroContactIb;
+    D3D12_VERTEX_BUFFER_VIEW m_heroContactVbView{};
+    D3D12_INDEX_BUFFER_VIEW m_heroContactIbView{};
+    uint32_t m_heroContactIndexCount = 0;
     uint32_t m_triangleCount = 0;
     uint32_t m_outlineTris = 0;
     uint32_t m_boatCount = 0;

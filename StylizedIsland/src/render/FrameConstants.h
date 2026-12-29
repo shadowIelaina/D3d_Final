@@ -37,6 +37,11 @@ struct alignas(16) PerFrameConstants {
     //   heroAnim0 = (A0, A1, fracA, B0)，heroAnim1 = (B1, fracB, 混合权重, 保留)
     DirectX::XMFLOAT4 heroAnim0;
     DirectX::XMFLOAT4 heroAnim1;
+    // P4 V-28：石灯点光（克制，最多 1 盏）
+    //   pointLightPosRadius = xyz 世界位置（灯室中心）, w 影响半径（米）
+    //   pointLightColorIntensity = rgb 暖色, a 强度（0 = 关闭：未点亮石灯时整段着色器跳过）
+    DirectX::XMFLOAT4 pointLightPosRadius;
+    DirectX::XMFLOAT4 pointLightColorIntensity;
 };
 
 static_assert(offsetof(PerFrameConstants, invViewProj) == 64, "布局漂移");
@@ -51,6 +56,8 @@ static_assert(offsetof(PerFrameConstants, taaParams2) == 608, "布局漂移");
 static_assert(offsetof(PerFrameConstants, shadowParams2) == 624, "布局漂移");
 static_assert(offsetof(PerFrameConstants, heroAnim0) == 640, "布局漂移");
 static_assert(offsetof(PerFrameConstants, heroAnim1) == 656, "布局漂移");
-static_assert(sizeof(PerFrameConstants) == 672, "布局漂移：需同步 shaders/common/SharedTypes.h");
+static_assert(offsetof(PerFrameConstants, pointLightPosRadius) == 672, "布局漂移");
+static_assert(offsetof(PerFrameConstants, pointLightColorIntensity) == 688, "布局漂移");
+static_assert(sizeof(PerFrameConstants) == 704, "布局漂移：需同步 shaders/common/SharedTypes.h");
 
 }  // namespace si

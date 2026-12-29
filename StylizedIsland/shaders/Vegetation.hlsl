@@ -111,7 +111,8 @@ float4 PSMain(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target {
 
     const float shadow = SampleShadow(input.worldPos, N, input.position.xy);
     const float roughness = isRock ? 0.55f : (isGrass ? 0.92f : 0.80f);
-    float3 color = StylizedShade(albedo, N, V, shadow, roughness, 0.50f, gRamp, gPointClamp);
+    float3 color =
+        StylizedShade(albedo, N, V, input.worldPos, shadow, roughness, 0.50f, gRamp, gPointClamp);
 
     // 草：视线朝太阳时的透光补色（逆光草地发亮；强度已收敛，避免远处草尖过曝成白点）
     if (isGrass) {

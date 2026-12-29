@@ -79,6 +79,30 @@ const char* ObjectiveTextForStage(FlowStage stage) {
     }
 }
 
+// P4 V-29：流程阶段 → 太阳时段（开场上午 → 逐段缓降 → 登顶结算黄金时刻）
+//   高度同时决定色温 / 天空色板 / 雾色（RecomputeSun 里一套推导），所以只改这两个角就够。
+//   方位也随流程微移：太阳更偏西 → 结算环绕时是斜逆光、影子拉长。
+struct SunStageTime {
+    float elevation;
+    float azimuth;
+};
+SunStageTime SunTimeForStage(FlowStage stage) {
+    switch (stage) {
+        case FlowStage::ToRock: return {0.66f, 0.80f};
+        case FlowStage::ToBlock: return {0.58f, 0.88f};
+        case FlowStage::ToSummit: return {0.50f, 0.96f};
+        case FlowStage::Cleared:
+        case FlowStage::Epilogue: return {0.40f, 1.06f};   // 黄金时刻：低角度暖金 + 斜逆光
+        default: return {0.74f, 0.72f};                    // Intro / ToLantern：默认上午（原值）
+    }
+}
+constexpr float kSunStageTau = 1.15f;   // 缓动时间常数（秒）：≈3 s 收敛 95%，阶段切换不跳变
+
+// P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
+constexpr float kLanternLightHeight = 1.75f;   // 灯室中心相对灯座落点的高度（stone_lantern 灯室 y1.12..1.46 × 1.45）
+constexpr float kLanternLightRadius = 6.0f;    // 影响半径（米）：只染亮灯周围一小圈，远处无溢出
+constexpr float kLanternLightIntensity = 1.0f;
+
 // P1 V-08 收尾：碎石粒子参数可被岛 ini 的 [fx.debris] 覆盖（数量 / 初速 / 寿命 / 重力）。
 // 该节不属于世界数据，IslandDesc 的未知键白名单不涉及；缺省值全部来自 DebrisPass::Params 常量。
 void LoadDebrisParams(const std::wstring& iniPath, DebrisPass::Params& p) {
@@ -450,6 +474,24 @@ void Renderer::RecomputeSun() {
 }
 
 // ─────────────────────────────────────────────────────────────
+// P4 V-29：太阳时段随流程推进
+//   开场上午（elev 0.74）→ ToRock/ToBlock/ToSummit 逐段缓降 → 登顶结算黄金时刻（elev 0.40）
+//   每段用指数缓动（kSunStageTau），到位的阶段不再重算；V-19 重开后阶段回 Intro，太阳随开场自动回清晨。
+// ─────────────────────────────────────────────────────────────
+void Renderer::UpdateSunStage(float deltaSeconds) {
+    if (deltaSeconds <= 0.0f) return;
+    const FlowStage stage = m_gameSession.Flow().Inited() ? m_gameSession.Flow().Stage() : FlowStage::Intro;
+    const SunStageTime target = SunTimeForStage(stage);
+    const float de = target.elevation - m_sunElevation;
+    const float da = target.azimuth - m_sunAzimuth;
+    if (std::fabs(de) < 1e-4f && std::fabs(da) < 1e-4f) return;   // 已到位：不动天空色板
+    const float k = 1.0f - std::exp(-deltaSeconds / kSunStageTau);
+    m_sunElevation += de * k;
+    m_sunAzimuth += da * k;
+    RecomputeSun();
+}
+
+// ─────────────────────────────────────────────────────────────
 // P2 V-14/V-15：流程演出机位（开场推镜 / 登顶环绕 / 面板关闭后的收束）
 //   · 全部由 GameSession 的流程状态 + 当前 Follow 机位算出（纯函数，不改任何状态）
 //   · 两种演出都用「eye + target」描述，再换算成相机轨道参数，与 Follow/漫游共用一套渲染数学
@@ -736,6 +778,8 @@ void Renderer::Frame(const FrameContext& ctx) {
     // P0 V-01/V-02：真实模式 GameSession 是玩法与 mapOpen 的唯一状态机；
     //               --demo-ui 只是数据源开关（假位姿 / 假事件 / 叠层管 M），叠层本身始终渲染
     m_gameSession.Update(ctx.deltaSeconds, *ctx.input, m_terrain);
+    // P4 V-29：太阳时段随流程推进（开场上午 → 登顶黄金时刻）；重开回 Intro 时自动缓回清晨
+    UpdateSunStage(ctx.deltaSeconds);
     // P2 V-19：关卡重开边沿——收集物可视条目整体重建（清掉「已拾取缩没」的残留），
     //   交互物实例由下面的 SyncInteractables 按复位后的状态自动回位（石灯灭 / 岩石重现 / 石块回起点）
     if (m_gameSession.ConsumeLevelRestart()) {
@@ -935,6 +979,24 @@ void Renderer::Frame(const FrameContext& ctx) {
         pfc.skyTop = m_skyTop;
         pfc.skyHorizon = m_skyHorizon;
         pfc.ambientTint = m_ambientTint;
+
+        // P4 V-28：石灯点光——只有「石灯已点亮」时给 1 盏低强度暖光（未点亮 = 强度 0，着色器整段跳过）。
+        // 灯位取交互系统里那颗 Light 的落点，高度抬到灯室中心（与 lantern_glow 发光罩同心）。
+        pfc.pointLightPosRadius = XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
+        pfc.pointLightColorIntensity = XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (m_worldReady && m_gameSession.LanternLit()) {
+            const InteractableSystem& sys = m_world.Interactables();
+            for (size_t i = 0; i < sys.Count(); ++i) {
+                const uint16_t idx = static_cast<uint16_t>(i);
+                if (sys.Desc(idx).kind != InteractKind::Light) continue;
+                const float lx = sys.Desc(idx).x;
+                const float lz = sys.Desc(idx).z;
+                const float ly = m_terrain.HeightAt(lx, lz) + kLanternLightHeight;
+                pfc.pointLightPosRadius = XMFLOAT4(lx, ly, lz, kLanternLightRadius);
+                pfc.pointLightColorIntensity = XMFLOAT4(1.0f, 0.66f, 0.32f, kLanternLightIntensity);
+                break;
+            }
+        }
         // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
         //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
         pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.0f,
@@ -976,6 +1038,10 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_props.UpdateHeroInstance(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z, hp.yaw,
                                        heroVisible ? heroScale : 0.0f, m_uploader);
 
+            // P4 V-31：脚下柔边接触暗斑——跟随 PlayerPose；隐藏/落水下沉时强度归零（不在地面留斑）
+            const bool heroContactOn = heroVisible && m_gameSession.RespawnSink() <= 0.0f;
+            m_props.UpdateHeroContact(m_terrain, hp.x, hp.z, 0.58f, heroContactOn ? 0.55f : 0.0f, m_uploader);
+
             // P1.5 H-05/H-06：本帧姿态同时喂帧常量（主通道/描边 + 本帧常量缓冲）与道具 pass（阴影 b1）
             const HeroAnimPose heroPose = m_gameSession.Hero().Pose();
             pfc.heroAnim0 = heroPose.anim0;
@@ -1000,7 +1066,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
 
         // M5 后处理参数：Bloom 强度 / 曝光 / SSAO 强度 / SSAO 半径倍率（关闭时把强度置 0，链路照常跑以便 A/B 对比）
-        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.38f : 0.0f, 0.92f, m_ssaoEnabled ? 0.80f : 0.0f, 1.0f);
+        // P4 V-31：SSAO 强度 0.80 → 0.86（接触缝略压深，配合收窄的半径不产生大范围脏灰）
+        pfc.postParams = XMFLOAT4(m_bloomEnabled ? 0.38f : 0.0f, 0.92f, m_ssaoEnabled ? 0.86f : 0.0f, 1.0f);
 
         m_shadowPass.Update(invViewProj, camPos, m_camera.NearZ(), m_camera.FarZ(), m_camera.Distance(), m_sunDir,
                             pfc);
@@ -1292,6 +1359,10 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
 
     std::snprintf(buf, sizeof(buf), UiText::HudPost, m_taaEnabled ? UiText::On : UiText::Off,
                   m_ssaoEnabled ? UiText::On : UiText::Off, m_bloomEnabled ? UiText::On : UiText::Off);
+    m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
+
+    // P5 V-34：音频后端读数（xaudio2 / winmm / silent）——实机确认 V-33 的音效到底走没走通
+    std::snprintf(buf, sizeof(buf), UiText::HudAudio, m_audio.BackendName());
     m_hudData.lines.push_back({buf, 0xFFFFF2C4u});
 
     std::snprintf(buf, sizeof(buf), UiText::HudVeg, m_vegetation.InstanceCount(VegKind::Tree),

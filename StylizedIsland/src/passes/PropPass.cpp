@@ -237,6 +237,16 @@ void PropPass::Render(ID3D12GraphicsCommandList* list, D3D12_GPU_VIRTUAL_ADDRESS
         list->DrawIndexedInstanced(props.ContactIndexCount(), 1, 0, 0, 0);
     }
 
+    // P4 V-31：主角脚下跟随柔边暗斑（同一套 PSO，顶点每帧按 PlayerPose 重写）
+    if (m_contactPso && props.HeroContactIndexCount() > 0) {
+        list->SetPipelineState(m_contactPso.Get());
+        const D3D12_VERTEX_BUFFER_VIEW vb = props.HeroContactVb();
+        const D3D12_INDEX_BUFFER_VIEW ib = props.HeroContactIb();
+        list->IASetVertexBuffers(0, 1, &vb);
+        list->IASetIndexBuffer(&ib);
+        list->DrawIndexedInstanced(props.HeroContactIndexCount(), 1, 0, 0, 0);
+    }
+
     // 2) 道具主体（主角网格换 Hero PSO：位置从逐帧动画表取）
     for (uint32_t i = 0; i < props.MeshCount(); ++i) {
         const PropDrawData& d = props.Draw(i);

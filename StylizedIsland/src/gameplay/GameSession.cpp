@@ -8,6 +8,14 @@
 #include <cmath>
 
 namespace si {
+namespace {
+
+// P2 V-18：推块跟随时「玩家算贴着石块」的距离上限（米）——必须覆盖「按 E 能交互到」的范围
+//   （kInteractRadius = 2.5 m；玩家常站在 2~2.5 m 处按 E），再加一点缓冲吸收低帧率下石块单帧位移。
+//   超限说明玩家是站在旁边看，不当成在推它（否则推块缓动会把路过的人一起拖走）。
+constexpr float kPushFollowRadius = kInteractRadius + 0.5f;
+
+}  // namespace
 
 void GameSession::Init(const Terrain& terrain) {
     m_mode = GameMode::OnFoot;
@@ -157,8 +165,38 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     m_player.SetViewYaw(m_nav.viewYaw);
 
     // 0.5) B-10 收尾：推块每档 0.3 s 缓动的世界时钟——放在玩法冻结（漫游/开图）之前，
-    //      石块已经推出去的那一档要继续走完（落地那档补一次音效事件），不因开图/漫游卡在半路
-    if (m_world) m_world->Interactables().Update(deltaSeconds);
+    //      石块已经推出去的那一档要继续走完（落地那档补一次音效事件），不因开图/漫游卡在半路。
+    //      P2 V-18：石块缓动时把同帧位移同步给「紧贴它身后推它」的玩家——旧行为是石块自己滑走、
+    //      玩家原地站着（连推几档后人离石块越来越远，手感像被甩开）。跟随只补这一份位移，
+    //      仍走正常行走的可站/台阶/碰撞校验（不可站就不跟，不把玩家推进水里或坡上）。
+    if (m_world) {
+        InteractableSystem& sys = m_world->Interactables();
+        const size_t pushCount = sys.Count();
+        m_pushPrevX.assign(pushCount, 0.0f);
+        m_pushPrevZ.assign(pushCount, 0.0f);
+        for (size_t i = 0; i < pushCount; ++i) {
+            const uint16_t idx = static_cast<uint16_t>(i);
+            if (sys.Desc(idx).kind != InteractKind::Push) continue;
+            sys.PushWorldPos(idx, m_pushPrevX[i], m_pushPrevZ[i]);
+        }
+        sys.Update(deltaSeconds);
+        for (size_t i = 0; i < pushCount; ++i) {
+            const uint16_t idx = static_cast<uint16_t>(i);
+            if (sys.Desc(idx).kind != InteractKind::Push || !sys.PushAnimating(idx)) continue;
+            float bx = 0.0f, bz = 0.0f;
+            if (!sys.PushWorldPos(idx, bx, bz)) continue;
+            const float mx = bx - m_pushPrevX[i], mz = bz - m_pushPrevZ[i];
+            const float moveLen = sqrtf(mx * mx + mz * mz);
+            if (moveLen < 1e-4f) continue;
+            const PlayerPose& pp = m_player.Pose();
+            const float toX = m_pushPrevX[i] - pp.x, toZ = m_pushPrevZ[i] - pp.z;
+            const float dist = sqrtf(toX * toX + toZ * toZ);
+            // 只跟「贴着石块、且在推动轴后方」的玩家（cos ≥ 0.5 ≈ 60° 以内，侧站/远离不跟）
+            if (dist > kPushFollowRadius || dist < 1e-3f) continue;
+            if ((toX * mx + toZ * mz) / (dist * moveLen) < 0.5f) continue;
+            m_player.Nudge(mx, mz, terrain);
+        }
+    }
 
     // 1) 动作映射（mapOpen / roam 状态在本轮内还是上一帧的值，先翻译再翻状态）
     //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零

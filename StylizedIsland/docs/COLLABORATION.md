@@ -104,8 +104,9 @@ core  ←─ render ←─ passes
 ## 5. 每帧常量与着色器约定
 
 `shaders/common/SharedTypes.h` 与 `src/render/FrameConstants.h` 是**同一份结构的两面**，
-字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==672)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608，V-27 新增 `shadowParams2` 在 624，**P1.5 新增 `heroAnim0` 在 640、`heroAnim1` 在 656 → 总长 672 B**）。
+字段顺序、偏移必须严格一致（C++ 侧有 `static_assert(sizeof==704)` 把关；M4.5 新增 `waterFx` 在偏移 496，M5 新增 `postParams` 在偏移 512，M5b 新增 `prevViewProj` 在 528、`taaParams` 在 592、`taaParams2` 在 608，V-27 新增 `shadowParams2` 在 624，P1.5 新增 `heroAnim0` 在 640、`heroAnim1` 在 656，**P4 V-28 新增 `pointLightPosRadius` 在 672、`pointLightColorIntensity` 在 688 → 总长 704 B**）。
 `waterFx` = 小帆船世界 XZ、泡沫环半径（米）、强度（0=关），由 `Renderer::Frame` 从 `Props` 的 boat 实例填入，供 `Water.hlsl` 画船周围泡沫环。
+`pointLightPosRadius` = 石灯点光的 `xyz` 世界位置（灯室中心）+ `w` 影响半径（米）；`pointLightColorIntensity` = `rgb` 暖色 + `a` 强度（**0 = 关闭**，石灯未点亮时就是 0，`StylizedLighting.hlsl` 的 `LanternFill` 整段跳过）。它只做**加性环境染色**（不查 Ramp 色阶、不另算阴影），所以不会切碎已有的硬边色阶；`StylizedShade` 因此多一个 `worldPos` 参数（第 4 个），自发光网格可用最后一个可选参数 `pointFill = 0` 退出补光。
 `postParams` = `(Bloom 强度, 曝光, SSAO 强度, SSAO 半径倍率)`，由 `Renderer::Frame` 填；把 Bloom / SSAO 强度置 0 即可关闭对应效果（后处理链路照常跑，方便 A/B 对比，`B` / `N` 键切换）。`taaParams` = `(历史权重 0.90, 上一帧历史可用, 当前抖动 NDC x/y)`、`taaParams2` = `(上一帧抖动 NDC x/y, TAA 开关, 0)`、`prevViewProj` = 上一帧**未抖动** viewProj；`T` 键开关 TAA（关闭时抖动为 0、下一帧 `taaReset` 丢弃历史）。改动步骤：
 
 1. 改 `SharedTypes.h` 的 `PerFrameConstants`；
@@ -167,6 +168,15 @@ core  ←─ render ←─ passes
 3. **看日志**：`StylizedIsland\island.log`（或 `bin\island.log`）里确认没有 `ERROR`；`WARN` 只允许"调试层不可用"这一条。
 4. **看 HUD**：GPU 总计与各 Pass 耗时、TRI/DC、FPS 是否在预算内（目标 <600k 三角、<150 DC、1080p 60fps）。
 5. **截图存放**：`docs/screenshots/Mx_<主题>.png`，并在 `docs/WORKLOG.md` 追加一节（做了什么 / 怎么验证 / 踩了什么坑）。
+6. **离线自检四件套**（不建窗口、无 GPU，改对应子系统就跑；全部在 `bin\` 下执行，结果看 `island.log` 与 exit code）：
+   ```powershell
+   .\StylizedIsland.exe --hero-check                      # 主角资产格式 / 段表（v=5227 f=88）
+   .\StylizedIsland.exe --anim-sim                        # 动画状态机时间线断言
+   .\StylizedIsland.exe --flow-sim --island 1             # 第一关七阶段全链 + 重开再通关
+   .\StylizedIsland.exe --dump-world --island 1 --verify-route   # 关卡数据 + 2 m 网格可达性 + 岩石堵路
+   .\StylizedIsland.exe --audio-check                     # 13 种音色：时长/峰值/首尾样本/削波/直流
+   ```
+   `--audio-check` 判据：峰值 ≈ 0.72、首尾样本必为 0、无满幅样本、最大相邻跳变 < 1.0、直流 < 0.03（改音色后必须 13/13 OK 再提）。
 
 ---
 
@@ -189,6 +199,9 @@ core  ←─ render ←─ passes
   - [ ] **必做：已更新根目录 `README.md` §1「当前状态」表 + 文首「最后更新：日期 + 一句进展」**（状态没同步的 PR 不合入）
   - [ ] 预算表（README §6）已更新（涉及渲染/新增 Pass 时）
   - [ ] `docs/STATUS.md` 与 `docs/WORKLOG.md` 记录了本轮结论与踩坑（`docs/ROADMAP_V2.md` / `PLAN_HERO.md` 里对应条目状态同步）
+  - [ ] 改了界面文案 / 按键 → HUD 与 `GameInput.cpp` / `Camera.cpp` 实际键位一致（`UiText.h` 是唯一文案源；含 `%` 的字面量要写 `%%`）
+  - [ ] 改了音色（`src/audio/Audio.*`）→ `--audio-check` 13/13 OK
+  - [ ] 改了关卡数据（`assets/islands/*.ini`）→ `--verify-route` 岛 1/2 双 PASS（**改 ini 不要用 `sed -i`**，会把整份 CRLF 变 LF；用编辑工具）
 
 ---
 
@@ -218,6 +231,8 @@ core  ←─ render ←─ passes
 5. ~~**M5**：M5a HDR 中间缓冲 + SSAO + Bloom + ACES；M5b TAA（抖动投影 + 历史重投影 + 邻域 clamp）+ 全屏深度/法线描边（Roberts Cross）+ 地形细节法线。~~ ✅ 已完成并实机确认（见 WORKLOG「M5a 后处理」「M5b」各节）。
 6. ~~**M6**：HUD 调参（太阳角/时段/色板/Cel 阶数/雾/风/种子 + 后处理参数 Bloom/曝光/SSAO 强度）+ 预设对比图。~~ ❌ 已取消并回退（2026-12-25）：后续按游戏做、场景固定，不做运行时环境调参；`Renderer::RecomputeSun` 只在 `Init` 按固定太阳角算一次，`1/2/3` 与方向键调太阳已移除（`R` 只复位相机）。
 7. **M7**：预算实测与收口（三角/DC/显存/帧时）、设备丢失恢复演练。~~已完成~~ 🚧 代码与文档：`docs/PERFORMANCE.md`；设备丢失重建收敛为 `Renderer::RebuildGpuResources(bool waitForGpu)`（`HandleDeviceLost()` 传 `false`，演练 `DrillDeviceLost()` 传 `true` 先 `Flush`），`F9` 手动 / `--test-device-lost` 自动触发；HUD 的 `VRAM … MB` 来自 `Device::LocalVideoMemoryUsedMB()`（`IDXGIAdapter3::QueryVideoMemoryInfo`，每 0.5 s 一次）。**新增 GPU 资源时务必同时补进 `Destroy*`**，否则 F9 演练会暴露泄漏（看 HUD `VRAM` 是否逐次上涨）。
+8. **玩法线（M8+，`ROADMAP_V2.md`）**：`P0` 止血 / `P0.5` 漫游镜头 / `P1` 世界运行时接线 / `P1.5` 主角 KayKit Knight / `P2` 第一关目标链（V-12~V-19）/ `P3` 赛璐璐阴影 Tier 1（V-20~V-27）/ `P4` 氛围（V-28~V-32）**均已完成并实机确认**；`P5` 收口中——V-33 音效可听辨 ✅、V-34 HUD 键位文案 ✅、V-35 文档统一 🚧、V-36 演示材料 ⏳、V-37 合入 `main` 质量门 ⏳。可选未做：V-22（PCSS）、V-26（云影）、V-30（god rays）、`save.ini` 落盘存档、多岛加载。
+9. **下一步方向（P5 之后）**：多岛加载与换岛流程、落盘存档、Boss/战斗（若课时允许）、720p~1440p 分辨率适配复测。
 
 ---
 
