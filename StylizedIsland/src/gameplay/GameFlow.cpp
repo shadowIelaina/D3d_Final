@@ -122,8 +122,16 @@ void GameFlow::Reset() {
     LogInfo("[V-19] 流程复位：回到 %s（用时清零，%s）", StageName(), m_inited ? "交互物与收集已复位" : "未加载岛");
 }
 
-void GameFlow::DrainEvents(std::vector<WorldEvent>& out) {
-    out.insert(out.end(), m_events.begin(), m_events.end());
+// P2 V-17 可选 save.ini：读档时直接落到存档那一刻的阶段与用时（不发事件，不刷横幅）
+void GameFlow::RestoreSnapshot(FlowStage stage, float elapsed) {
+    m_stage = stage;
+    m_stageSeconds = 0.0f;
+    m_elapsed = (elapsed > 0.0f) ? elapsed : 0.0f;
+    m_events.clear();
+    LogInfo("[V-17] 读档恢复流程：阶段 %s，用时 %.2f s", StageName(), m_elapsed);
+}
+
+void GameFlow::DrainEvents(std::vector<WorldEvent>& out) {    out.insert(out.end(), m_events.begin(), m_events.end());
     m_events.clear();
 }
 

@@ -34,6 +34,9 @@ uint32_t ParseIslandArg() {
     return islandId;
 }
 
+// 命令行里是否出现某开关（与 ParseLaunchConfig 里的 has 同口径，供 main 内联使用）
+bool HasFlag(const wchar_t* flag) { return std::wcsstr(GetCommandLineW(), flag) != nullptr; }
+
 // 解析 M8+ 启动开关（A-01）：--demo-nav / --demo-ui / --island=N / --style=N / --start=boat
 // 未带这些参数时全部走默认值，画面与 M7 一致。
 si::GameLaunchConfig ParseLaunchConfig() {
@@ -70,6 +73,22 @@ si::GameLaunchConfig ParseLaunchConfig() {
     if (benchWarmup >= 0) cfg.benchWarmup = benchWarmup;
     const int benchVsync = parseIntAfter(L"--bench-vsync=");
     if (benchVsync >= 0) cfg.benchVsync = benchVsync;
+
+    // 分辨率适配复测：--resize=1280x720（也接受 1024x768 这类 4:3），只改初始客户区大小
+    const std::wstring resizeFlag = L"--resize=";
+    const size_t rpos = cmd.find(resizeFlag);
+    if (rpos != std::wstring::npos) {
+        const wchar_t* p = cmd.c_str() + rpos + resizeFlag.size();
+        int w = 0;
+        int h = 0;
+        while (*p >= L'0' && *p <= L'9') { w = w * 10 + (*p - L'0'); ++p; }
+        if (*p == L'x' || *p == L'X') ++p;
+        while (*p >= L'0' && *p <= L'9') { h = h * 10 + (*p - L'0'); ++p; }
+        if (w >= 640 && w <= 7680 && h >= 480 && h <= 4320) {
+            cfg.windowWidth = w;
+            cfg.windowHeight = h;
+        }
+    }
     return cfg;
 }
 
@@ -316,7 +335,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int exitCode = 0;
     try {
         si::Window window;
-        if (!window.Create(instance, L"StylizedIsland - 风之屿 · 神社之岛（第一关）", 1920, 1080)) {
+        const si::GameLaunchConfig launch = ParseLaunchConfig();
+        if (!window.Create(instance, L"StylizedIsland - 风之屿 · 神社之岛（第一关）", launch.windowWidth,
+                           launch.windowHeight)) {
             throw std::runtime_error("窗口创建失败");
         }
 
@@ -325,7 +346,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool demoUi = std::wcsstr(GetCommandLineW(), L"--demo-ui") != nullptr;
         renderer.SetDemoUi(demoUi);
         // A-01：注入 M8+ 启动开关（默认值下画面与 M7 一致）
-        renderer.SetLaunchConfig(ParseLaunchConfig());
+        renderer.SetLaunchConfig(launch);
+        // --no-hud：启动即收起左上角调试面板（录演示 / 截图用；F1 仍可随时展开）
+        if (HasFlag(L"--no-hud") && renderer.HudVisible()) renderer.ToggleHud();
         renderer.Init(window.Handle(), window.ClientWidth(), window.ClientHeight());
         if (demoUi) si::LogInfo("路线 C：--demo-ui 已启用（假位姿 / 假事件驱动导航叠层；M 开关海图，Esc 关图）");
 

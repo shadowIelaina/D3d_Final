@@ -54,15 +54,20 @@ float4 PSMain(PSInput input) : SV_Target {
     float mottBig = Fbm2(input.worldPos.xz * 0.022f, 3);
 
     // 草：低处深翠绿，高处偏黄绿（原神草地那种明快渐变）
-    float3 grass = lerp(float3(0.22f, 0.58f, 0.22f), float3(0.68f, 0.86f, 0.28f), saturate((h - 2.0f) / 24.0f));
-    grass = lerp(grass, float3(0.76f, 0.85f, 0.38f), mottBig * 0.22f);
+    // V-43：高处色（0.68,0.86,0.28）在正午太阳 1.0 + Cel 最亮档 0.92 下 albedo 就已接近 0.88 显示值，
+    //       山顶草坡整片晒成奶油白。保留「越高越黄绿」的走向，只把亮度和黄味各收一档。
+    float3 grass = lerp(float3(0.22f, 0.58f, 0.22f), float3(0.46f, 0.60f, 0.21f), saturate((h - 2.0f) / 24.0f));
+    grass = lerp(grass, float3(0.54f, 0.62f, 0.28f), mottBig * 0.22f);
     grass *= 0.96f + 0.08f * mott;
 
     // 沙滩：暖米白，靠近水线更亮（饱和度略高，落在阴影阶里也还是沙色而不是灰泥）
-    float3 sand = lerp(float3(0.99f, 0.87f, 0.62f), float3(0.87f, 0.73f, 0.48f), mott * 0.55f);
+    // V-43：0.99 的 R 通道在直射下直接顶到 ACES 白点，收一档后仍是亮米白，但能留住沙粒明暗
+    float3 sand = lerp(float3(0.86f, 0.76f, 0.55f), float3(0.76f, 0.64f, 0.42f), mott * 0.55f);
 
     // 岩崖：暖浅灰，朝上的面更亮（旧版冷灰紫偏暗，山顶会糊成一块暗斑）
-    float3 rock = lerp(float3(0.52f, 0.50f, 0.50f), float3(0.76f, 0.72f, 0.66f), saturate(N.y * 1.7f));
+    // V-43：顶面 albedo 由 0.76 收到 0.46（原值 × 太阳 1.0 + Cel 最亮档 0.92 + 环境光 ≈1.0，
+    //       正午山顶裸岩整片压到 ACES 白点，只剩轮廓没有起伏）；底面色同步收一档保持梯度
+    float3 rock = lerp(float3(0.34f, 0.33f, 0.34f), float3(0.46f, 0.44f, 0.41f), saturate(N.y * 1.7f));
     rock *= 0.90f + 0.20f * mott;
 
     // 水下礁沙：浅处暖沙，深处透出青绿（M3 会被真实海水覆盖）
@@ -88,6 +93,11 @@ float4 PSMain(PSInput input) : SV_Target {
     }
 
     float roughness = saturate(splat.r * 0.55f + splat.g * 0.92f + splat.b * 0.80f + splat.a * 0.95f);
+    // V-43：地形是粗糙表面，不给「镜面高光块」——原来裸岩 roughness≈0.55 时，正午俯视机位下
+    //   地面法线与太阳/视线几乎构成镜面反射几何，N·H≈1 在整片平地上都成立（实测高光项 ≈0.30，
+    //   与直射项 0.45 同量级），整片山顶被加白、再被 ACES 压成白纸，只剩细节法线切出的亮条纹。
+    //   抬到 0.95 后高光幅度只剩 ~4%，保留一点点干沙/岩面的"反光感"但不改变固有色明度。
+    roughness = max(roughness, 0.95f);
     float rimScale = saturate(splat.b * 1.15f + splat.g * 0.45f + splat.r * 0.55f);
 
     // ── M5b 地形细节法线：两层程序化微起伏（λ≈0.55 m 细粒 + λ≈2.3 m 中尺度）的梯度 → 扰动表面法线 ──

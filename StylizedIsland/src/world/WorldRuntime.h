@@ -50,6 +50,11 @@ public:
     bool IsCollected(uint16_t idx) const;
     uint32_t CollectedCount() const { return m_collectedCount; }
 
+    // P2 V-17 可选 save.ini：收集物掩码读写（与 desc.collectibles 同下标，1 = 已拾取）
+    const std::vector<uint8_t>& CollectedMask() const { return m_collected; }
+    // 读档恢复：掩码长度不足按「未拾取」补齐，超出部分忽略；顺带重算 m_collectedCount
+    void RestoreCollectedMask(const std::vector<uint8_t>& mask);
+
     // P1 V-10：探索迷雾揭示 + 附近地标标记已发现；返回新探明迷雾像素数
     uint32_t RevealFog(float wx, float wz, float radius);
 

@@ -143,6 +143,10 @@ pushd "%RUNDIR%"
 set "CODE=%ERRORLEVEL%"
 popd
 if exist "%RUNDIR%\island.log" copy /Y "%RUNDIR%\island.log" "%PROJ%\island.log" >nul 2>&1
+rem P2 V-17: the game writes save.ini into its working directory (same place as
+rem island.log). Copy it back into bin\ so the next launch (which mirrors bin\)
+rem still sees the save; otherwise every restart would start from scratch.
+if exist "%RUNDIR%\save.ini" copy /Y "%RUNDIR%\save.ini" "%PROJ%\bin\save.ini" >nul 2>&1
 
 if not "%CODE%"=="0" (
     echo.

@@ -58,6 +58,10 @@ struct GameLaunchConfig {
     int benchFrames = 240;       // --bench-frames=N：每组合采样帧数
     int benchWarmup = 90;        // --bench-warmup=N：每组合预热帧数
     int benchVsync = -1;         // --bench-vsync=0|1：默认 -1 = 关闭
+    // 分辨率适配复测：--resize=WxH 覆盖初始客户区（默认 1920×1080，超出工作区时由系统钳制）。
+    // 用于在 1080p 屏幕上验证 720p / 4:3 等窗口尺寸下的缩放与 HUD 布局，不改任何渲染逻辑。
+    int windowWidth = 1920;
+    int windowHeight = 1080;
 };
 
 // 每帧由主循环填充

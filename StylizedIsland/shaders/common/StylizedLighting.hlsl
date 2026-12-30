@@ -210,6 +210,16 @@ float SampleShadow(float3 worldPos, float3 N, float2 pixel) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// V-26 云影：**未落地（2026-12-29 评估后回退）**
+//   按 ROADMAP 的配方试了两版：① 复用 `Noise.hlsl` 的 `Fbm2`；② 自写 sin 哈希的值噪声。
+//   两者在实机都不出画面（`--bench-view=2` 岛面平均亮度 57.00 → 56.88，只有噪声级差别），
+//   而把系数临时钉成常数时画面立刻变暗（57.0 → 50.1），说明「采样→乘直射项」的接线是通的，
+//   问题出在噪声场本身在这套坐标下退化（大整数坐标 + 米级域，值噪声方差被压平）。
+//   结论：要做云影，得先给 `Noise.hlsl` 换一套大域可用的噪声（会影响地表斑点/水面泡沫/风场的
+//   既有观感，需单独一轮 A/B），不适合顺手加。代码已回退，不留半成品。
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
 // V-28 石灯点光（克制）——「多光源打架」坑的规避做法
 //   只做加性的暖色补光：不查 Ramp 色阶、不另算阴影、不产生第二条明暗交界，
 //   所以不会像真点光那样把已有的硬边色阶切碎（文章列的第 3 个坑）。
@@ -232,6 +242,28 @@ float3 LanternFill(float3 albedo, float3 worldPos, float3 N, float scale) {
     const float wrap = saturate(dot(N, toLight / max(dist, 1e-3f)) * 0.5f + 0.5f);
     return albedo * gFrame.pointLightColorIntensity.rgb *
            (intensity * fall * lerp(SI_POINT_FILL_WRAP, 1.0f, wrap));
+}
+
+// ─────────────────────────────────────────────────────────────
+// V-43 高光滚降（正午山顶过曝）
+//   问题：山顶裸岩/沙在正午（太阳强度 1.0 × Cel 最亮档 ≈0.92）+ 环境光后，合光线性值到 0.9~1.0，
+//         ACES 压成一片白，细节全丢；再被 Bloom 阈值（0.82）判成发光体，糊成白雾。
+//         （主因是地形 roughness 0.55 造成的「整片平地镜面高光」，已在 Terrain.hlsl 修掉；
+//           这里是兜底：任何材质/光照组合都不许溢出到纯白。）
+//   做法：只对「合光结果」做一段 C1 连续的指数软膝——knee 以下逐字不变（暗部/中间调/
+//         硬边色阶的每一档都原样保留），以上渐近 1.0 永不溢出。因为色阶本身是分档常量，
+//         同一档的像素被压缩同一比例，档与档之间仍是硬边，只是亮档之间的落差略收窄。
+//   SI_HIGHLIGHT_KNEE：软膝起点（线性值）。越小越早压高光；0.62 对应「显示色约 0.8」，
+//                      正好是白纸/裸岩开始丢细节的位置。
+// ─────────────────────────────────────────────────────────────
+#define SI_HIGHLIGHT_KNEE 0.62f
+
+float3 HighlightShoulder(float3 c) {
+    const float k = SI_HIGHLIGHT_KNEE;
+    const float3 over = max(c - k, 0.0f);
+    // 一级导数在 knee 处为 1（无硬折），x→∞ 渐近 1.0
+    const float3 rolled = k + (1.0f - k) * (1.0f - exp(-over / (1.0f - k)));
+    return min(c, rolled);   // knee 以下 returned == c
 }
 
 // 主光照：albedo 为线性色彩（视觉可接受的显示色），返回合光后的显示色
@@ -284,10 +316,12 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     float3 specular = sun * spec * 0.45f * shadow;
 
     // 暖色边缘光（V-24：CSM 阴影里只保留一部分 → 高光块/Rim 只在受光侧起主导）
-    float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
+    const float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
     float3 rim = sun * fres * saturate(ndl + 0.55f) * 0.55f * rimScale * lerp(SI_RIM_IN_SHADOW, 1.0f, shadow);
 
-    return lit + ambient + specular + rim + LanternFill(albedo, worldPos, N, pointFill);
+    // V-43：合光后统一走高光滚降，直射+环境+高光+边缘光的峰值不再溢出到纯白
+    const float3 combined = HighlightShoulder(lit + ambient + specular + rim);
+    return combined + LanternFill(albedo, worldPos, N, pointFill);
 }
 
 // 指数距离雾：低海拔（海面/海岸）更浓，把远处边界藏进地平线色

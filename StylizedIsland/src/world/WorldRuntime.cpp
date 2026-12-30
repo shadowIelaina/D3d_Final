@@ -142,6 +142,19 @@ bool WorldRuntime::IsCollected(uint16_t idx) const {
     return idx < m_collected.size() && m_collected[idx] != 0;
 }
 
+// P2 V-17 可选 save.ini：读档恢复收集物掩码（尺寸按当前岛收集点数量重排，缺的算未拾取）
+void WorldRuntime::RestoreCollectedMask(const std::vector<uint8_t>& mask) {
+    const size_t count = m_desc.collectibles.size();
+    m_collected.assign(count, 0);
+    const size_t n = std::min(count, mask.size());
+    for (size_t i = 0; i < n; ++i) m_collected[i] = mask[i] != 0 ? 1u : 0u;
+    m_collectedCount = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (m_collected[i]) ++m_collectedCount;
+    }
+    LogInfo("[V-17] 读档恢复收集物：%u / %zu", m_collectedCount, count);
+}
+
 uint32_t WorldRuntime::TryCollect(float x, float z) {
     if (!m_loaded) return 0;
     if (m_collected.size() != m_desc.collectibles.size()) m_collected.assign(m_desc.collectibles.size(), 0);
