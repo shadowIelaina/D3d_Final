@@ -2613,3 +2613,46 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - probe 实测：隘口前中心线 z=104..111 坡度 **27.6~32.1° 全可走**（改前 36.6~38.9°）；z=106 横断面可走带 x∈[-28,-26]（中心线 -26.8，约 ±1.3 m 平顺槽底）；z=108/110/112 可走带宽逐步 1.2 → 2 m+ → 宽台地；用户卡脚点 (-22.5,116.5) 及东侧坡面全部可走（z=116：x=-32..-18 连续可走，坡度 ≤33.7°）。
 - `--flow-sim`：**PASS**；`--audit-falls`：A 段 **0 踩空**（前跳 4）/ B **0 落水** / C 4 跳 0 穿地。
 - Release 构建 exit 0、0 warning；无着色器/数据改动、无新增源文件；run 副本 exe/pdb 已同步并启动（PID 27044）。
+
+### [A] 关卡重构批次7（P1 线性主线+跳跃结构，P0 移速/启动重置/昼夜循环）（2027-01-01，分支 `feat/a-player-jump`）
+
+**用户拍板（"1、A 2、A 3、B 4、A 5、B"）**：
+① 线路 A：主线 + 可选支线（取消 737 m 大回环）；② 跳跃 A：主线只留必过简单跳，难跳/连跳进奖励支线；
+③ 光影 B：慢速昼夜循环（时间独立于玩家进度）；④ 存档 A：每次启动全新开始，存档灯只作局内重生点；
+⑤ 顺序 B：先 P1 线性与跳跃结构，再 P0（移速×1.2、启动不读档、昼夜循环）。
+
+**改动**：
+- **数据 `island_01.ini`（线性登顶 177.2 m）**：`[guide] path` 改为 15 顶点单向主线
+  spawn(-22,143)→石灯1→岩石隘口(-27,105)→断桥(92.5→88.6)→西脊→石灯2(-31.6,48.1)→石灯3(-34.2,16.8)
+  →推块(-30.8,10.2→槽位-27.4,5.1)→参道→鸟居(-2,-14)；`[route] flow/summit_requires` 仍五门链（弧长严格递增）。
+  石灯2/3 从北岸/东侧水井挪到西脊主线临海路肩；推块挪到主线新连接段 (-32,12)→(-28,6) 上（走完窄槽才让路）。
+- **新增数据段（`IslandDesc`/`Terrain`/`main.cpp`/`Renderer` 全链路）**：
+  - `[gully.01]` 断崖地裂（`Terrain::ApplyGullyCarving`）：断桥下沿东西向切 18 m 长、2.8~3.2 m 深陡壁沟槽
+    （half_width 1.05 / blend 0.45 ≈82° 不可走；taper_a 7 m 西端 ≈25° 缓坡可走出不软锁、taper_b 0.8 m 陡沟头）；
+    断桥两块 `bridge_deck` 横跨缺口 1.9 m（抬升 0.5 m，走跳即可）→ 主线“必过简单跳”，实测沟底 19.95 / 桥面 23.21 下切 3.26 m。
+  - `[side.01]/[side.02]` 奖励支线（`sideTrails`）：主线 (-31,28) 东侧平肩、参道尾 (-18,-10) 东北高台各一条雕刻支道；
+    尽头 3 连跳 `jump_step`（缺口 2.3~2.7 m、台高 0.62~0.95 m，需冲刺跳；台顶放 collect.03/04/06/07）。
+  - 收集物高度门（`WorldRuntime::TryCollect(x,z,feetY)`，`GameSession` 传脚底 y）：必须站在支撑面 ±0.60 m 内
+    → 台顶奖励必须跳上跳台，站台边/台下捡不到。
+- **物理阻门可读化**：`Push` 与 `Break` 一样进 `keepNarrow` 窄槽雕刻；`kBlockBlockRadius 0.70→0.92`（石块直径 1.84 m
+  几乎占满 2.5 m 踏面）；新增 `lock_seal` 封印光栅网格（12 金柱 + 顶部光环，自发光吃 Bloom），`Props::SetupInteractables`
+  给带前置的 Break/Push 套上、`SyncInteractables` 按 Locked 显形 / Available·Done 收起（岩石 1.25× / 推块 0.70×）。
+- **跳跃平台视觉升级（`Props::AppendJumpMeshes`）**：`jump_step` 重做（下探 −0.90 埋实地基 + 墩身腰线 + 顶板檐口 +
+  四角压石 + 苔痕）；`bridge_deck` 重做（拼缝刻线 + 侧缘压条 + 断口断面 + 四根长桩到 −1.80 + 两层桩间横梁）。
+- **P0**：`GameContract.h` 移速 ×1.2（走 4.2→5.04 / 跑 6.4→7.68 m/s）；
+  **启动不再读档**（删除 `GameSession::TryLoadSave/WriteSave`、`WorldRuntime::RestoreCollectedMask`、
+  `InteractableSystem::RestoreState`、`GameFlow::RestoreSnapshot` 与 save.ini 落盘/删除逻辑，每次启动全新开始；
+  石灯只作局内重生点）；`Renderer::UpdateSunStage` 改慢速昼夜循环（720 s 一循环，独立于流程/玩家：仰角
+  `0.74+0.46·sin(2πt/720)`、方位 `0.72+2πt/720`，t=0 与旧默认上午逐位一致）。
+- **自检增强**：`--verify-route` 增推块距主线/走廊、断崖地裂（下切深度+桥板成对+缺口 1.4~4.2 m）、
+  主线长度 ≤320 m 与五门弧长单调；`--audit-falls` A 段把「两端为跳台」的段识别为跳跃段跳过，C 段新增
+  断桥脚本断言（步行跳上 A / 冲刺跨缺口到 B，真实 PlayerController）与支线连跳包线断言（缺口 1.5~4.0 m、顶差 ≤1.05 m）。
+  门槛同步到新移速（auto-walk 上桥起跳 z≤94.9、桥面冲刺 z≤92.2）；auto-walk 推块阶段改为追到石块后方 1.35 m 再按 E。
+
+**回归验证（Release，exit 0，0 warning）**：
+- `--dump-world --verify-route`：**PASS**（主线 15 顶点 177.2 m；岩石走廊 2.5 m ≤ 2.6 堵死；推块在主线 0.0 m 且踏面窄槽被 1.84 m 石块堵住；
+  断崖下切 3.26 m / 缺口 1.90 m；可达性 山顶 OK / 交互 5 / 收集 8 / 推块槽位 1/1）。
+- `--flow-sim`：**PASS**（INTRO→GATES×5→TO_SUMMIT→CLEARED→EPILOGUE 两轮）。
+- `--audit-falls`：A **0 踩空**（前跳 6、跳过跳跃段 1）/ B **0 落水隐患** / C 4 跳 0 穿地、断桥断言 2/2 PASS、支线连跳 6 对 0 越界。
+- `--auto-walk` 实机：**36.1 s 登顶 CLEARED；踩空候选 0 / FallGuard 重生 0 / 卡住 0**，断桥两跳与四档推块全部通过。
+- run 副本 exe/pdb 与 island_01.ini 已同步（清理旧 save.ini）。

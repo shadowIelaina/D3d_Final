@@ -213,6 +213,9 @@ private:
         uint32_t bodyInst = 0;
         int glowMesh = -1;
         uint32_t glowInst = 0;
+        int sealMesh = -1;         // 批次7：物理阻门的封印光栅（Locked 显形 / 解锁收起）；-1 = 无
+        uint32_t sealInst = 0;
+        float sealScale = 1.0f;    // 封印环缩放（岩石 1.25 罩住岩体；推块 0.70 贴合 1.9 m 石梁）
         float bodyScale = 1.0f;    // 灯体实例缩放（发光罩同缩放；save_lantern=1.0 / stone_lantern=1.45）
         int lastState = -1;        // -1 = 尚未同步
         float lastPushX = 0.0f;    // B-10：石块实例上次落点（多档推进时 Available 状态也会移动）

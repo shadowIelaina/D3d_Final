@@ -53,6 +53,26 @@ struct JumpPadDesc {
     float topY = 0.0f;         // 运行时由 BuildIslandCpu 预计算（terrain.HeightAt(pos) + rise）
 };
 
+// 批次7：奖励支线（[side.01] … [side.NN] path = 折线）——与主线同口径地形雕刻（台地+踩实土路），
+//   不参与灯笼线/主线引导；只放难跳/连跳与收集奖励（不设必经门）。
+struct SideTrailDesc {
+    std::string id;
+    std::vector<IslandPoint> path;
+};
+
+// 批次7：断崖地裂（[gully.01] … [gully.NN] a/b = 端点、half_width/blend/depth/taper_a/taper_b）——
+//   地形在主线断桥处下挖的深沟，供「必过简单跳」跨越。
+struct GullyDesc {
+    std::string id;
+    IslandPoint a;
+    IslandPoint b;
+    float halfWidth = 1.05f;
+    float blend = 0.45f;
+    float depth = 3.2f;
+    float taperA = 7.0f;
+    float taperB = 0.8f;
+};
+
 // 批次2：参道灯笼线（[guide]）——沿折线每 spacing 米摆一对装饰石灯笼（小号 + 常亮发光罩，
 //   与唯一可交互的大石灯外观区分）；距任一跳跃平台 12 m 内自动加密为 jumpSpacing（间距变密 = 跳跃提示）。
 struct GuideDesc {
@@ -79,7 +99,9 @@ struct IslandDesc {
     std::vector<InteractableDesc> interactables;   // B-06 交互物列表
     std::vector<CollectibleDesc> collectibles;     // B-09 收集物列表（每岛 8 个）
     std::vector<JumpPadDesc> jumpPads;             // 批次2：跳跃平台（断桥桥面/跳台石台）
-    GuideDesc guide;                               // 批次2：参道灯笼线
+    GuideDesc guide;                               // 批次2：参道灯笼线（path = 主线折线：雕刻/灯笼/主线审计共用）
+    std::vector<SideTrailDesc> sideTrails;         // 批次7：奖励支线（可选，难跳/收集）
+    std::vector<GullyDesc> gullies;                // 批次7：断崖地裂（主线必过跳的地形缺口）
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);

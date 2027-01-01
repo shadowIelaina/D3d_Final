@@ -61,11 +61,6 @@ public:
     //   交互物 / 收集 / 海图 / 存档点 / 角色与船的复位由 GameSession::RestartLevel 一并完成。
     void Reset();
 
-    // P2 V-17 可选 save.ini：读档时把阶段与用时直接落到存档那一刻。
-    //   不发 ObjectiveChanged（读档不刷横幅），阶段计时从 0 起算；门链进度按交互物实际状态重算
-    //   （存档只记阶段，不单独记门序号）。后续推进仍由 Update 按世界状态判定。
-    void RestoreSnapshot(FlowStage stage, float elapsed);
-
     // 阶段变化 / 门推进事件（ObjectiveChanged，param = 当前阶段下标），A 取走转给叠层/音频
     void DrainEvents(std::vector<WorldEvent>& out);
 

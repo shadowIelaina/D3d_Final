@@ -278,32 +278,6 @@ InteractState InteractableSystem::State(uint16_t idx) const {
     return m_states[idx];
 }
 
-// P2 V-17 可选 save.ini：读档恢复单个交互物的状态与推块行程（无事件、无缓动、不重走前置链）
-void InteractableSystem::RestoreState(uint16_t idx, InteractState state, float pushDist) {
-    if (idx >= m_items.size() || idx >= m_states.size()) return;
-    m_states[idx] = state;
-
-    if (m_items[idx].kind != InteractKind::Push) return;
-    const float total = PushTotalDist(idx);
-    float dist = 0.0f;
-    if (total > 0.0f) {
-        dist = std::clamp(pushDist, 0.0f, total);
-        if (dist >= total - 1e-3f) {
-            dist = total;
-            m_states[idx] = InteractState::Done;   // 已到槽位 → 状态必须是 Done
-        }
-    } else {
-        // 无槽位的推块：行程只是观感，按档位截断即可
-        dist = std::max(pushDist, 0.0f);
-    }
-    m_pushDist[idx] = dist;
-    m_pushVis[idx] = dist;      // 视觉进度直接对齐，不做缓动
-    m_pushFrom[idx] = dist;
-    m_pushSegEnd[idx] = dist;
-    m_pushAnimT[idx] = 0.0f;
-    m_pushAnim[idx] = 0;
-}
-
 bool InteractableSystem::CheckSummit(const PlayerPose& player, float summitX, float summitZ,
                                      float summitRadius, const std::vector<std::string>& requiredIds) {
     if (m_summitReached) return false;   // 只触发一次

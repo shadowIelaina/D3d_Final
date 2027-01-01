@@ -35,8 +35,29 @@ public:
     //   keepNarrow：隘口保护点（岩石门等）——3 m 内改用「窄槽」雕刻（只沿中心线压平 ~2 m 宽，两侧留天然陡壁，
     //     走廊仍 ≤2.6 m 供「击碎岩石」堵路，但上坡打石头的路本身平缓不卡脚），3→7.5 m 平滑过渡回宽台地。
     //   上坡削坡为封顶坡率（kBankSlope=0.44）+ 沿线坡度合成 ≤35° 可走，避免切出 45°+ 的「隐形墙」卡脚。
+    // 批次7：断崖地裂（主线「必过跳跃」的地形依托）——沿 a→b 切一条陡壁沟槽，底深 depth 米。
+    //   halfWidth 内为全深（踏面级沟底），blend 内陡壁收回（depth/blend 决定壁坡，>45° 不可走）；
+    //   taperA/taperB 是两端沿沟轴向的缓坡过渡（米）：坡率 ≈ depth/taper（≈25° 可走）→ 可作为「掉进沟里后
+    //   沿沟底走出」的软恢复坡，不造成死角；调小 taperB 可做成陡峭的沟头。
+    struct Gully {
+        DirectX::XMFLOAT2 a{};
+        DirectX::XMFLOAT2 b{};
+        float halfWidth = 1.05f;
+        float blend = 0.45f;
+        float depth = 3.2f;
+        float taperA = 7.0f;
+        float taperB = 0.8f;
+    };
+
+    // 一次性 CPU 生成（高度场 / 侵蚀 / 关卡地形雕刻 / splat / 网格）
+    //   trail：关卡主线折线（世界 XZ 米）——非空时沿折线雕刻山腰台地走廊（上坡削壁/下坡填肩/踩实土路）
+    //   keepNarrow：隘口保护点（岩石门/推块门）——3 m 内窄槽雕刻（走廊 2.5 m 仍堵死、坡面平顺）
+    //   sideTrails：奖励支线折线（同口径雕刻台地+踩实土路，不参与灯笼线）
+    //   gullies：断崖地裂（在主线/支线雕刻之后下挖，供断桥跨越的必过跳跃）
     void Generate(uint32_t seed, const std::vector<DirectX::XMFLOAT2>& trail = {},
-                  const std::vector<DirectX::XMFLOAT2>& keepNarrow = {});
+                  const std::vector<DirectX::XMFLOAT2>& keepNarrow = {},
+                  const std::vector<std::vector<DirectX::XMFLOAT2>>& sideTrails = {},
+                  const std::vector<Gully>& gullies = {});
 
     void CreateGpu(ID3D12Device* device, DescriptorHeap& srvHeap, Uploader& uploader, uint32_t splatSrvIndex);
     void DestroyGpu();
@@ -67,8 +88,11 @@ public:
 private:
     void GenerateHeightfield(uint32_t seed);
     void ApplyErosion();
-    void ApplyTrailShaping(const std::vector<DirectX::XMFLOAT2>& trail,
+    void ApplyTrailShaping(const std::vector<std::vector<DirectX::XMFLOAT2>>& trails,
                            const std::vector<DirectX::XMFLOAT2>& keepNarrow, uint32_t seed);
+    void ApplyOneTrail(const std::vector<DirectX::XMFLOAT2>& trail, const std::vector<DirectX::XMFLOAT2>& keepNarrow,
+                       uint32_t seed, bool logSummary);
+    void ApplyGullyCarving(const std::vector<Gully>& gullies);
     void BakeSplat(uint32_t seed);
     void BuildMesh();
     DirectX::XMFLOAT3 SampleNormal(float x, float z, float spacing) const;

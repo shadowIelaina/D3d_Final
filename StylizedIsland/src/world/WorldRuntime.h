@@ -44,16 +44,17 @@ public:
     // ── B-09：收集物 ──
     // 玩家每帧调用：进入某未拾取点半径即拾取，推 EventType::Collected（param = 拾取后的总数）；
     // 已拾取的点不再触发，计数不重复。返回本次新拾取的数量。
-    uint32_t TryCollect(float x, float z);
+    // 批次7：feetY —— 传入玩家脚底高度时做「高度门」：必须与该点支撑面（地形/跳台顶面）齐平
+    //   （|feetY − surface| ≤ 0.60 m）才算拾到 → 台顶奖励必须跳上跳台，站台下/旁边捡不到；
+    //   省略（默认 1e9）时不做高度判定（离线 flow-sim / verify-route 的 2D 模拟用）。
+    uint32_t TryCollect(float x, float z, float feetY = 1e9f);
     size_t CollectibleCount() const { return m_desc.collectibles.size(); }
     const CollectibleDesc& Collectible(uint16_t idx) const { return m_desc.collectibles[idx]; }
     bool IsCollected(uint16_t idx) const;
     uint32_t CollectedCount() const { return m_collectedCount; }
 
-    // P2 V-17 可选 save.ini：收集物掩码读写（与 desc.collectibles 同下标，1 = 已拾取）
+    // P2 V-19：收集物掩码（与 desc.collectibles 同下标，1 = 已拾取；Renderer 复位收集物视觉用）
     const std::vector<uint8_t>& CollectedMask() const { return m_collected; }
-    // 读档恢复：掩码长度不足按「未拾取」补齐，超出部分忽略；顺带重算 m_collectedCount
-    void RestoreCollectedMask(const std::vector<uint8_t>& mask);
 
     // P1 V-10：探索迷雾揭示 + 附近地标标记已发现；返回新探明迷雾像素数
     uint32_t RevealFog(float wx, float wz, float radius);

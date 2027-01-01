@@ -336,6 +336,48 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
     }
     WarnUnknownKeys(ini, "guide", {"path", "spacing", "jump_spacing"});
 
+    // ── 批次7：奖励支线 [side.01] … [side.NN]（path 折线）──
+    sideTrails.clear();
+    for (const std::string& section : ini.Sections()) {
+        if (!StartsWith(section, "side.")) continue;
+        SideTrailDesc st;
+        st.id = ini.GetString(section.c_str(), "id", "");
+        if (st.id.empty()) st.id = section;
+        st.path = ParsePath(ini.GetString(section.c_str(), "path", ""), section.c_str());
+        WarnUnknownKeys(ini, section.c_str(), {"id", "path"});
+        if (st.path.size() < 2) {
+            LogWarn("INI [%s] path 少于 2 个合法顶点，支线已跳过", section.c_str());
+            continue;
+        }
+        sideTrails.push_back(st);
+    }
+
+    // ── 批次7：断崖地裂 [gully.01] … [gully.NN]（a/b 端点 + 半宽/陡壁过渡/深度/两端缓坡）──
+    gullies.clear();
+    for (const std::string& section : ini.Sections()) {
+        if (!StartsWith(section, "gully.")) continue;
+        GullyDesc g;
+        g.id = ini.GetString(section.c_str(), "id", "");
+        if (g.id.empty()) g.id = section;
+        if (!ini.GetFloat2(section.c_str(), "a", g.a.x, g.a.z) ||
+            !ini.GetFloat2(section.c_str(), "b", g.b.x, g.b.z)) {
+            LogWarn("INI [%s] 缺少合法的 a / b 端点，地裂已跳过", section.c_str());
+            continue;
+        }
+        ini.GetFloat(section.c_str(), "half_width", g.halfWidth);
+        ini.GetFloat(section.c_str(), "blend", g.blend);
+        ini.GetFloat(section.c_str(), "depth", g.depth);
+        ini.GetFloat(section.c_str(), "taper_a", g.taperA);
+        ini.GetFloat(section.c_str(), "taper_b", g.taperB);
+        WarnUnknownKeys(ini, section.c_str(), {"id", "a", "b", "half_width", "blend", "depth", "taper_a", "taper_b"});
+        const float dx = g.b.x - g.a.x, dz = g.b.z - g.a.z;
+        if (dx * dx + dz * dz < 1.0f || g.halfWidth <= 0.0f || g.blend <= 0.0f || g.depth <= 0.0f) {
+            LogWarn("INI [%s] 地裂参数非法（长度/半宽/过渡/深度必须为正），已跳过", section.c_str());
+            continue;
+        }
+        gullies.push_back(g);
+    }
+
     return ok;
 }
 
@@ -356,7 +398,8 @@ void IslandDesc::LogSummary() const {
         LogInfo("  地标 %s [%s] (%.1f, %.1f) r=%.1f  pinKind=%u", lm.id.c_str(), lm.kind.c_str(), lm.pos.x, lm.pos.z,
                 lm.radius, static_cast<unsigned>(LandmarkKindToPinKind(lm.kind)));
     }
-    LogInfo("  收集物 %zu 个（B-09）", collectibles.size());
+    LogInfo("  收集物 %zu 个（B-09）；奖励支线 %zu 条；断崖地裂 %zu 条", collectibles.size(), sideTrails.size(),
+            gullies.size());
 }
 
 }  // namespace si

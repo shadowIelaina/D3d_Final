@@ -23,52 +23,8 @@ namespace {
 //   超限说明玩家是站在旁边看，不当成在推它（否则推块缓动会把路过的人一起拖走）。
 constexpr float kPushFollowRadius = kInteractRadius + 0.5f;
 
-// ── P2 V-17 可选 save.ini：路径 / 读写小工具 ──────────────────────────
-//   存在**工作目录**下（与 island.log 同处）：启动器会把 bin 镜像到运行目录再把 island.log 拷回，
-//   把存档放在同一层，启动器就能用同一条路径把它带回来。
-//   不放 %LOCALAPPDATA%：实测该环境里进程写不了那里的新文件（ofstream 报 errno 13 EACCES）。
-std::string SaveFilePath() { return std::string("save.ini"); }
-
-// 极简 key=value 读取（忽略空行与 ; # 注释；值里的空白两端裁掉）
-void ReadSaveKeyValues(const std::string& path, std::vector<std::pair<std::string, std::string>>& out) {
-    std::ifstream in(path);
-    if (!in) return;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string key = line.substr(0, eq);
-        std::string val = line.substr(eq + 1);
-        const char* ws = " \t";
-        const size_t k0 = key.find_first_not_of(ws);
-        const size_t k1 = key.find_last_not_of(ws);
-        const size_t v0 = val.find_first_not_of(ws);
-        const size_t v1 = val.find_last_not_of(ws);
-        if (k0 == std::string::npos) continue;
-        out.emplace_back(key.substr(k0, k1 - k0 + 1),
-                         (v0 == std::string::npos) ? std::string() : val.substr(v0, v1 - v0 + 1));
-    }
-}
-
-const std::string* SaveLookup(const std::vector<std::pair<std::string, std::string>>& kv, const std::string& key) {
-    for (const auto& p : kv) {
-        if (p.first == key) return &p.second;
-    }
-    return nullptr;
-}
-
-int SaveInt(const std::vector<std::pair<std::string, std::string>>& kv, const std::string& key, int def) {
-    const std::string* v = SaveLookup(kv, key);
-    return v ? std::atoi(v->c_str()) : def;
-}
-
-float SaveFloat(const std::vector<std::pair<std::string, std::string>>& kv, const std::string& key, float def) {
-    const std::string* v = SaveLookup(kv, key);
-    return v ? static_cast<float>(std::atof(v->c_str())) : def;
-}
-
+// 批次7（用户拍板 ④A）：移除 save.ini 落盘/读档——**每次启动全新开始**，不读取任何历史进度；
+//   石灯（savepoint=1）只作局内重生点（落水/掉出世界/R 复位用），不再跨进程保存。
 }  // namespace
 
 void GameSession::Init(const Terrain& terrain) {
@@ -215,11 +171,7 @@ void GameSession::DrainWorldEvents(std::vector<WorldEvent>& out) {
 }
 
 bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrain& terrain) {
-    // ── P2 V-17 可选：save.ini 读档（只做一次，此时世界 / 交互物 / 存档点都已初始化完）──
-    if (!m_saveLoaded) {
-        m_saveLoaded = true;
-        TryLoadSave(terrain);
-    }
+    // 批次7：每次启动全新开始——不读档（进度只存在于本次运行内；石灯只作局内重生点）
 
     // 0) 第三人称：把相机视线水平朝向（Renderer 每帧相机更新后写回 NavState.viewYaw）交给角色控制器，
     //    WASD 相对相机解释（W 朝屏幕里 / A·D 朝画面左右 / S 朝镜头走回来）
@@ -382,7 +334,6 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
                     // 命中交互物就消费这次 E：推块缓动中再按 E 只是继续排队下一档（Trigger 返回 false
                     // 时不能落到下面的上船分支，否则玩家在石块旁连按 E 会被判「上船拒绝」）
                     handled = true;
-                    MarkSaveDirty();   // P2 V-17 可选：点灯/击碎/推块都会改状态与行程
                 }
             }
             if (!handled) {
@@ -446,9 +397,9 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
 
     // 3.4) B-09：收集物拾取（步行且未开图时按玩家位置判定；进半径即拾取并推 Collected(param=总数)）
     if (m_world && m_world->IslandLoaded() && m_mode == GameMode::OnFoot && !m_mapOpen) {
-        if (m_world->TryCollect(m_player.Pose().x, m_player.Pose().z) > 0) {
-            MarkSaveDirty();   // P2 V-17 可选：收集进度也是要落盘的进度
-        }
+        const PlayerPose& pp = m_player.Pose();
+        // 批次7：带脚底高度——台顶收集物必须站在跳台顶面才拾到（站台下/旁边拾不到）
+        m_world->TryCollect(pp.x, pp.z, pp.y);
     }
 
     // 3.5) B-11：登顶判定（每帧 OnFoot 且未开图时判定；未满足 ini 前置不触发，满足后恰好触发一次）
@@ -555,15 +506,6 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_revealInit = true;
         }
     }
-    // P2 V-17 可选：进度脏了才落盘，且按 kSaveFlushInterval 节流（连按 E 推块不会每帧写文件）
-    if (m_saveDirty) {
-        m_saveFlushTimer += deltaSeconds;
-        if (m_saveFlushTimer >= kSaveFlushInterval) {
-            WriteSave();
-            m_saveDirty = false;
-            m_saveFlushTimer = 0.0f;
-        }
-    }
     return false;   // P0 V-01：退出由 main 的 HandleBack 统一判定，不再经 GameSession 上报
 }
 
@@ -611,127 +553,7 @@ void GameSession::BeginTransition(GameMode to) {
     LogInfo("[A-07] 开始过渡 → %s（%.1f s）", to == GameMode::Sailing ? "Sailing" : "OnFoot", kTransitionDuration);
 }
 
-// ── P2 V-17 可选：save.ini 落盘（写的是可推导的进度状态，不含相机/画面）──────────────
-void GameSession::WriteSave() const {
-    if (!m_world || !m_world->IslandLoaded()) return;
-
-    const InteractableSystem& sys = m_world->Interactables();
-    float sx = 0.0f, sz = 0.0f;
-    const bool hasSave = sys.LastSavePoint(sx, sz);
-
-    std::string text;
-    text.reserve(1024);
-    text += "; 风之屿（第一关）存档 —— P2 V-17 可选落盘存档；删掉本文件即从头开始\n";
-    char buf[192];
-    // 版本 2（环岛全环）：FlowStage 枚举与交互物表变了（新增两盏存档灯），旧版存档不再兼容
-    std::snprintf(buf, sizeof(buf), "version=2\nisland=%d\nstage=%d\nelapsed=%.2f\n", m_activeIsland,
-                  static_cast<int>(m_flow.Stage()), m_flow.Elapsed());
-    text += buf;
-    std::snprintf(buf, sizeof(buf), "save.has=%d\nsave.x=%.3f\nsave.z=%.3f\n", hasSave ? 1 : 0,
-                  hasSave ? sx : m_spawnX, hasSave ? sz : m_spawnZ);
-    text += buf;
-    std::snprintf(buf, sizeof(buf), "interact.count=%zu\n", sys.Count());
-    text += buf;
-    for (size_t i = 0; i < sys.Count(); ++i) {
-        const uint16_t idx = static_cast<uint16_t>(i);
-        std::snprintf(buf, sizeof(buf), "interact.%zu.state=%d\ninteract.%zu.push=%.3f\n", i,
-                      static_cast<int>(sys.State(idx)), i, sys.PushProgress(idx));
-        text += buf;
-    }
-    const std::vector<uint8_t>& mask = m_world->CollectedMask();
-    std::snprintf(buf, sizeof(buf), "collect.count=%zu\n", mask.size());
-    text += buf;
-    for (size_t i = 0; i < mask.size(); ++i) {
-        std::snprintf(buf, sizeof(buf), "collect.%zu=%d\n", i, mask[i] ? 1 : 0);
-        text += buf;
-    }
-
-    // 先写临时文件再改名：进程中途被杀不会留下半个存档
-    const std::string path = SaveFilePath();
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            LogInfo("[V-17] 存档写入失败（打不开 %s，errno=%d）", tmp.c_str(), errno);
-            return;
-        }
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) {
-            LogInfo("[V-17] 存档写入失败（%s）", tmp.c_str());
-            return;
-        }
-    }
-    std::remove(path.c_str());
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        LogInfo("[V-17] 存档改名失败（%s）", path.c_str());
-        return;
-    }
-    LogInfo("[V-17] 已落盘存档：%s（阶段 %s，交互物 %zu，收集 %u / %zu）", path.c_str(), m_flow.StageName(), sys.Count(),
-            m_world->CollectedCount(), m_world->CollectibleCount());
-}
-
-bool GameSession::TryLoadSave(const Terrain& terrain) {
-    if (!m_world || !m_world->IslandLoaded()) return false;
-    std::vector<std::pair<std::string, std::string>> kv;
-    ReadSaveKeyValues(SaveFilePath(), kv);
-    if (kv.empty()) {
-        LogInfo("[V-17] 无存档（%s）：从头开始", SaveFilePath().c_str());
-        return false;
-    }
-    if (SaveInt(kv, "version", 0) != 2) {
-        LogInfo("[V-17] 存档版本不符（version=%d，期望 2）：忽略并从头开始", SaveInt(kv, "version", 0));
-        return false;
-    }
-    const int island = SaveInt(kv, "island", 0);
-    if (island != m_activeIsland) {
-        LogInfo("[V-17] 存档属于岛 %d、当前岛 %d：忽略并从头开始", island, m_activeIsland);
-        return false;
-    }
-
-    InteractableSystem& sys = m_world->Interactables();
-
-    // 收集物：数量以存档为准，按当前岛的点位重排（多出来的当未拾取）
-    const int collectCount = SaveInt(kv, "collect.count", 0);
-    std::vector<uint8_t> mask(collectCount > 0 ? static_cast<size_t>(collectCount) : 0u, 0);
-    for (int i = 0; i < collectCount; ++i) {
-        mask[static_cast<size_t>(i)] = (SaveInt(kv, "collect." + std::to_string(i), 0) != 0) ? 1u : 0u;
-    }
-    m_world->RestoreCollectedMask(mask);
-
-    // 交互物：数量以当前岛为准（存档里多出的忽略），状态直落、推块行程对齐、不发事件
-    const int interactCount = SaveInt(kv, "interact.count", 0);
-    const size_t n = (interactCount > 0) ? std::min(static_cast<size_t>(interactCount), sys.Count()) : 0u;
-    for (size_t i = 0; i < n; ++i) {
-        int st = SaveInt(kv, "interact." + std::to_string(i) + ".state", 1);
-        st = (st < 0) ? 0 : ((st > 2) ? 2 : st);
-        const float push = SaveFloat(kv, "interact." + std::to_string(i) + ".push", 0.0f);
-        sys.RestoreState(static_cast<uint16_t>(i), static_cast<InteractState>(st), push);
-    }
-
-    // 存档点（灯位）。没有存档点就走出生点，与 R 的兜底一致
-    if (SaveInt(kv, "save.has", 0) != 0) {
-        m_saveX = SaveFloat(kv, "save.x", m_spawnX);
-        m_saveZ = SaveFloat(kv, "save.z", m_spawnZ);
-        sys.SetSavePoint(m_saveX, m_saveZ);
-    }
-
-    // 流程阶段与用时：直接落到存档那一刻（读档不刷「目标已更新」横幅）
-    const int lastStage = static_cast<int>(kFlowStageCount) - 1;
-    int stage = SaveInt(kv, "stage", 0);
-    stage = (stage < 0) ? 0 : ((stage > lastStage) ? lastStage : stage);
-    m_flow.RestoreSnapshot(static_cast<FlowStage>(stage), SaveFloat(kv, "elapsed", 0.0f));
-    // 已通关的存档：结算演出不重放（否则一读档就进环绕 + 面板）
-    if (stage >= static_cast<int>(FlowStage::Cleared)) m_resultEntered = true;
-
-    // 角色站回存档点：与 R / 落水重生共用同一套坐标解析（灯位避让、船回出生水域、模式归位）
-    ResetToSavePoint(terrain, "读取存档");
-
-    LogInfo("[V-17] 读档完成：岛 %d 阶段 %s 用时 %.2f s 收集 %u / %zu 存档点 (%.1f, %.1f)", m_activeIsland,
-            m_flow.StageName(), m_flow.Elapsed(), m_world->CollectedCount(), m_world->CollectibleCount(), m_saveX,
-            m_saveZ);
-    return true;
-}
-
+// 批次7：save.ini 落盘/读档已整体移除——每次启动全新开始（进度只在本次运行内有效）。
 void GameSession::ResetToSavePoint(const Terrain& terrain, const char* cause) {
     // P1 V-11 + G13 + P2 V-17：存档点坐标只有一份（`m_saveX/Z` ↔ `InteractableSystem`），
     //   R 与落水重生共用 ResolveSaveStandPos 解析：
@@ -790,13 +612,6 @@ void GameSession::BeginFallRespawn(FallReason reason) {
 //   演出状态全部回到刚启动；不重建地形/植被/道具/海图底图。收集物可视由 Renderer 消费边沿后 Reset()。
 void GameSession::RestartLevel(const Terrain& terrain) {
     if (m_world && m_world->IslandLoaded()) m_world->ResetLevel();
-
-    // P2 V-17 可选：整关重开等于「从头开始」——删掉落盘存档，否则下次启动又会被读回来
-    if (std::remove(SaveFilePath().c_str()) == 0) {
-        LogInfo("[V-17] 整关重开：已删除落盘存档（%s）", SaveFilePath().c_str());
-    }
-    m_saveDirty = false;
-    m_saveFlushTimer = 0.0f;
 
     m_flow.Reset();
     m_saveX = m_spawnX;

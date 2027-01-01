@@ -252,9 +252,10 @@ private:
     double m_vramQuerySeconds = -1e9;
 
     // 太阳 / 天空（显示色，非物理单位）
-    // P4 V-29：m_sunElevation/m_sunAzimuth 由 UpdateSunStage 按流程阶段缓动（默认上午 = 初始值）
+    // 批次7：太阳由 UpdateSunStage 按真实时间做慢速昼夜循环（m_daySeconds 为本次运行累计秒数，720 s 一循环）
     float m_sunAzimuth = 0.72f;    // 弧度
     float m_sunElevation = 0.74f;  // 弧度（≈42°）
+    float m_daySeconds = 0.0f;     // 昼夜循环累计时间（独立于玩家进度/流程阶段）
     DirectX::XMFLOAT3 m_sunDir{0.0f, 1.0f, 0.0f};
     DirectX::XMFLOAT4 m_sunColor{1.0f, 0.97f, 0.88f, 1.0f};
     DirectX::XMFLOAT4 m_skyTop{0.16f, 0.52f, 0.92f, 1.0f};

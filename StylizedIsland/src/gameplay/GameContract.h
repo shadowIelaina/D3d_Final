@@ -24,8 +24,10 @@ inline float BearingFromDir(float dx, float dz) { return std::atan2(dx, -dz); }
 inline constexpr float kSeaLevel          = 0.0f;
 inline constexpr float kPlayerRadius      = 0.35f;
 inline constexpr float kPlayerHeight      = 1.60f;
-inline constexpr float kPlayerWalkSpeed   = 4.2f;    // m/s
-inline constexpr float kPlayerRunSpeed    = 6.4f;
+// 批次7（用户：人物基础移速加快五分之一）—— 4.2/6.4 → 5.04/7.68 m/s（×1.2）；
+//   跳台/缺口/auto-walk 时序已按新速度重新标定
+inline constexpr float kPlayerWalkSpeed   = 5.04f;   // m/s（原 4.2）
+inline constexpr float kPlayerRunSpeed    = 7.68f;   // m/s（原 6.4）
 inline constexpr float kMaxWalkSlopeDeg   = 38.0f;
 inline constexpr float kStepHeight        = 0.45f;   // 自动上台阶高度
 inline constexpr float kPlayerWadeDepth   = 0.80f;   // 超过则不可涉水

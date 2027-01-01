@@ -47,7 +47,9 @@ std::string NarrowForLog(const std::wstring& w) {
 //   CollidesInteractable（玩家走路）与 --verify-route 的「岩石挡不挡路 / 上船点」共用这一份，避免各写一套魔数。
 constexpr float kLanternBlockRadius = 0.55f;
 constexpr float kRockBlockRadius = 0.95f;
-constexpr float kBlockBlockRadius = 0.70f;
+// 批次7：推块碰撞半径 0.70→0.92——与石板网格对角半宽（1.25 缩放 ≈0.9 m）一致；
+//   窄槽走廊 2.5 m ≤ 2×(0.92+0.35)=2.54 m → 推块真的堵死参道（推离后才让出通道）
+constexpr float kBlockBlockRadius = 0.92f;
 // P2 V-18：岩石的「必须路过」判定上限——主路径（BFS 最短路）距岩石中心超过这个距离，
 //   说明玩家可以完全不碰它走到山顶，岩石就没有起到「堵路」作用（数据需把它挪到路中）。
 constexpr float kRockOnPathDist = 3.0f;
@@ -161,23 +163,11 @@ bool WorldRuntime::IsCollected(uint16_t idx) const {
     return idx < m_collected.size() && m_collected[idx] != 0;
 }
 
-// P2 V-17 可选 save.ini：读档恢复收集物掩码（尺寸按当前岛收集点数量重排，缺的算未拾取）
-void WorldRuntime::RestoreCollectedMask(const std::vector<uint8_t>& mask) {
-    const size_t count = m_desc.collectibles.size();
-    m_collected.assign(count, 0);
-    const size_t n = std::min(count, mask.size());
-    for (size_t i = 0; i < n; ++i) m_collected[i] = mask[i] != 0 ? 1u : 0u;
-    m_collectedCount = 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (m_collected[i]) ++m_collectedCount;
-    }
-    LogInfo("[V-17] 读档恢复收集物：%u / %zu", m_collectedCount, count);
-}
-
-uint32_t WorldRuntime::TryCollect(float x, float z) {
+uint32_t WorldRuntime::TryCollect(float x, float z, float feetY) {
     if (!m_loaded) return 0;
     if (m_collected.size() != m_desc.collectibles.size()) m_collected.assign(m_desc.collectibles.size(), 0);
 
+    const bool checkHeight = feetY < 1e8f;
     uint32_t newly = 0;
     for (size_t i = 0; i < m_desc.collectibles.size(); ++i) {
         if (m_collected[i] != 0) continue;   // 已拾取：不再触发、不重复计数
@@ -185,6 +175,11 @@ uint32_t WorldRuntime::TryCollect(float x, float z) {
         const float dx = x - c.pos.x;
         const float dz = z - c.pos.z;
         if (dx * dx + dz * dz > c.radius * c.radius) continue;
+        if (checkHeight) {
+            // 批次7：高度门——必须站在该点支撑面（地形或跳台顶面）上才算拾到
+            const SurfaceInfo s = QuerySurface(c.pos.x, c.pos.z);
+            if (std::fabs(feetY - s.height) > 0.60f) continue;
+        }
 
         m_collected[i] = 1;
         ++m_collectedCount;
@@ -818,6 +813,159 @@ void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
             } else {
                 LogWarn("  岩石 %s：距主路径 %.1f m，所在走廊 %.1f m > %.1f m → 可从旁边绕过去"
                         "（想做成硬堵路，把岩石挪到更窄的走廊）", item.id.c_str(), probe.dist, width, rockGrip);
+            }
+        }
+        // 批次7：推块门——必须落在主线折线（guide）走廊上且「推块+玩家直径」比所在走廊宽（真堵路）。
+        //   用主线折线而不是 BFS 最短路：推块/石缝本身会把 2 m 网格最短路挤到旁边山坡，用最短路会误判。
+        auto probeGuide = [&](float x, float z) {
+            PathProbe best{1e9f, 0.0f, 1.0f};
+            for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+                const float bx = d.guide.path[i + 1].x, bz = d.guide.path[i + 1].z;
+                const float vx = bx - ax, vz = bz - az;
+                const float len2 = vx * vx + vz * vz;
+                float t = 0.0f;
+                if (len2 > 1e-6f) t = ((x - ax) * vx + (z - az) * vz) / len2;
+                t = std::min(1.0f, std::max(0.0f, t));
+                const float dd = Dist2D(x, z, ax + vx * t, az + vz * t);
+                if (dd < best.dist) {
+                    const float len = std::sqrt(len2);
+                    best.dist = dd;
+                    if (len > 1e-3f) {
+                        best.dirX = vx / len;
+                        best.dirZ = vz / len;
+                    }
+                }
+            }
+            return best;
+        };
+        const float blockGrip = 2.0f * (kBlockBlockRadius + kPlayerRadius);
+        for (const InteractableDesc& item : d.interactables) {
+            if (item.kind != InteractKind::Push) continue;
+            const PathProbe probe = probeGuide(item.x, item.z);
+            if (probe.dist > kRockOnPathDist) {
+                LogError("  FAIL: 推块 %s 距主线折线 %.1f m > %.1f m（玩家可以无视它走过去，推块门形同虚设）",
+                         item.id.c_str(), probe.dist, kRockOnPathDist);
+                pass = false;
+            }
+            const float width = corridorWidth(item.x, item.z, probe.dirX, probe.dirZ);
+            if (width <= blockGrip) {
+                LogInfo("  推块 %s：距主线折线 %.1f m，所在走廊 %.1f m ≤ %.1f m（推块+玩家直径）→ 堵死参道，"
+                        "必须推离才能通过", item.id.c_str(), probe.dist, width, blockGrip);
+            } else {
+                // 批次7：西脊这一段是开阔山坡（2 m 网格可走带宽），推块只能堵住主线踏面（keepNarrow 窄槽 ≈2.5 m，
+                //   推块直径 1.84 m 几乎占满）；且门链仍要求把推块推入槽位才算完成，绕行山坡不能推进流程。
+                LogInfo("  推块 %s：距主线折线 %.1f m，主线踏面窄槽内被 1.84 m 石块堵住（两侧山坡开阔带 %.1f m 可绕行；"
+                        "五门链仍要求推入槽位）", item.id.c_str(), probe.dist, width);
+            }
+        }
+
+        // 3b) 批次7：断崖地裂（主线「必过简单跳」的地形依托）——
+        //     沟底必须比桥面低 >1.5 m，桥面两块桥板之间必须是可跳缺口（中心距 ≤5 m、缺口 ≥1.4 m）。
+        for (const GullyDesc& g : d.gullies) {
+            const float mx = (g.a.x + g.b.x) * 0.5f, mz = (g.a.z + g.b.z) * 0.5f;
+            const float hMid = m_terrain ? m_terrain->HeightAt(mx, mz) : 0.0f;
+            const JumpPadDesc* closest[2] = {nullptr, nullptr};
+            float nearD[2] = {1e9f, 1e9f};
+            for (const JumpPadDesc& pad : d.jumpPads) {
+                if (pad.kind != "deck") continue;
+                const float dd = Dist2D(pad.pos.x, pad.pos.z, mx, mz);
+                if (dd < nearD[0]) {
+                    nearD[1] = nearD[0];
+                    closest[1] = closest[0];
+                    nearD[0] = dd;
+                    closest[0] = &pad;
+                } else if (dd < nearD[1]) {
+                    nearD[1] = dd;
+                    closest[1] = &pad;
+                }
+            }
+            if (closest[0] == nullptr || nearD[0] > 8.0f) {
+                // 批次7：无桥板的地裂 = 推块门「石梁」两侧下切（非断桥），只统计下切深度
+                if (m_terrain) {
+                    const float hCenter = m_terrain->HeightAt(mx, mz);
+                    LogInfo("  地裂 %s @(%.1f, %.1f)：石梁两侧下切（沟底 %.2f m，无桥板 — 属推块门石梁）", g.id.c_str(), mx,
+                            mz, hCenter);
+                }
+                continue;
+            }
+            if (closest[1] == nullptr || nearD[1] > 8.0f) {
+                LogError("  FAIL: 断崖地裂 %s @(%.1f, %.1f) 附近只有一块桥板（deck）— 断桥必须成对",
+                         g.id.c_str(), mx, mz);
+                pass = false;
+                continue;
+            }
+            const JumpPadDesc& pa = *closest[0];
+            const JumpPadDesc& pb = *closest[1];
+            const float centerDist = Dist2D(pa.pos.x, pa.pos.z, pb.pos.x, pb.pos.z);
+            const float gap = centerDist - pa.halfZ - pb.halfZ;
+            if (m_terrain) {
+                const float deckTop = std::min(pa.topY, pb.topY);
+                const float drop = deckTop - hMid;
+                if (drop < 1.5f) {
+                    LogError("  FAIL: 断崖地裂 %s 沟底(%.2f) 仅比桥面(%.2f) 低 %.2f m < 1.5 m（地形没切下去，可以走着过）",
+                             g.id.c_str(), hMid, deckTop, drop);
+                    pass = false;
+                } else {
+                    LogInfo("  断崖地裂 %s：沟底 %.2f / 桥面 %.2f → 下切 %.2f m；桥板缺口 %.2f m（中心距 %.2f m）"
+                            "→ 必须跳桥板", g.id.c_str(), hMid, deckTop, drop, gap, centerDist);
+                }
+            }
+            if (gap < 1.4f || gap > 4.2f) {
+                LogError("  FAIL: 断桥缺口 %.2f m 不在可跳范围 1.4~4.2 m（太窄不用跳 / 太宽跳不过）", gap);
+                pass = false;
+            }
+        }
+
+        // 3c) 批次7：主线线性——[guide] 必须是从出生点到山顶的单向主线（≤320 m，取消大回环），
+        //     且 [route] flow 的五门沿主线弧长严格递增（不能出现「后面才该做的门跑到前面」）。
+        if (d.guide.path.size() >= 2) {
+            float total = 0.0f;
+            for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                total += Dist2D(d.guide.path[i].x, d.guide.path[i].z, d.guide.path[i + 1].x, d.guide.path[i + 1].z);
+            }
+            LogInfo("  主线折线：%zu 顶点 / %.1f m（线性目标 ≤320 m）", d.guide.path.size(), total);
+            if (total > 320.0f) {
+                LogError("  FAIL: 主线长度 %.1f m > 320 m（疑似大回环/绕远，破坏线性）", total);
+                pass = false;
+            }
+            auto arcOf = [&](float x, float z) {
+                float best = 0.0f, bestD = 1e9f, acc = 0.0f;
+                for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                    const IslandPoint& a = d.guide.path[i];
+                    const IslandPoint& b = d.guide.path[i + 1];
+                    const float vx = b.x - a.x, vz = b.z - a.z;
+                    const float len2 = vx * vx + vz * vz;
+                    const float len = std::sqrt(len2);
+                    float t = 0.0f;
+                    if (len2 > 1e-6f) t = ((x - a.x) * vx + (z - a.z) * vz) / len2;
+                    t = std::min(1.0f, std::max(0.0f, t));
+                    const float dd = Dist2D(x, z, a.x + vx * t, a.z + vz * t);
+                    if (dd < bestD) {
+                        bestD = dd;
+                        best = acc + t * len;
+                    }
+                    acc += len;
+                }
+                return best;
+            };
+            float lastArc = -1.0f;
+            for (const std::string& gid : d.flowOrder) {
+                const InteractableDesc* gate = nullptr;
+                for (const InteractableDesc& item : d.interactables) {
+                    if (item.id == gid) {
+                        gate = &item;
+                        break;
+                    }
+                }
+                if (!gate) continue;
+                const float arc = arcOf(gate->x, gate->z);
+                if (arc < lastArc) {
+                    LogError("  FAIL: 门 %s 的主线弧长 %.1f m 小于前一门 %.1f m（门序与主线推进方向不一致）",
+                             gid.c_str(), arc, lastArc);
+                    pass = false;
+                }
+                lastArc = arc;
             }
         }
 

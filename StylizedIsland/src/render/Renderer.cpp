@@ -83,27 +83,14 @@ const char* ObjectiveTextForFlow(const GameFlow& flow) {
     }
 }
 
-// P4 V-29 / 环岛全环：太阳时段（开场上午 → 随门链推进逐段缓降 → 登顶结算黄金时刻）
+// 批次7（用户拍板 ③B）：光影改为**慢速昼夜循环**——时间独立于玩家进度（不再随门链/阶段变化）。
+//   一个完整循环 12 分钟（720 s）：太阳仰角 0.28~1.20 rad 缓慢起伏（正午高白 → 黄昏低暖金 → 回升），
+//   方位每循环转一周；起始相位 (elev 0.74, az 0.72) 与旧「默认上午」逐位一致 → 首帧画面不变。
 //   高度同时决定色温 / 天空色板 / 雾色（RecomputeSun 里一套推导），所以只改这两个角就够。
-//   方位也随流程微移：太阳更偏西 → 结算环绕时是斜逆光、影子拉长。
-struct SunStageTime {
-    float elevation;
-    float azimuth;
-};
-SunStageTime SunTimeForFlow(const GameFlow& flow) {
-    switch (flow.Stage()) {
-        case FlowStage::Gates: {
-            // 门链进度 0→1：上午 (0.74, 0.72) 平滑降到 (0.58, 0.88)，与旧 ToRock→ToBlock 区间同幅
-            const float t = flow.GateProgress01();
-            return {0.74f + (0.58f - 0.74f) * t, 0.72f + (0.88f - 0.72f) * t};
-        }
-        case FlowStage::ToSummit: return {0.50f, 0.96f};
-        case FlowStage::Cleared:
-        case FlowStage::Epilogue: return {0.40f, 1.06f};   // 黄金时刻：低角度暖金 + 斜逆光
-        default: return {0.74f, 0.72f};                    // Intro：默认上午（原值）
-    }
-}
-constexpr float kSunStageTau = 1.15f;   // 缓动时间常数（秒）：≈3 s 收敛 95%，阶段切换不跳变
+constexpr float kDayCycleSeconds = 720.0f;
+constexpr float kSunElevBase = 0.74f;    // 起始仰角（= 旧默认上午 0.74 rad ≈ 42°）
+constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.28（黄昏 ≈16°，低角度暖金）~ 1.20（正午 ≈69°）
+constexpr float kSunAzimBase = 0.72f;    // 起始方位（= 旧默认 0.72 rad）
 
 // P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
 constexpr float kLanternLightHeight = 2.30f;   // 灯室中心相对灯座落点的高度（save_lantern 灯室 y1.84..2.74，中心 2.29）
@@ -189,16 +176,38 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
     // 地形 CPU 生成只做一次（设备丢失后直接复用）
     if (!m_terrainGenerated) {
-        // 关卡地形雕刻：沿 [guide] 主线压出山腰台地 + 踩实土路（岩石门附近保留天然窄口）
+        // 关卡地形雕刻（与 main.cpp BuildTerrainCarveInputs 同一口径）：
+        //   主线台地+土路 / 物理阻门窄槽（Break+Push）/ 奖励支线 / 断崖地裂（断桥下挖）
         std::vector<XMFLOAT2> trail;
         std::vector<XMFLOAT2> keepNarrow;
+        std::vector<std::vector<XMFLOAT2>> sideTrails;
+        std::vector<Terrain::Gully> gullies;
         if (islandLoaded) {
-            for (const IslandPoint& p : m_world.Desc().guide.path) trail.emplace_back(p.x, p.z);
-            for (const InteractableDesc& it : m_world.Desc().interactables) {
-                if (it.kind == InteractKind::Break) keepNarrow.emplace_back(it.x, it.z);
+            const IslandDesc& d = m_world.Desc();
+            for (const IslandPoint& p : d.guide.path) trail.emplace_back(p.x, p.z);
+            for (const InteractableDesc& it : d.interactables) {
+                if (it.kind == InteractKind::Break || it.kind == InteractKind::Push) {
+                    keepNarrow.emplace_back(it.x, it.z);
+                }
+            }
+            for (const SideTrailDesc& st : d.sideTrails) {
+                std::vector<XMFLOAT2> path;
+                for (const IslandPoint& p : st.path) path.emplace_back(p.x, p.z);
+                if (path.size() >= 2) sideTrails.push_back(std::move(path));
+            }
+            for (const GullyDesc& g : d.gullies) {
+                Terrain::Gully out{};
+                out.a = XMFLOAT2(g.a.x, g.a.z);
+                out.b = XMFLOAT2(g.b.x, g.b.z);
+                out.halfWidth = g.halfWidth;
+                out.blend = g.blend;
+                out.depth = g.depth;
+                out.taperA = g.taperA;
+                out.taperB = g.taperB;
+                gullies.push_back(out);
             }
         }
-        m_terrain.Generate(worldSeed, trail, keepNarrow);
+        m_terrain.Generate(worldSeed, trail, keepNarrow, sideTrails, gullies);
         m_terrainGenerated = true;
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
@@ -518,19 +527,17 @@ void Renderer::RecomputeSun() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// P4 V-29：太阳时段随流程推进
-//   开场上午（elev 0.74）→ ToRock/ToBlock/ToSummit 逐段缓降 → 登顶结算黄金时刻（elev 0.40）
-//   每段用指数缓动（kSunStageTau），到位的阶段不再重算；V-19 重开后阶段回 Intro，太阳随开场自动回清晨。
+// 批次7：慢速昼夜循环（时间独立于玩家进度）
+//   每帧按真实经过秒数推进 m_daySeconds（与门链/阶段/位置完全无关）；风车/水面等世界动画也不影响它。
+//   首帧仍在 (elev 0.74, az 0.72) 默认上午，此后缓慢变化，重开（R）不重置天时。
 // ─────────────────────────────────────────────────────────────
 void Renderer::UpdateSunStage(float deltaSeconds) {
     if (deltaSeconds <= 0.0f) return;
-    const SunStageTime target = SunTimeForFlow(m_gameSession.Flow());
-    const float de = target.elevation - m_sunElevation;
-    const float da = target.azimuth - m_sunAzimuth;
-    if (std::fabs(de) < 1e-4f && std::fabs(da) < 1e-4f) return;   // 已到位：不动天空色板
-    const float k = 1.0f - std::exp(-deltaSeconds / kSunStageTau);
-    m_sunElevation += de * k;
-    m_sunAzimuth += da * k;
+    m_daySeconds += deltaSeconds;
+    if (m_daySeconds >= kDayCycleSeconds) m_daySeconds = std::fmod(m_daySeconds, kDayCycleSeconds);
+    const float phase = 6.2831853f * (m_daySeconds / kDayCycleSeconds);
+    m_sunElevation = kSunElevBase + kSunElevAmp * std::sin(phase);
+    m_sunAzimuth = kSunAzimBase + phase;
     RecomputeSun();
 }
 

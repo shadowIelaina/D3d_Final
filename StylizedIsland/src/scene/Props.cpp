@@ -488,53 +488,113 @@ bool Props::AppendInteractableMeshes() {
     return true;
 }
 
-// 批次2：跳跃平台/神导光柱程序化网格（与 hero 同法：平面着色低模 + 顶点色 + Cel 行号 0）
+// 批次2/7：跳跃平台/神导光柱程序化网格（与 hero 同法：平面着色低模 + 顶点色 + Cel 行号 0）
 bool Props::AppendJumpMeshes() {
-    // ── jump_step：跳台石台（两层石墩，脚印 2.4×2.4 m、顶面局部 +0.90 m；实例落点 = topY − 0.90）──
+    // ── jump_step：试炼石阶（批次7 升级视觉：埋入地基 + 墩身腰线 + 顶板檐口 + 四角压石 + 苔痕；
+    //     脚印 2.4×2.4 m、顶面局部 +0.90 m、地基下探到 −0.90 m 任 rise 0.5~1.0 都埋实不悬空；
+    //     实例落点 = topY − 0.90·scale）──
     {
         HeroBuilder b;
-        const XMFLOAT4 stone  = {0.60f, 0.59f, 0.55f, 0.0f};
-        const XMFLOAT4 stoneL = {0.70f, 0.70f, 0.65f, 0.0f};
-        const XMFLOAT4 stoneD = {0.47f, 0.46f, 0.43f, 0.0f};
-        b.AddBox(0.0f, 0.35f, 0.0f, 0.95f, 0.35f, 0.95f, stone);    // 墩身 0..0.70
-        b.AddBox(0.0f, 0.78f, 0.0f, 1.20f, 0.12f, 1.20f, stoneL);   // 顶板 0.66..0.90（脚印 2.4×2.4）
-        b.AddBox(0.99f, 0.35f, 0.0f, 0.06f, 0.22f, 0.60f, stoneD);  // 侧刻线（手工感）
-        b.AddBox(-0.99f, 0.35f, 0.10f, 0.06f, 0.22f, 0.50f, stoneD);
+        const XMFLOAT4 stone  = {0.62f, 0.61f, 0.57f, 0.0f};
+        const XMFLOAT4 stoneL = {0.74f, 0.73f, 0.68f, 0.0f};
+        const XMFLOAT4 stoneD = {0.45f, 0.44f, 0.41f, 0.0f};
+        const XMFLOAT4 moss   = {0.38f, 0.47f, 0.29f, 0.0f};
+        b.AddBox(0.0f, -0.45f, 0.0f, 1.04f, 0.45f, 1.04f, stoneD);   // 地基 -0.90..0.00（贴坡埋实）
+        b.AddBox(0.0f, 0.30f, 0.0f, 0.92f, 0.30f, 0.92f, stone);     // 墩身 0.00..0.60
+        b.AddBox(0.0f, 0.60f, 0.0f, 0.99f, 0.035f, 0.99f, stoneD);   // 腰线 0.565..0.635
+        b.AddBox(0.0f, 0.795f, 0.0f, 1.10f, 0.105f, 1.10f, stoneL);  // 顶板 0.69..0.90（脚印 2.4×2.4）
+        // 四角压石（略高出顶面内圈的边框感，仍在 1.10 内）
+        for (int ix = 0; ix < 2; ++ix) {
+            for (int iz = 0; iz < 2; ++iz) {
+                b.AddBox(-0.99f + 1.98f * ix, 0.80f, -0.99f + 1.98f * iz, 0.11f, 0.10f, 0.11f, stoneD);
+            }
+        }
+        // 侧壁雕刻线 + 苔痕（手工石阶质感）
+        b.AddBox(0.955f, 0.33f, 0.05f, 0.035f, 0.17f, 0.55f, stoneD);
+        b.AddBox(-0.955f, 0.33f, -0.08f, 0.035f, 0.17f, 0.48f, stoneD);
+        b.AddBox(0.955f, 0.10f, -0.35f, 0.030f, 0.10f, 0.30f, moss);
+        b.AddBox(-0.955f, 0.12f, 0.38f, 0.030f, 0.12f, 0.26f, moss);
 
         MeshData m{};
         m.info.name = "jump_step";
         m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
-        m.info.bboxMin = XMFLOAT3(-1.20f, 0.0f, -1.20f);
+        m.info.bboxMin = XMFLOAT3(-1.20f, -0.90f, -1.20f);
         m.info.bboxMax = XMFLOAT3(1.20f, 0.90f, 1.20f);
         m.verts = std::move(b.verts);
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
-    // ── bridge_deck：断桥桥面（木板 + 四根支撑桩，脚印 2.0×2.0 m、顶面局部 +0.10 m、桩底 −1.05 m；
-    //     实例落点 = topY − 0.10——放在坡地上时低侧桩子露出来撑住桥板（栈桥 stilts 造型，边缘可读））──
+    // ── bridge_deck：断桥桥面（批次7 升级：桥面板 + 拼缝 + 侧缘压条 + 断口残板 + 四根长桩 + 横撑，
+    //     脚印 2.0×2.0 m、顶面局部 +0.10 m、桩底 −1.80 m（跨地裂时像被扯断的栈桥桩）；
+    //     实例落点 = topY − 0.10·scale）──
     {
         HeroBuilder b;
         const XMFLOAT4 wood  = {0.58f, 0.42f, 0.26f, 0.0f};
-        const XMFLOAT4 woodL = {0.68f, 0.51f, 0.33f, 0.0f};
-        const XMFLOAT4 woodD = {0.42f, 0.30f, 0.18f, 0.0f};
+        const XMFLOAT4 woodL = {0.72f, 0.55f, 0.35f, 0.0f};
+        const XMFLOAT4 woodD = {0.40f, 0.28f, 0.17f, 0.0f};
         b.AddBox(0.0f, 0.05f, 0.0f, 1.00f, 0.05f, 1.00f, wood);      // 桥面板 0..0.10（脚印 2.0×2.0）
-        for (int k = 0; k < 4; ++k) {                                 // 面板拼缝刻线
-            b.AddBox(-0.60f + 0.40f * k, 0.105f, 0.0f, 0.015f, 0.008f, 0.95f, woodD);
+        for (int k = 0; k < 5; ++k) {                                 // 面板拼缝刻线（略凸 6 mm 的暗缝）
+            b.AddBox(-0.76f + 0.38f * k, 0.103f, 0.0f, 0.016f, 0.004f, 0.94f, woodD);
         }
-        for (int ix = 0; ix < 2; ++ix) {                              // 四根支撑桩（−0.16..−1.05）
+        b.AddBox(0.975f, 0.115f, 0.0f, 0.025f, 0.020f, 0.97f, woodL);   // 两侧缘压条（路缘可读）
+        b.AddBox(-0.975f, 0.115f, 0.0f, 0.025f, 0.020f, 0.97f, woodL);
+        b.AddBox(0.0f, 0.085f, 0.955f, 0.99f, 0.045f, 0.040f, woodD);   // 断口断面（深色断茬）
+        b.AddBox(0.0f, 0.085f, -0.955f, 0.99f, 0.045f, 0.040f, woodD);
+        for (int ix = 0; ix < 2; ++ix) {                              // 四根支撑桩（−0.10..−1.80）
             for (int iz = 0; iz < 2; ++iz) {
-                b.AddBox(-0.82f + 1.64f * ix, -0.605f, -0.82f + 1.64f * iz, 0.10f, 0.445f, 0.10f, woodD);
+                b.AddBox(-0.82f + 1.64f * ix, -0.95f, -0.82f + 1.64f * iz, 0.095f, 0.85f, 0.095f, woodD);
             }
         }
-        b.AddBox(0.0f, -0.13f, 0.0f, 0.82f, 0.05f, 0.75f, woodD);     // 底部横撑
-        b.AddBox(0.0f, 0.13f, 0.95f, 1.00f, 0.045f, 0.045f, woodL);   // 断口横沿（提示可跳的边缘）
-        b.AddBox(0.0f, 0.13f, -0.95f, 1.00f, 0.045f, 0.045f, woodL);
+        b.AddBox(0.0f, -0.13f, 0.0f, 0.84f, 0.05f, 0.76f, woodD);     // 底部横撑（托梁）
+        b.AddBox(0.0f, -0.78f, 0.82f, 0.86f, 0.045f, 0.055f, woodD);  // 桩间横梁（上）
+        b.AddBox(0.0f, -0.78f, -0.82f, 0.86f, 0.045f, 0.055f, woodD);
+        b.AddBox(0.82f, -1.42f, 0.0f, 0.055f, 0.045f, 0.86f, woodD);  // 桩间横梁（下）
+        b.AddBox(-0.82f, -1.42f, 0.0f, 0.055f, 0.045f, 0.86f, woodD);
 
         MeshData m{};
         m.info.name = "bridge_deck";
         m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
-        m.info.bboxMin = XMFLOAT3(-1.00f, -1.05f, -1.00f);
-        m.info.bboxMax = XMFLOAT3(1.00f, 0.18f, 1.00f);
+        m.info.bboxMin = XMFLOAT3(-1.00f, -1.80f, -1.00f);
+        m.info.bboxMax = XMFLOAT3(1.00f, 0.20f, 1.00f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── lock_seal：物理阻门「封印光栅」（批次7）——12 根金柱围一圈 + 顶部光环，自发光吃 Bloom；
+    //    Locked（前置未完成）时显形套在岩石/推块外围，解锁后收起（状态可读：这道门现在不能过）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 gold = {1.45f, 1.12f, 0.42f, 0.0f};
+        const XMFLOAT4 goldD = {1.05f, 0.78f, 0.28f, 0.0f};
+        constexpr int kBars = 12;
+        constexpr float kR = 1.32f;
+        for (int i = 0; i < kBars; ++i) {
+            const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(kBars);
+            const float px = std::cos(a) * kR;
+            const float pz = std::sin(a) * kR;
+            b.AddCylinderY(px, 1.00f, pz, 0.045f, 1.70f, 5, i % 2 == 0 ? gold : goldD, true, false);
+        }
+        // 顶部光环（16 段薄带：外/内/顶三面）
+        constexpr int kSeg = 16;
+        constexpr float kRo = 1.34f, kRi = 1.26f, kY0 = 1.80f, kY1 = 1.90f;
+        for (int i = 0; i < kSeg; ++i) {
+            const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(kSeg);
+            const float a1 = 6.2831853f * static_cast<float>(i + 1) / static_cast<float>(kSeg);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            b.PushQuad(XMFLOAT3(c0 * kRo, kY0, s0 * kRo), XMFLOAT3(c1 * kRo, kY0, s1 * kRo),
+                       XMFLOAT3(c1 * kRo, kY1, s1 * kRo), XMFLOAT3(c0 * kRo, kY1, s0 * kRo), gold);
+            b.PushQuad(XMFLOAT3(c1 * kRi, kY0, s1 * kRi), XMFLOAT3(c0 * kRi, kY0, s0 * kRi),
+                       XMFLOAT3(c0 * kRi, kY1, s0 * kRi), XMFLOAT3(c1 * kRi, kY1, s1 * kRi), goldD);
+            b.PushQuad(XMFLOAT3(c0 * kRi, kY1, s0 * kRi), XMFLOAT3(c1 * kRi, kY1, s1 * kRi),
+                       XMFLOAT3(c1 * kRo, kY1, s1 * kRo), XMFLOAT3(c0 * kRo, kY1, s0 * kRo), gold);
+        }
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.7f, 0.55f);   // 自发光 0.55：封印金栅在阴影里也看得见
+
+        MeshData m{};
+        m.info.name = "lock_seal";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-1.42f, 0.10f, -1.42f);
+        m.info.bboxMax = XMFLOAT3(1.42f, 1.95f, 1.42f);
         m.verts = std::move(b.verts);
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
@@ -874,8 +934,26 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
             b.contactBaseVertex = static_cast<int>(BuildContactMesh(terrain, d.x, d.z, b.contactRadius,
                                                                    b.contactStrength));
         }
+        // 批次7：物理阻门（Break/Push）带前置时套「封印光栅」——Locked 期间显形（一眼看出这道门现在过不去），
+        //   前置完成后由 SyncInteractables 收起。
+        if ((d.kind == InteractKind::Break || d.kind == InteractKind::Push) && !d.requiresId.empty()) {
+            const int seal = FindMesh("lock_seal");
+            if (seal >= 0) {
+                PropInstance s{};
+                s.position = XMFLOAT3(d.x, h - 0.12f, d.z);
+                s.yaw = 0.0f;
+                b.sealScale = (d.kind == InteractKind::Push) ? 0.70f : 1.25f;
+                s.scale = b.sealScale;   // requiresId 非空 → 初始为 Locked；首帧同步按真实状态纠正
+                s.outline = 1.0f;
+                b.sealMesh = seal;
+                b.sealInst = static_cast<uint32_t>(m_meshes[seal].instances.size());
+                AddInstance(static_cast<uint32_t>(seal), s);
+                m_meshes[seal].info.outlineUsed = true;
+            }
+        }
         m_interactBindings.push_back(b);
-        LogInfo("交互物实体 %s [%u] @(%.1f, %.1f) h=%.2f mesh=%d", d.id.c_str(), b.kind, d.x, d.z, h, b.bodyMesh);
+        LogInfo("交互物实体 %s [%u] @(%.1f, %.1f) h=%.2f mesh=%d seal=%d", d.id.c_str(), b.kind, d.x, d.z, h,
+                b.bodyMesh, b.sealMesh);
     }
 }
 
@@ -901,6 +979,17 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
         if (!stateChanged && b.kind != static_cast<uint8_t>(InteractKind::Push)) continue;
         b.lastState = static_cast<int>(st);
         const bool done = (st == InteractState::Done);
+        // 批次7：封印光栅随状态显隐（Locked 显形 / Available·Done 收起）
+        if (b.sealMesh >= 0 && b.sealMesh < static_cast<int>(m_meshes.size())) {
+            MeshData& sm = m_meshes[static_cast<size_t>(b.sealMesh)];
+            if (b.sealInst < sm.instances.size()) {
+                const float want = (st == InteractState::Locked) ? b.sealScale : 0.0f;
+                if (std::fabs(sm.instances[b.sealInst].scale - want) > 1e-3f) {
+                    sm.instances[b.sealInst].scale = want;
+                    changed |= UploadInstances(static_cast<uint32_t>(b.sealMesh), uploader);
+                }
+            }
+        }
 
         if (b.kind == static_cast<uint8_t>(InteractKind::Light)) {
             if (b.glowMesh >= 0 && b.glowMesh < static_cast<int>(m_meshes.size())) {

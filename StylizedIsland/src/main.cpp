@@ -323,7 +323,7 @@ public:
         switch (m_phase) {
         case Phase::WaitIntro:
             if (!gs.IntroActive()) {
-                si::LogInfo("[AUTO-WALK] 开场结束 → 环岛门链行走开始（当前门：%s）",
+                si::LogInfo("[AUTO-WALK] 开场结束 → 主线五门链行走开始（当前门：%s）",
                             gs.Flow().CurrentGateId().c_str());
                 StartNextGate(renderer);
             }
@@ -347,7 +347,34 @@ public:
                 }
                 break;
             }
-            TryPressInteract(input, gs);
+            if (m_targetKind == si::InteractKind::Push) {
+                // 批次7：推块每档前移 1.6 m——边走边追到石块后方 1.35 m（推动轴后方），贴近再按 E
+                const si::InteractableSystem& sys = world.Interactables();
+                const si::InteractableDesc* item = nullptr;
+                uint16_t itemIdx = 0;
+                for (size_t i = 0; i < world.Desc().interactables.size(); ++i) {
+                    if (world.Desc().interactables[i].id == m_targetGateId) {
+                        item = &world.Desc().interactables[i];
+                        itemIdx = static_cast<uint16_t>(i);
+                        break;
+                    }
+                }
+                float bx = pp.x, bz = pp.z;
+                if (item && item->hasTarget) {
+                    float ux = item->targetX - item->x, uz = item->targetZ - item->z;
+                    const float ul = std::sqrt(ux * ux + uz * uz);
+                    if (ul > 1e-3f) { ux /= ul; uz /= ul; }
+                    if (!sys.PushWorldPos(itemIdx, bx, bz)) { bx = item->x; bz = item->z; }
+                    const float sx = bx - ux * 1.35f, sz = bz - uz * 1.35f;
+                    const float ddx = sx - pp.x, ddz = sz - pp.z;
+                    if (ddx * ddx + ddz * ddz > 0.36f) {
+                        SteerDirection(input, renderer, ddx, ddz, false);   // 追站位
+                    }
+                }
+                TryPressInteract(input, gs);
+            } else {
+                TryPressInteract(input, gs);
+            }
             if (m_timer > 12.0f) Fail("交互超时（提示未出现 / 未触发）");
             break;
         }
@@ -360,9 +387,9 @@ public:
             break;
 
         case Phase::BridgeStage:
-            // 步行（4.2 m/s）朝正北走，z ≤ 94.5 起跳（预测落点 z≈92.4 在 A 台面内）
+            // 步行（批次7 移速 5.04 m/s）朝正北走，z ≤ 94.9 起跳（预测落点 z≈92.3 在 A 台面内）
             SteerDirection(input, renderer, 0.0f, -1.0f, false);
-            if (pp.onGround && pp.z <= 94.5f) {
+            if (pp.onGround && pp.z <= 94.9f) {
                 PressJump(input);
                 si::LogInfo("[AUTO-WALK] 断桥：起跳上台 A @(%.2f, %.2f, %.2f)", pp.x, pp.y, pp.z);
                 SetPhase(Phase::BridgeAirA);
@@ -387,7 +414,7 @@ public:
             break;
 
         case Phase::BridgeOnA:
-            // 台面上冲刺（6.4 m/s），z ≤ 92.2 起跳跨 1.9 m 缺口（预测落点 z≈89.0 在 B 台面内）
+            // 台面上冲刺（批次7 移速 7.68 m/s），z ≤ 92.2 起跳跨 1.9 m 缺口（预测落点 z≈88.3 在 B 台面内）
             SteerDirection(input, renderer, 0.0f, -1.0f, true);
             if (pp.onGround && pp.z <= 92.2f) {
                 PressJump(input);
@@ -826,15 +853,43 @@ private:
 
 }  // namespace
 
-// 关卡地形雕刻参数（与 Renderer 同一口径）：[guide] 主线折线 + Break 门（岩石隘口）保护点。
-static void BuildTerrainCarveInputs(const si::WorldRuntime& world, std::vector<DirectX::XMFLOAT2>& trail,
-                                    std::vector<DirectX::XMFLOAT2>& keepNarrow) {
-    trail.clear();
-    keepNarrow.clear();
+// 关卡地形雕刻参数（与 Renderer 同一口径，批次7 起含支线/断崖）：
+//   trail = [guide] 主线折线；keepNarrow = 物理阻门（Break 岩石 / Push 推块初始位，窄槽 → 门真能堵路）；
+//   sideTrails = 奖励支线折线；gullies = 断崖地裂（断桥下挖）。
+struct TerrainCarveInputs {
+    std::vector<DirectX::XMFLOAT2> trail;
+    std::vector<DirectX::XMFLOAT2> keepNarrow;
+    std::vector<std::vector<DirectX::XMFLOAT2>> sideTrails;
+    std::vector<si::Terrain::Gully> gullies;
+};
+
+static void BuildTerrainCarveInputs(const si::WorldRuntime& world, TerrainCarveInputs& in) {
+    in.trail.clear();
+    in.keepNarrow.clear();
+    in.sideTrails.clear();
+    in.gullies.clear();
     const si::IslandDesc& d = world.Desc();
-    for (const si::IslandPoint& p : d.guide.path) trail.emplace_back(p.x, p.z);
+    for (const si::IslandPoint& p : d.guide.path) in.trail.emplace_back(p.x, p.z);
     for (const si::InteractableDesc& it : d.interactables) {
-        if (it.kind == si::InteractKind::Break) keepNarrow.emplace_back(it.x, it.z);
+        if (it.kind == si::InteractKind::Break || it.kind == si::InteractKind::Push) {
+            in.keepNarrow.emplace_back(it.x, it.z);
+        }
+    }
+    for (const si::SideTrailDesc& st : d.sideTrails) {
+        std::vector<DirectX::XMFLOAT2> path;
+        for (const si::IslandPoint& p : st.path) path.emplace_back(p.x, p.z);
+        if (path.size() >= 2) in.sideTrails.push_back(std::move(path));
+    }
+    for (const si::GullyDesc& g : d.gullies) {
+        si::Terrain::Gully out{};
+        out.a = DirectX::XMFLOAT2(g.a.x, g.a.z);
+        out.b = DirectX::XMFLOAT2(g.b.x, g.b.z);
+        out.halfWidth = g.halfWidth;
+        out.blend = g.blend;
+        out.depth = g.depth;
+        out.taperA = g.taperA;
+        out.taperB = g.taperB;
+        in.gullies.push_back(out);
     }
 }
 
@@ -854,9 +909,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
-        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
-        terrain.Generate(seed, carveTrail, carveChokes);
+        TerrainCarveInputs carve;
+        if (loadedIni) BuildTerrainCarveInputs(world, carve);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         bool routeOk = true;
         if (ok) {
@@ -902,9 +957,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
-        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
-        terrain.Generate(seed, carveTrail, carveChokes);
+        TerrainCarveInputs carve;
+        if (loadedIni) BuildTerrainCarveInputs(world, carve);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--flow-sim 失败：岛 %u 加载/建岛失败", islandId);
@@ -930,9 +985,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
-        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
-        terrain.Generate(seed, carveTrail, carveChokes);
+        TerrainCarveInputs carve;
+        if (loadedIni) BuildTerrainCarveInputs(world, carve);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--audit-falls 失败：岛 %u 加载/建岛失败", islandId);
@@ -968,8 +1023,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const float dt = 1.0f / 60.0f;
         int fallEvents = 0, teleports = 0, terrainAnomalies = 0;
 
+        auto onPad = [&](float x, float z) {
+            for (const si::JumpPadDesc& p : d.jumpPads) {
+                const float dx = x - p.pos.x, dz = z - p.pos.z;
+                const float c = std::cos(p.yaw), s = std::sin(p.yaw);
+                const float lx = dx * c - dz * s, lz = dx * s + dz * c;
+                if (std::fabs(lx) <= p.halfX + 0.05f && std::fabs(lz) <= p.halfZ + 0.05f) return true;
+            }
+            return false;
+        };
+
         si::LogInfo("--audit-falls A：动态行走（真实 PlayerController，%zu 段）", route.size() - 1);
+        int jumpSegments = 0;
         for (size_t i = 0; i + 1 < route.size(); ++i) {
+            const bool startPad = onPad(route[i].first, route[i].second);
+            const bool endPad = onPad(route[i + 1].first, route[i + 1].second);
+            if (startPad && endPad) {
+                // 批次7：主线必过跳（断桥跨地裂）——行走必摔沟底，不是踩空隐患；由下面 C 的桥跳断言覆盖
+                ++jumpSegments;
+                si::LogInfo("  [跳跃段] #%zu (%.1f, %.1f)→(%.1f, %.1f) 两端为跳台：交给 C 桥跳断言验证",
+                            i, route[i].first, route[i].second, route[i + 1].first, route[i + 1].second);
+                continue;
+            }
+            // 终点在跳台上：只审计到台前 2.4 m（台缘 0.45 m 台阶必挡步行，属跳跃段）
+            const float breakDist = endPad ? 2.4f : 1.2f;
             pc.TeleportTo(route[i].first, route[i].second, terrain);
             const float tx = route[i + 1].first, tz = route[i + 1].second;
             int frames = 0;
@@ -981,7 +1058,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 ++frames;
                 float dx = tx - pc.Pose().x, dz = tz - pc.Pose().z;
                 const float dist = std::sqrt(dx * dx + dz * dz);
-                if (dist < 1.2f) break;
+                if (dist < breakDist) break;
                 if (dist > 1e-3f) {
                     dx /= dist;
                     dz /= dist;
@@ -1032,8 +1109,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                             pc.Pose().z, pc.Pose().y, s.depth, i);
             }
         }
-        si::LogInfo("--audit-falls A 完成：%d 次踩空（其中地形异常 %d），前跳 %d 次", fallEvents, terrainAnomalies,
-                    teleports);
+        si::LogInfo("--audit-falls A 完成：%d 次踩空（其中地形异常 %d），前跳 %d 次，跳过跳跃段 %d 段", fallEvents,
+                    terrainAnomalies, teleports, jumpSegments);
 
         // B. 静态落水扫描
         si::LogInfo("--audit-falls B：静态落水扫描（主线 ±6 m，0.5 m 网格）");
@@ -1141,7 +1218,90 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 if (!sank && landed) ++jumpLanded;
             }
         }
-        si::LogInfo("--audit-falls C 完成：%d 次试跳，%d 次穿入地形，%d 次正常落地", jumpRuns, jumpSinks, jumpLanded);
+        // C2. 批次7：主线断桥「必过简单跳」脚本化断言（真实 PlayerController + QuerySurface 覆盖层）：
+        //     ① 步行跳上桥 A（z ≤ 94.9 起跳）→ 落在 A 顶面；② 台面冲刺跳跨 1.9 m 缺口 → 落在 B 顶面。
+        //     另做支线连跳「包线」数据断言：step 台相邻缺口 1.5~4.0 m、台顶差 ≤1.05 m（冲刺跳可达）。
+        int bridgePass = 0, bridgeFail = 0;
+        const si::JumpPadDesc* deckA = nullptr;
+        const si::JumpPadDesc* deckB = nullptr;
+        for (const si::JumpPadDesc& p : d.jumpPads) {
+            if (p.kind != "deck") continue;
+            if (deckA == nullptr || p.pos.z > deckA->pos.z) deckA = &p;
+            if (deckB == nullptr || p.pos.z < deckB->pos.z) deckB = &p;
+        }
+        if (deckA && deckB && deckA != deckB) {
+            auto runBridge = [&](float sx, float sz, float jumpAtZ, bool sprint, const si::JumpPadDesc& expect,
+                                 const char* label) {
+                pc.TeleportTo(sx, sz, terrain);
+                pc.SetViewYaw(std::atan2(0.0f, -1.0f));
+                bool jumped = false, landedOk = false, fell = false;
+                for (int f = 0; f < 420; ++f) {
+                    act.moveX = 0.0f;
+                    act.moveZ = 1.0f;
+                    act.sprint = sprint;
+                    act.jumpPressed = (!jumped && pc.Pose().onGround && pc.Pose().z <= jumpAtZ);
+                    if (act.jumpPressed) jumped = true;
+                    pc.Update(dt, act, terrain);
+                    const si::PlayerPose& q = pc.Pose();
+                    if (q.onGround) {
+                        const si::SurfaceInfo s = world.QuerySurface(q.x, q.z);
+                        if (s.kind == si::SurfaceKind::Bridge && std::fabs(s.height - expect.topY) < 0.35f) {
+                            landedOk = true;
+                            si::LogInfo("  [断桥断言] %s：落点 (%.2f, %.2f) y=%.2f（%s 顶面 %.2f）→ PASS", label,
+                                        q.x, q.z, q.y, expect.id.c_str(), expect.topY);
+                            break;
+                        }
+                        // 起跳后头几帧仍在地上（还没离地）不算失手
+                        if (jumped && q.y < expect.topY - 0.6f) {
+                            fell = true;
+                            break;
+                        }
+                    }
+                }
+                if (landedOk) {
+                    ++bridgePass;
+                } else {
+                    ++bridgeFail;
+                    si::LogError("  [断桥断言] %s：未能落在 %s 顶面（jumped=%d fell=%d 末位置 (%.2f, %.2f, %.2f)）→ FAIL",
+                                 label, expect.id.c_str(), jumped ? 1 : 0, fell ? 1 : 0, pc.Pose().x, pc.Pose().y,
+                                 pc.Pose().z);
+                }
+            };
+            runBridge(deckA->pos.x, deckA->pos.z + deckA->halfZ + 2.0f, deckA->pos.z + 2.4f, false, *deckA,
+                      "步行跳上桥 A");
+            runBridge(deckB->pos.x, deckA->pos.z, deckA->pos.z - 0.3f, true, *deckB, "冲刺跳跨缺口到桥 B");
+        }
+        // 支线连跳包线：每个 step 台找最近的另一块 step 台，检查缺口与台顶高差在冲刺跳包线内
+        int sideJumps = 0, sideViolations = 0;
+        for (const si::JumpPadDesc& p : d.jumpPads) {
+            if (p.kind != "step") continue;
+            const si::JumpPadDesc* best = nullptr;
+            float bestD = 1e9f;
+            for (const si::JumpPadDesc& q : d.jumpPads) {
+                if (&q == &p || q.kind != "step") continue;
+                const float dd = std::hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z);
+                if (dd < bestD) {
+                    bestD = dd;
+                    best = &q;
+                }
+            }
+            if (!best) continue;
+            const float gap = bestD - std::max(p.halfX + best->halfX, p.halfZ + best->halfZ);
+            const float dTop = best->topY - p.topY;
+            const bool ok = (gap >= 1.5f && gap <= 4.0f && dTop <= 1.05f && dTop >= -3.0f);
+            ++sideJumps;
+            if (!ok) {
+                ++sideViolations;
+                si::LogError("  [支线跳断言] %s → %s：缺口 %.2f m / 台顶差 %+.2f m 超出包线（缺口 1.5~4.0、顶差 ≤1.05）→ FAIL",
+                             p.id.c_str(), best->id.c_str(), gap, dTop);
+            } else {
+                si::LogInfo("  [支线跳断言] %s → %s：缺口 %.2f m / 台顶差 %+.2f m → PASS", p.id.c_str(),
+                            best->id.c_str(), gap, dTop);
+            }
+        }
+        si::LogInfo("--audit-falls C 完成：%d 次试跳，%d 次穿入地形，%d 次正常落地；断桥断言 %d 过 / %d 败；"
+                    "支线连跳 %d 对 / %d 越界",
+                    jumpRuns, jumpSinks, jumpLanded, bridgePass, bridgeFail, sideJumps, sideViolations);
         si::LogInfo("--audit-falls 结束（岛 %u）", islandId);
         si::LogShutdown();
         return 0;
@@ -1155,9 +1315,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
-        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
-        terrain.Generate(seed, carveTrail, carveChokes);
+        TerrainCarveInputs carve;
+        if (loadedIni) BuildTerrainCarveInputs(world, carve);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--probe 失败：岛 %u 加载/建岛失败", islandId);
