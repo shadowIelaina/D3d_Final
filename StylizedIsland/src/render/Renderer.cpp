@@ -225,7 +225,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
     if (!m_propsGenerated) {
         if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
-            m_props.Place(m_terrain, m_vegetation, worldSeed);
+            // 批次11：excludeBoat=true——旧自由探索时期摆在东侧海滩的装饰小帆船移除（船由驾船系统放在码头）
+            m_props.Place(m_terrain, m_vegetation, worldSeed, true);
             // P1.5 H-04：主角换成正版 KayKit Knight 逐帧烘焙网格（缺文件时保留程序化 Q 版兜底）
             m_props.LoadHero(ResolveAssetRoot() + L"/hero.sihero");
         }
@@ -1066,8 +1067,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
         // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
         //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
-        // 批次10：阴影强度 0.92 → 0.82（静态全岛阴影下影区不再压得过暗发死）
-        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.82f, 1.0f,
+        // 批次11：阴影强度 0.82 → 0.95（纹素已收紧到 0.098 m + bias 修正，深影不再发黑，明暗对比恢复）
+        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.95f, 1.0f,
                                     1.0f / static_cast<float>(ShadowPass::kSize));
         pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
         pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);

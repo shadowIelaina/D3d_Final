@@ -2745,3 +2745,19 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - 实测跳跃失败回档：误落断沟日志「[批次10] 平台跳跃失败：落入沟底 @(…) → 传送回最新已点亮存档点」→
   「存档点复位（批次10 平台跳跃失败重生 / 石灯存档点）：角色 (-24.0, 28.1)」= 最新点亮的石灯3 站位，链路生效。
 - run 副本 exe/pdb 已同步并重启。
+
+### [A] 关卡重构批次11：明暗对比恢复 + 清理旧关卡遗留小物件（2027-01-01，分支 `feat/a-player-jump`）
+
+**用户反馈**：① 光影还是不自然、没有明暗对比；② 随关卡变化，一些不需要的小物品没移除；③ 后续不要每次从头到尾走 auto-walk。
+
+**改动**：
+- **① 光影明暗对比（`StylizedLighting.hlsl` + `Renderer.cpp`）**：
+  - 阴影强度 `shadowParams.y` 0.82→**0.95**（批次10 已把静态阴影纹素收紧到 0.098 m + bias 修正，深影不会发黑）。
+  - `StylizedLighting.hlsl` 新增 `SI_SHADOW_AMBIENT 0.78f`：只压阴影侧环境光（亮部逐字不变）→ 直射面与背光面拉开对比；
+    已过 DXC 并同步 bin/shaders。
+- **② 清理旧自由探索/旧环岛遗留物件（`Props.cpp` + `Renderer.cpp` + `island_01.ini`）**：
+  - `Props::Place` 加 `kLegacyScenic=false`：不再摆放 水井+小祠+木栅栏、长椅×2+地藏、东侧小木拱桥；
+  - `Renderer` 调 `m_props.Place(..., excludeBoat=true)`：移除东侧海滩装饰小帆船（船由驾船系统摆在码头）；
+  - `island_01.ini` 移除 `well_01(75,-7)` / `bridge_01(36.5,-139)` 两个旧地标，仅留山顶鸟居 `torii_01` 与码头 `boat_01`。
+**回归（不做全流程 auto-walk）**：Release exit 0 / 0 warning；`--dump-world --verify-route` **PASS**；`--flow-sim` **PASS**；
+`--audit-falls`：A 0 踩空（前跳 6 / 跳过跳跃段 8）/ C 12 跳 0 穿地、断桥 2/2、连跳 6/6。run 副本已同步并重启。

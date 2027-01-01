@@ -1447,9 +1447,11 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     }
 
     // ── 2) 水井：中坡较平的草地空地 ──
+    // 批次11：水井/小祠/木栅栏是旧自由探索时期的点缀，不在新线形主线上 → 移除（不再摆放）
+    constexpr bool kLegacyScenic = false;
     float wellX = 0.0f, wellZ = 0.0f;
     bool hasWell = false;
-    if (iWell >= 0) {
+    if (kLegacyScenic && iWell >= 0) {
         float bestScore = -1e30f;
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 78.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
@@ -1507,7 +1509,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     // ── 3) 长椅 ×2：沙滩上缘的草坡，面朝大海（下坡方向） ──
     float benchX[2] = {}, benchZ[2] = {}, benchYaw[2] = {};
     int benchCount = 0;
-    if (iBench >= 0) {
+    // 批次11：长椅×2 + 地藏是旧海滩观景点的点缀，不在新主线上 → 移除
+    if (kLegacyScenic && iBench >= 0) {
         for (int pass = 0; pass < 2; ++pass) {
             float bestScore = -1e30f;
             float bx = 0.0f, bz = 0.0f;
@@ -1635,7 +1638,8 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
     // ── 7) 木拱桥：岸线处，沿径向跨过水线（内端踩沙、外端探入浅水） ──
     float bridgeX = 0.0f, bridgeZ = 0.0f, bridgeYaw = 0.0f;
     bool hasBridge = false;
-    if (iBridge >= 0) {
+    // 批次11：东侧岸线的小木拱桥（旧环岛时期装饰）不在新主线上 → 移除
+    if (kLegacyScenic && iBridge >= 0) {
         float bestScore = -1e30f;
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 172.0f, 1.5f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {

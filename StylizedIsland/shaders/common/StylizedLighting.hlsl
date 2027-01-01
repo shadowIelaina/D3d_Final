@@ -97,6 +97,8 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 // 说明：阴影可见度 shadow 仍是连续乘积，所以 V-20 的软阴影边缘与 V-21 的级联混合不会被量化。
 // ─────────────────────────────────────────────────────────────
 #define SI_SHADOW_HUE_SHIFT 0.35f
+// 批次11：阴影部环境光压暗系数（只压 shadow 侧环境光，亮部逐字不变）→ 与直射侧拉开明暗对比
+#define SI_SHADOW_AMBIENT 0.78f
 #define SI_OCCLUSION_TINT float3(0.33f, 0.40f, 0.68f)
 #define SI_OCCLUSION_FACE_LO 0.24f
 #define SI_OCCLUSION_FACE_HI 0.56f
@@ -358,7 +360,7 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     float3 ambientLit = albedo * ambTint * gFrame.sunColor.a;
     ambientLit = lerp(ambientLit, albedo * ambTint * 1.55f, 0.35f);
     float3 ambientTier = albedo * shadeTone * gFrame.sunColor.a;
-    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.55f, 0.35f);
+    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.55f, 0.35f) * SI_SHADOW_AMBIENT;
     const float3 ambient = lerp(ambientLit, ambientTier, shadowMix);
 
     // 风格化高光块：用 smoothstep 切出干净的亮斑（粗糙材质几乎不反光，避免噪点闪碎）
