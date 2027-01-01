@@ -423,26 +423,31 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
-    // ── bridge_deck：断桥桥面（木板 + 两根托梁，脚印 2.2×2.6 m、顶面局部 +0.10 m；实例落点 = topY − 0.10）──
+    // ── bridge_deck：断桥桥面（木板 + 四根支撑桩，脚印 2.0×2.0 m、顶面局部 +0.10 m、桩底 −1.05 m；
+    //     实例落点 = topY − 0.10——放在坡地上时低侧桩子露出来撑住桥板（栈桥 stilts 造型，边缘可读））──
     {
         HeroBuilder b;
         const XMFLOAT4 wood  = {0.58f, 0.42f, 0.26f, 0.0f};
         const XMFLOAT4 woodL = {0.68f, 0.51f, 0.33f, 0.0f};
         const XMFLOAT4 woodD = {0.42f, 0.30f, 0.18f, 0.0f};
-        b.AddBox(0.0f, 0.05f, 0.0f, 1.05f, 0.05f, 1.25f, wood);      // 桥面板 0..0.10
-        for (int k = 0; k < 5; ++k) {                                 // 面板拼缝刻线
-            b.AddBox(-1.05f + 0.42f * k, 0.105f, 0.0f, 0.015f, 0.008f, 1.20f, woodD);
+        b.AddBox(0.0f, 0.05f, 0.0f, 1.00f, 0.05f, 1.00f, wood);      // 桥面板 0..0.10（脚印 2.0×2.0）
+        for (int k = 0; k < 4; ++k) {                                 // 面板拼缝刻线
+            b.AddBox(-0.60f + 0.40f * k, 0.105f, 0.0f, 0.015f, 0.008f, 0.95f, woodD);
         }
-        b.AddBox(0.0f, -0.09f, 0.72f, 0.88f, 0.06f, 0.13f, woodD);    // 托梁 ×2
-        b.AddBox(0.0f, -0.09f, -0.72f, 0.88f, 0.06f, 0.13f, woodD);
-        b.AddBox(0.0f, 0.13f, 1.20f, 1.05f, 0.045f, 0.045f, woodL);   // 断口横沿（提示可跳的边缘）
-        b.AddBox(0.0f, 0.13f, -1.20f, 1.05f, 0.045f, 0.045f, woodL);
+        for (int ix = 0; ix < 2; ++ix) {                              // 四根支撑桩（−0.16..−1.05）
+            for (int iz = 0; iz < 2; ++iz) {
+                b.AddBox(-0.82f + 1.64f * ix, -0.605f, -0.82f + 1.64f * iz, 0.10f, 0.445f, 0.10f, woodD);
+            }
+        }
+        b.AddBox(0.0f, -0.13f, 0.0f, 0.82f, 0.05f, 0.75f, woodD);     // 底部横撑
+        b.AddBox(0.0f, 0.13f, 0.95f, 1.00f, 0.045f, 0.045f, woodL);   // 断口横沿（提示可跳的边缘）
+        b.AddBox(0.0f, 0.13f, -0.95f, 1.00f, 0.045f, 0.045f, woodL);
 
         MeshData m{};
         m.info.name = "bridge_deck";
         m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
-        m.info.bboxMin = XMFLOAT3(-1.10f, -0.16f, -1.30f);
-        m.info.bboxMax = XMFLOAT3(1.10f, 0.18f, 1.30f);
+        m.info.bboxMin = XMFLOAT3(-1.00f, -1.05f, -1.00f);
+        m.info.bboxMax = XMFLOAT3(1.00f, 0.18f, 1.00f);
         m.verts = std::move(b.verts);
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
@@ -498,7 +503,7 @@ void Props::SetupJumpPads(const WorldRuntime& world, const Terrain& terrain) {
         const int mi = FindMesh(meshName);
         if (mi < 0) continue;
         MeshData& m = m_meshes[static_cast<size_t>(mi)];
-        const float meshHalfX = deck ? 1.10f : 1.20f;
+        const float meshHalfX = deck ? 1.00f : 1.20f;
         const float meshTop = deck ? 0.10f : 0.90f;   // 网格顶面局部高度
         const float scale = (meshHalfX > 1e-3f) ? pad.halfX / meshHalfX : 1.0f;
         PropInstance inst{};

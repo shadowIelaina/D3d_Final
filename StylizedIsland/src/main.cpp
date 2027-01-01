@@ -351,7 +351,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         std::vector<std::pair<float, float>> pts;
         const wchar_t* q = p;
         while (*q != L'\0') {
-            while (*q == L'"' || *q == L';' || *q == L' ') ++q;
+            while (*q == L'"' || *q == L';' || *q == L'|' || *q == L' ') ++q;
             if (*q == L'\0') break;
             wchar_t* end = nullptr;
             const float x = std::wcstof(q, &end);
@@ -365,7 +365,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (!got) break;
             pts.emplace_back(x, z);
             q = end;
-            while (*q == L';' || *q == L' ') ++q;
+            while (*q == L';' || *q == L'|' || *q == L' ') ++q;
         }
         if (pts.size() < 2) {
             si::LogError("--probe 至少需要 2 个顶点（--probe=\"x1,z1;x2,z2\"）");
