@@ -122,13 +122,15 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
 
     // ── 空中：重力积分 + 空中水平操控 + 落地判定 ──
     if (!m_pose.onGround) {
+        const float prevY = m_pose.y;
         m_vy -= kJumpGravity * deltaSeconds;
         AirMove(deltaSeconds, actions, terrain);
         m_pose.y += m_vy * deltaSeconds;
 
         const float groundH = GroundHeight(m_world, terrain, m_pose.x, m_pose.z);
-        if (m_pose.y <= groundH) {
-            // 落到表面：陆地 = 落地；水面以下 = 落水（不置 onGround，FallGuard 会送回存档点）
+        // 批次2：只从上方穿越表面才落地——跳上石台/桥面时，若身体还在台顶之下（从台侧掠过），
+        //   不能「吸附」到台顶；继续下落，落到下方真实地形。水面以下 = 落水（FallGuard 送回存档点）。
+        if (m_vy <= 0.0f && prevY >= groundH && m_pose.y <= groundH) {
             const bool landInWater = groundH < kSeaLevel;
             m_pose.y = groundH;
             m_vy = 0.0f;
@@ -189,10 +191,19 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         const bool wadeOk = depth <= kPlayerWadeDepth;
         // P1 V-08：交互物 XZ 碰撞（未碎岩石 / 石灯 / 石块）；撞到则停在原地
         const bool hitObstacle = m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius);
+        // 批次2：当前是否站在跳跃平台上（Stair/Bridge）——允许「迈出台缘」开始下落（跳台手感）；
+        //   纯地形维持原规则（陡坡/崖边挡住），避免岸线坡口行为变化。
+        bool onPlatform = false;
+        if (m_world) {
+            const SurfaceKind hereKind = m_world->QuerySurface(m_pose.x, m_pose.z).kind;
+            onPlatform = (hereKind == SurfaceKind::Stair || hereKind == SurfaceKind::Bridge);
+        }
         // P2 V-17：水线坡度通常 >38°，正常规则会让角色永远停在岸边、无法「落水」。
         //   这里只额外允许「朝下走进水里」的小落差（≤2 m）；真正落水后由 GameSession 的
         //   FallGuard 判定（水深 0.65 m 起）并在短表现后送回存档点，岸边浪花不触发。
         const bool waterEntry = (depth > 0.0f) && (nextH < m_pose.y) && (m_pose.y - nextH <= 2.0f);
+        // 批次2：台缘迈出——目标点比脚低超过台阶高度且无障碍 → 转空中（vy=0 自然下落）
+        const bool ledgeOff = !hitObstacle && onPlatform && (nextH < m_pose.y - kStepHeight);
         if (!hitObstacle && ((slopeOk && stepOk && wadeOk) || waterEntry)) {
             m_pose.x = nextX;
             m_pose.z = nextZ;
@@ -200,6 +211,14 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
             m_pose.speed = targetSpeed;
             m_pose.onGround = nextH >= kSeaLevel;
             m_pose.inWater = (depth > 0.0f);
+        } else if (ledgeOff) {
+            // 迈出台缘：位置照常推进，高度保持当前（悬空），交给下一帧的滞空分支落到底
+            m_pose.x = nextX;
+            m_pose.z = nextZ;
+            m_pose.onGround = false;
+            m_vy = 0.0f;
+            m_pose.speed = targetSpeed;
+            m_pose.inWater = false;
         } else {
             m_pose.speed = 0.0f;
         }
