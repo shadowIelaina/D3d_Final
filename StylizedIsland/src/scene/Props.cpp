@@ -551,49 +551,55 @@ void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain
         return false;
     };
 
+    // 批次3（地形引导）：路灯退为「稀疏点景」——间距按全环累计弧长算（不因折线顶点重置而加密），
+    //   主引导交给地形雕刻出的山腰台地与踩实土路；只在跳跃段附近自动加密作为跳跃提示。
     int placed = 0;
+    float sinceLast = 1e9f;   // 距上一对灯走过的弧长（跨顶点累计）
     for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
         const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
         const float bx = d.guide.path[i + 1].x, bz = d.guide.path[i + 1].z;
         const float dx = bx - ax, dz = bz - az;
         const float len = std::sqrt(dx * dx + dz * dz);
-        if (len < 1.0f) continue;
+        if (len < 0.5f) continue;
         const float dirX = dx / len, dirZ = dz / len;
         const float yaw = std::atan2(dirX, dirZ);            // 面向参道前进方向
         const float pxr = -dirZ, pzr = dirX;                 // 垂直方向（成对摆放）
-        float t = 0.0f;
-        while (t < len) {
+        for (float t = 0.0f; t < len; t += 1.0f) {
             const float px = ax + dirX * t;
             const float pz = az + dirZ * t;
             const float step = nearPad(px, pz) ? d.guide.jumpSpacing : d.guide.spacing;
-            constexpr float kOff = 1.8f;
-            for (int side = 0; side < 2; ++side) {
-                const float lx = px + (side ? -pxr : pxr) * kOff;
-                const float lz = pz + (side ? -pzr : pzr) * kOff;
-                const float h = terrain.HeightAt(lx, lz);
-                if (h < 0.35f || tooClose(lx, lz)) continue;   // 不下水、不挡交互
-                PropInstance inst{};
-                inst.position = XMFLOAT3(lx, h - 0.05f, lz);
-                inst.yaw = yaw;
-                inst.scale = kScale;
-                inst.tint = 0.5f;
-                inst.outline = 0.9f;
-                AddInstance(static_cast<uint32_t>(body), inst);
-                if (glow >= 0) {
-                    PropInstance g{};
-                    g.position = inst.position;
-                    g.yaw = yaw;
-                    g.scale = kScale;   // 常亮：参道灯笼一直发光（交互石灯未点燃时隐藏，二者区分）
-                    g.outline = 0.0f;
-                    AddInstance(static_cast<uint32_t>(glow), g);
+            if (sinceLast >= step) {
+                constexpr float kOff = 1.8f;
+                for (int side = 0; side < 2; ++side) {
+                    const float lx = px + (side ? -pxr : pxr) * kOff;
+                    const float lz = pz + (side ? -pzr : pzr) * kOff;
+                    const float h = terrain.HeightAt(lx, lz);
+                    if (h < 0.35f || tooClose(lx, lz)) continue;   // 不下水、不挡交互
+                    PropInstance inst{};
+                    inst.position = XMFLOAT3(lx, h - 0.05f, lz);
+                    inst.yaw = yaw;
+                    inst.scale = kScale;
+                    inst.tint = 0.5f;
+                    inst.outline = 0.9f;
+                    AddInstance(static_cast<uint32_t>(body), inst);
+                    if (glow >= 0) {
+                        PropInstance g{};
+                        g.position = inst.position;
+                        g.yaw = yaw;
+                        g.scale = kScale;   // 常亮：参道灯笼一直发光（交互石灯未点燃时隐藏，二者区分）
+                        g.outline = 0.0f;
+                        AddInstance(static_cast<uint32_t>(glow), g);
+                    }
+                    BuildContactMesh(terrain, lx, lz, 0.55f, 0.20f);
+                    ++placed;
                 }
-                BuildContactMesh(terrain, lx, lz, 0.55f, 0.20f);
-                ++placed;
+                sinceLast = 0.0f;
             }
-            t += step;
+            sinceLast += 1.0f;
         }
     }
-    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩）", placed, kScale);
+    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩；稀疏点景，主引导由地形台地承担）",
+            placed, kScale);
 }
 
 // 批次2：神导光柱每帧驱动（位置贴地 + 阶段变色；与上次相同时不上传）

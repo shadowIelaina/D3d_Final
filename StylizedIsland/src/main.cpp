@@ -826,6 +826,18 @@ private:
 
 }  // namespace
 
+// 关卡地形雕刻参数（与 Renderer 同一口径）：[guide] 主线折线 + Break 门（岩石隘口）保护点。
+static void BuildTerrainCarveInputs(const si::WorldRuntime& world, std::vector<DirectX::XMFLOAT2>& trail,
+                                    std::vector<DirectX::XMFLOAT2>& keepNarrow) {
+    trail.clear();
+    keepNarrow.clear();
+    const si::IslandDesc& d = world.Desc();
+    for (const si::IslandPoint& p : d.guide.path) trail.emplace_back(p.x, p.z);
+    for (const si::InteractableDesc& it : d.interactables) {
+        if (it.kind == si::InteractKind::Break) keepNarrow.emplace_back(it.x, it.z);
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // 系统 DPI 感知：客户区按物理像素创建，保证 1080p 内容不被拉伸
     SetProcessDPIAware();
@@ -842,7 +854,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        terrain.Generate(seed);
+        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
+        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
+        terrain.Generate(seed, carveTrail, carveChokes);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         bool routeOk = true;
         if (ok) {
@@ -888,7 +902,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        terrain.Generate(seed);
+        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
+        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
+        terrain.Generate(seed, carveTrail, carveChokes);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--flow-sim 失败：岛 %u 加载/建岛失败", islandId);
@@ -914,7 +930,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        terrain.Generate(seed);
+        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
+        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
+        terrain.Generate(seed, carveTrail, carveChokes);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--audit-falls 失败：岛 %u 加载/建岛失败", islandId);
@@ -1137,7 +1155,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const bool loadedIni = world.LoadIsland(islandId);
         const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
         si::Terrain terrain;
-        terrain.Generate(seed);
+        std::vector<DirectX::XMFLOAT2> carveTrail, carveChokes;
+        if (loadedIni) BuildTerrainCarveInputs(world, carveTrail, carveChokes);
+        terrain.Generate(seed, carveTrail, carveChokes);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--probe 失败：岛 %u 加载/建岛失败", islandId);

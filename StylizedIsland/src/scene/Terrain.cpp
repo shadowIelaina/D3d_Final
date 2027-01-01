@@ -88,11 +88,13 @@ float SmoothStep(float a, float b, float x) {
 // ─────────────────────────────────────────────────────────────
 // CPU 生成入口
 // ─────────────────────────────────────────────────────────────
-void Terrain::Generate(uint32_t seed) {
+void Terrain::Generate(uint32_t seed, const std::vector<XMFLOAT2>& trail,
+                       const std::vector<XMFLOAT2>& keepNarrow) {
     const auto begin = std::chrono::high_resolution_clock::now();
 
     GenerateHeightfield(seed);
     ApplyErosion();
+    ApplyTrailShaping(trail, keepNarrow, seed);
     BakeSplat(seed);
     BuildMesh();
 
@@ -204,6 +206,181 @@ void Terrain::ApplyErosion() {
     }
 }
 
+// ─────────────────────────────────────────────────────────────
+// 关卡地形雕刻：沿 guide 主线压出一条自然山腰台地走廊 + 踩实土路
+//   · 横坡被压平 → 上坡侧削成土坎、下坡侧垫出缓肩，远看就是一条「路」，不靠铺灯也能读出路向
+//   · 中心线高程沿弧长平滑（窗口 ±7 m，两遍三角核）→ 凸包被削、凹坑填平，走起来像踏出来的山道
+//   · 宽度/边界带低频噪声，避免尺子画的直线；近水 / 桥段不雕刻（断桥与浅滩保原样）
+//   · keepNarrow（岩石门等）：3 m 内不雕刻，保留天然窄口供「击碎岩石」堵路
+// ─────────────────────────────────────────────────────────────
+void Terrain::ApplyTrailShaping(const std::vector<XMFLOAT2>& trail,
+                                const std::vector<XMFLOAT2>& keepNarrow, uint32_t seed) {
+    m_trailMask.clear();
+    if (trail.size() < 2) return;
+
+    // 1) 按 ~1 m 弧长重采样折线，记录原始中心线高度与弧长
+    struct Node {
+        float x, z;
+        float h;
+    };
+    std::vector<Node> nodes;
+    for (size_t i = 0; i + 1 < trail.size(); ++i) {
+        const float ax = trail[i].x, az = trail[i].y;
+        const float bx = trail[i + 1].x, bz = trail[i + 1].y;
+        const float dx = bx - ax, dz = bz - az;
+        const float len = std::sqrt(dx * dx + dz * dz);
+        if (len < 1e-3f) continue;
+        const int steps = std::max(1, static_cast<int>(std::ceil(len)));
+        for (int k = 0; k < steps; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(steps);
+            const float x = ax + dx * t, z = az + dz * t;
+            nodes.push_back({x, z, HeightAt(x, z)});
+        }
+    }
+    nodes.push_back({trail.back().x, trail.back().y, HeightAt(trail.back().x, trail.back().y)});
+    if (nodes.size() < 2) return;
+    const int nodeCount = static_cast<int>(nodes.size());
+
+    // 2) 沿程高度平滑：窗口 ±7 个采样（≈ ±7 m），两遍滑动平均（三角核）
+    std::vector<float> smooth(static_cast<size_t>(nodeCount));
+    for (int i = 0; i < nodeCount; ++i) smooth[static_cast<size_t>(i)] = nodes[static_cast<size_t>(i)].h;
+    constexpr int kWindow = 7;
+    std::vector<float> tmpS(static_cast<size_t>(nodeCount));
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < nodeCount; ++i) {
+            const int lo = std::max(0, i - kWindow);
+            const int hi = std::min(nodeCount - 1, i + kWindow);
+            float sum = 0.0f;
+            for (int k = lo; k <= hi; ++k) sum += smooth[static_cast<size_t>(k)];
+            tmpS[static_cast<size_t>(i)] = sum / static_cast<float>(hi - lo + 1);
+        }
+        smooth.swap(tmpS);
+    }
+
+    // 3) 空间索引：4 m 粗格，每格存「可能影响本格」的折线节点（距节点 ≤ reach + 1 格）
+    //   抬填控制：上坡侧（原地形高于台面）按台面削平 → 挖出平踏面 + 土坎；
+    //   下坡侧只垫 kFill 比例（矮肩），绝不抬高海岸 / 压陡下坡（否则海滩会被垫成 >38° 不可走）。
+    constexpr float kHalfW = 1.9f;      // 上坡侧台面半宽（被噪声 ±0.35 m 调制）
+    constexpr float kBlend = 2.8f;      // 上坡侧削壁 → 原地形的过渡带
+    constexpr float kHalfWDown = 1.2f;  // 下坡侧垫肩半宽
+    constexpr float kBlendDown = 2.6f;  // 下坡侧过渡带
+    constexpr float kFill = 0.30f;      // 下坡侧抬升比例（只垫一点路肩）
+    constexpr float kReach = std::max(kHalfW + 0.35f + kBlend, kHalfWDown + 0.2f + kBlendDown) + 0.3f;
+    constexpr float kCell = 4.0f;
+    const int gridDim = static_cast<int>(std::ceil(kWorldSize / kCell));
+    std::vector<std::vector<int>> buckets(static_cast<size_t>(gridDim) * gridDim);
+    const float stamp = kReach + kCell;
+    for (int ni = 0; ni < nodeCount; ++ni) {
+        const Node& n = nodes[static_cast<size_t>(ni)];
+        const int x0 = std::clamp(static_cast<int>(std::floor((n.x - stamp + kHalf) / kCell)), 0, gridDim - 1);
+        const int x1 = std::clamp(static_cast<int>(std::floor((n.x + stamp + kHalf) / kCell)), 0, gridDim - 1);
+        const int z0 = std::clamp(static_cast<int>(std::floor((n.z - stamp + kHalf) / kCell)), 0, gridDim - 1);
+        const int z1 = std::clamp(static_cast<int>(std::floor((n.z + stamp + kHalf) / kCell)), 0, gridDim - 1);
+        for (int cz = z0; cz <= z1; ++cz)
+            for (int cx = x0; cx <= x1; ++cx) buckets[static_cast<size_t>(cz) * gridDim + cx].push_back(ni);
+    }
+
+    m_trailMask.assign(static_cast<size_t>(kHeightRes) * kHeightRes, 0.0f);
+
+    // 4) 对每个受影响的粗格 → 逐高度场采样点求「到折线最近点」并雕刻
+    const int N = static_cast<int>(kHeightRes);
+    const float reach2 = kReach * kReach;
+    size_t carved = 0;
+    for (int cz = 0; cz < gridDim; ++cz) {
+        for (int cx = 0; cx < gridDim; ++cx) {
+            const std::vector<int>& list = buckets[static_cast<size_t>(cz) * gridDim + cx];
+            if (list.empty()) continue;
+            const float cellX0 = -kHalf + static_cast<float>(cx) * kCell;
+            const float cellZ0 = -kHalf + static_cast<float>(cz) * kCell;
+            const int i0 = std::clamp(static_cast<int>(std::floor((cellX0 + kHalf) / kHeightCell)), 0, N - 1);
+            const int i1 = std::clamp(static_cast<int>(std::ceil((cellX0 + kCell + kHalf) / kHeightCell)), 0, N - 1);
+            const int j0 = std::clamp(static_cast<int>(std::floor((cellZ0 + kHalf) / kHeightCell)), 0, N - 1);
+            const int j1 = std::clamp(static_cast<int>(std::ceil((cellZ0 + kCell + kHalf) / kHeightCell)), 0, N - 1);
+
+            for (int j = j0; j <= j1; ++j) {
+                const float z = -kHalf + static_cast<float>(j) * kHeightCell;
+                for (int i = i0; i <= i1; ++i) {
+                    const float x = -kHalf + static_cast<float>(i) * kHeightCell;
+
+                    float bestD2 = 1e18f;
+                    int bestSeg = -1;
+                    float bestT = 0.0f;
+                    for (int k : list) {
+                        if (k + 1 >= nodeCount) continue;
+                        const Node& a = nodes[static_cast<size_t>(k)];
+                        const Node& b = nodes[static_cast<size_t>(k + 1)];
+                        const float vx = b.x - a.x, vz = b.z - a.z;
+                        const float len2 = vx * vx + vz * vz;
+                        float t = 0.0f;
+                        if (len2 > 1e-8f) t = ((x - a.x) * vx + (z - a.z) * vz) / len2;
+                        t = std::clamp(t, 0.0f, 1.0f);
+                        const float dx = x - (a.x + vx * t), dz = z - (a.z + vz * t);
+                        const float d2 = dx * dx + dz * dz;
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestSeg = k;
+                            bestT = t;
+                        }
+                    }
+                    if (bestSeg < 0 || bestD2 > reach2) continue;
+
+                    const size_t idx = static_cast<size_t>(j) * N + i;
+                    const float hOrig = m_heights[idx];
+                    // 近水 / 桥段不雕刻（原始高度太低 = 水面、浅滩、断桥缺口）
+                    const float land = Smooth01((hOrig - 1.1f) / 1.6f);
+                    if (land <= 0.0f) continue;
+
+                    const float d = std::sqrt(bestD2);
+                    const float wob = Fbm(x * 0.10f, z * 0.10f, 2, seed + 77u) - 0.5f;   // 噪声边界
+
+                    const float target = smooth[static_cast<size_t>(bestSeg)] +
+                                         (smooth[static_cast<size_t>(bestSeg + 1)] -
+                                          smooth[static_cast<size_t>(bestSeg)]) * bestT;
+                    const float delta = target - hOrig;
+
+                    float w = 0.0f;
+                    float fill = 1.0f;
+                    if (delta <= 0.0f) {
+                        // 上坡侧：削到台面高程
+                        const float halfW = kHalfW + wob * 0.7f;
+                        w = 1.0f - SmoothStep(halfW, halfW + kBlend, d);
+                    } else {
+                        // 下坡侧：只垫矮肩
+                        const float halfW = kHalfWDown + wob * 0.4f;
+                        w = 1.0f - SmoothStep(halfW, halfW + kBlendDown, d);
+                        fill = kFill;
+                    }
+                    w *= land;
+                    if (w <= 0.0f) continue;
+
+                    // 隘口保护：岩石门附近保留天然窄口
+                    float protect = 1.0f;
+                    for (const XMFLOAT2& c : keepNarrow) {
+                        const float ddx = x - c.x, ddz = z - c.y;
+                        protect = std::min(protect, Smooth01((std::sqrt(ddx * ddx + ddz * ddz) - 3.0f) / 4.5f));
+                    }
+                    if (protect <= 0.0f) continue;
+                    w *= protect;
+
+                    m_heights[idx] = hOrig + delta * w * fill;
+
+                    const float tread = (1.0f - SmoothStep(0.9f, 2.1f + wob * 0.8f, d)) * land * protect;
+                    if (tread > m_trailMask[idx]) m_trailMask[idx] = tread;
+                    if (w > 0.05f) ++carved;
+                }
+            }
+        }
+    }
+
+    float length = 0.0f;
+    for (size_t i = 0; i + 1 < trail.size(); ++i) {
+        const float dx = trail[i + 1].x - trail[i].x, dz = trail[i + 1].y - trail[i].y;
+        length += std::sqrt(dx * dx + dz * dz);
+    }
+    LogInfo("关卡地形雕刻：沿主线 %.0f m 压出山腰台地（上坡削壁半宽 %.1f m / 过渡 %.1f m；下坡垫肩 %.0f%%），"
+            "雕刻 %zu 采样点", length, kHalfW, kBlend, kFill * 100.0f, carved);
+}
+
 void Terrain::BakeSplat(uint32_t seed) {
     m_splat.assign(static_cast<size_t>(kSplatRes) * kSplatRes * 4, 0);
     const float splatCell = kWorldSize / static_cast<float>(kSplatRes - 1);
@@ -228,10 +405,23 @@ void Terrain::BakeSplat(uint32_t seed) {
             const float seaW = Saturate(-h / 2.2f);
 
             const float land = 1.0f - seaW;
-            const float wRock = rockW * land;
-            const float rest = land - wRock;
-            const float wGrass = grassBand * (1.0f - rockW) * land;
-            const float wSand = std::max(rest - wGrass, 0.0f);
+            const float wRockBase = rockW * land;
+            const float rest = land - wRockBase;
+            const float wGrassBase = grassBand * (1.0f - rockW) * land;
+            const float wSandBase = std::max(rest - wGrassBase, 0.0f);
+
+            // 关卡地形雕刻：踩实土路（草全让位、岩面压掉 65%，差额补给土色 → 远看一条浅色路带）
+            float wRock = wRockBase;
+            float wGrass = wGrassBase;
+            float wSand = wSandBase;
+            if (!m_trailMask.empty()) {
+                const float tm = m_trailMask[static_cast<size_t>(j) * kSplatRes + i];
+                if (tm > 0.0f) {
+                    wRock = wRockBase * (1.0f - 0.65f * tm);
+                    wGrass = wGrassBase * (1.0f - tm);
+                    wSand = wSandBase + (wRockBase - wRock) + (wGrassBase - wGrass);
+                }
+            }
 
             float sum = wRock + wSand + wGrass + seaW;
             sum = std::max(sum, 1e-4f);

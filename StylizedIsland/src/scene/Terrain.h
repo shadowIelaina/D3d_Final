@@ -27,8 +27,14 @@ public:
     static constexpr uint32_t kHeightRes = 1024;     // 高度场分辨率
     static constexpr uint32_t kSplatRes = 1024;      // splat 贴图分辨率
 
-    // 一次性 CPU 生成（高度场 / 侵蚀 / splat / 网格）
-    void Generate(uint32_t seed);
+    // 一次性 CPU 生成（高度场 / 侵蚀 / 关卡地形雕刻 / splat / 网格）
+    //   trail：关卡主线折线（世界 XZ 米）。非空时沿折线雕刻一条自然山腰台地走廊——
+    //     压平横坡（上坡侧削壁、下坡侧填肩，形成一眼可辨的「路」）+ 沿程高程平滑（局部凸包削掉、
+    //     凹坑填平）+ splat 涂成踩实的土路（草/岩让位给土色，树也不再生在路上）。
+    //     近水 / 桥段（原始高度 < ~1.1 m）不雕刻，断桥与浅滩保持原样。
+    //   keepNarrow：隘口保护点（岩石门等）——3 m 内不雕刻、7.5 m 外恢复正常，保留天然窄口。
+    void Generate(uint32_t seed, const std::vector<DirectX::XMFLOAT2>& trail = {},
+                  const std::vector<DirectX::XMFLOAT2>& keepNarrow = {});
 
     void CreateGpu(ID3D12Device* device, DescriptorHeap& srvHeap, Uploader& uploader, uint32_t splatSrvIndex);
     void DestroyGpu();
@@ -55,12 +61,15 @@ public:
 private:
     void GenerateHeightfield(uint32_t seed);
     void ApplyErosion();
+    void ApplyTrailShaping(const std::vector<DirectX::XMFLOAT2>& trail,
+                           const std::vector<DirectX::XMFLOAT2>& keepNarrow, uint32_t seed);
     void BakeSplat(uint32_t seed);
     void BuildMesh();
     DirectX::XMFLOAT3 SampleNormal(float x, float z, float spacing) const;
     DirectX::XMFLOAT4 VertexColorAt(float x, float z, float height) const;
 
     std::vector<float> m_heights;      // kHeightRes²
+    std::vector<float> m_trailMask;    // kHeightRes² 踩实土路权重（0..1，无主线时为空），BakeSplat 混土色
     std::vector<uint8_t> m_splat;      // kSplatRes² × RGBA8（已归一化权重）
     std::vector<TerrainVertex> m_vertices;
     std::vector<uint32_t> m_indices;

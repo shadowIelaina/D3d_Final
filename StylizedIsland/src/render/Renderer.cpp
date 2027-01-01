@@ -189,7 +189,16 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
     // 地形 CPU 生成只做一次（设备丢失后直接复用）
     if (!m_terrainGenerated) {
-        m_terrain.Generate(worldSeed);
+        // 关卡地形雕刻：沿 [guide] 主线压出山腰台地 + 踩实土路（岩石门附近保留天然窄口）
+        std::vector<XMFLOAT2> trail;
+        std::vector<XMFLOAT2> keepNarrow;
+        if (islandLoaded) {
+            for (const IslandPoint& p : m_world.Desc().guide.path) trail.emplace_back(p.x, p.z);
+            for (const InteractableDesc& it : m_world.Desc().interactables) {
+                if (it.kind == InteractKind::Break) keepNarrow.emplace_back(it.x, it.z);
+            }
+        }
+        m_terrain.Generate(worldSeed, trail, keepNarrow);
         m_terrainGenerated = true;
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
