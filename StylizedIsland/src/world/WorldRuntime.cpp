@@ -402,6 +402,23 @@ void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) 
     }
 }
 
+bool WorldRuntime::InJumpPit(float x, float z) const {
+    for (const GullyDesc& g : m_desc.gullies) {
+        const float ex = g.b.x - g.a.x, ez = g.b.z - g.a.z;
+        const float l2 = ex * ex + ez * ez;
+        if (l2 < 1e-6f) continue;
+        const float rawT = ((x - g.a.x) * ex + (z - g.a.z) * ez) / l2;
+        // 只看沟槽本体（两端端头 taper 之外是正常地形/缓坡，不做端帽扩张，避免沟口外侧平地误判掉沟）
+        if (rawT < 0.03f || rawT > 0.97f) continue;
+        const float px = g.a.x + ex * rawT, pz = g.a.z + ez * rawT;
+        const float dx = x - px, dz = z - pz;
+        // 沟槽核心区（半宽 + 0.15 m；跳台/桥面都在此范围外）
+        const float rr = g.halfWidth + 0.15f;
+        if (dx * dx + dz * dz <= rr * rr) return true;
+    }
+    return false;
+}
+
 bool WorldRuntime::BarrierOpen(const BarrierDesc& b) const {
     if (!b.unlockIdxValid || b.unlockIdx >= m_interact.Count()) return false;
     return m_interact.State(b.unlockIdx) == InteractState::Done;

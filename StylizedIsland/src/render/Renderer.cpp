@@ -1066,7 +1066,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
         // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
         //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
-        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.0f,
+        // 批次10：阴影强度 0.92 → 0.82（静态全岛阴影下影区不再压得过暗发死）
+        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.82f, 1.0f,
                                     1.0f / static_cast<float>(ShadowPass::kSize));
         pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
         pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);

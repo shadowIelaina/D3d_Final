@@ -139,8 +139,10 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
     const float sunY = XMVectorGetY(sun);
     const XMVECTOR up = (std::fabs(sunY) > 0.95f) ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f) : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
 
-    const XMVECTOR center = XMVectorSet(0.0f, 25.0f, 0.0f, 1.0f);   // 岛域中心（世界米，地形高度 0..60）
-    constexpr float kRadius = 178.0f;                                // 覆盖整座可玩岛（主岛半径 ~160 m + 余量）
+    // 批次10：静态阴影盒收紧到「可玩主线包围盒」（x -45..15 / z -25..150 / y 0..60），
+    //   不再覆盖整座岛外海：纹素尺寸 0.174 → 0.098 m（细 1.8 倍，消除大纹素自阴影发黑/发糊）。
+    const XMVECTOR center = XMVectorSet(-14.0f, 25.0f, 62.0f, 1.0f);
+    constexpr float kRadius = 100.0f;
 
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
         const XMVECTOR lightEye = center - sun * (kRadius * 2.0f + 50.0f);

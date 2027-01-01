@@ -40,6 +40,7 @@ void GameSession::Init(const Terrain& terrain) {
     // P2 V-17：落水/越界/掉出世界的判定与豁免清零
     m_fall.Reset();
     m_respawnReason = FallReason::None;
+    m_pitFailSeconds = 0.0f;
     // 默认导航状态：首岛、无提示、无海图（C 画占位）
     m_nav = NavState{};
     m_nav.activeIsland = m_activeIsland;
@@ -232,9 +233,10 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             // P2 V-17：下沉/轻晃表现结束 → 回当前存档点（与 R 共用 ResetToSavePoint 的同一套坐标）
             if (m_cineSeconds >= kFallRespawnSeconds) {
                 const FallReason reason = m_respawnReason;
-                const char* cause = (reason == FallReason::Water)    ? "V-17 落水重生"
-                                    : (reason == FallReason::Bounds) ? "V-17 越界重生"
-                                                                     : "V-17 掉出世界重生";
+                const char* cause = (reason == FallReason::Water)     ? "V-17 落水重生"
+                                    : (reason == FallReason::Bounds)  ? "V-17 越界重生"
+                                    : (reason == FallReason::JumpFail) ? "批次10 平台跳跃失败重生（回最新存档点）"
+                                                                      : "V-17 掉出世界重生";
                 m_cine = CineKind::None;
                 m_cineSeconds = 0.0f;
                 m_respawnReason = FallReason::None;
@@ -393,6 +395,29 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         }
     } else {
         m_fall.Reset();   // 驾船/过渡/开图/未加载岛：不累计（深水对船是正常状态）
+    }
+
+    // 3.3b) 批次10：平台跳跃失败 → 传送回最新已点亮存档点
+    //   掉进断桥地裂 / 连跳断沟（[gully.NN] 沟槽核心区）且双脚落在沟底（onGround；跳台/桥面在沟外不会命中），
+    //   持续 0.20 s 即判失败（与落水共用下沉演出 + ResetToSavePoint → 最新 SetSavePoint 的石灯站位）。
+    if (m_mode == GameMode::OnFoot && !m_mapOpen && m_world && m_world->IslandLoaded() && ppNow.onGround &&
+        m_world->InJumpPit(ppNow.x, ppNow.z)) {
+        m_pitFailSeconds += deltaSeconds;
+        if (m_pitFailSeconds >= 0.20f) {
+            m_pitFailSeconds = 0.0f;
+            LogInfo("[批次10] 平台跳跃失败：落入沟底 @(%.2f, %.2f, %.2f) → 传送回最新已点亮存档点",
+                    ppNow.x, ppNow.y, ppNow.z);
+            BeginFallRespawn(FallReason::JumpFail);
+            m_nav.timeSeconds += deltaSeconds;
+            m_nav.mapOpen = false;
+            m_nav.hasPrompt = false;
+            m_nav.promptKey = nullptr;
+            m_nav.player = m_player.Pose();
+            m_nav.boat = m_boat.Pose();
+            return false;
+        }
+    } else {
+        m_pitFailSeconds = 0.0f;
     }
 
     // 3.4) B-09：收集物拾取（步行且未开图时按玩家位置判定；进半径即拾取并推 Collected(param=总数)）
@@ -642,6 +667,7 @@ void GameSession::RestartLevel(const Terrain& terrain) {
     m_resultEntered = false;
     m_fall.Reset();                 // P2 V-17：落水判定与豁免清零
     m_respawnReason = FallReason::None;
+    m_pitFailSeconds = 0.0f;
     m_worldEvents.clear();
     m_revealInit = false;
     m_lastRevealX = 0.0f;

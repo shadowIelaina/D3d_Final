@@ -56,9 +56,9 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 //   · SLOPE 太小 → 掠射面 acne / 摩尔纹（地形缓坡、树冠底部）
 //   · BIAS_TEXELS/BIAS_CONST 太大 → 浮空 peter-panning（影子与物体根部脱开）
 // ─────────────────────────────────────────────────────────────
-#define SI_SHADOW_NORMAL_BASE 0.75f
-#define SI_SHADOW_NORMAL_SLOPE 0.85f
-#define SI_SHADOW_BIAS_TEXELS 1.60f
+#define SI_SHADOW_NORMAL_BASE 0.90f
+#define SI_SHADOW_NORMAL_SLOPE 1.00f
+#define SI_SHADOW_BIAS_TEXELS 1.80f
 #define SI_SHADOW_BIAS_CONST 0.00030f
 
 // ─────────────────────────────────────────────────────────────

@@ -202,6 +202,7 @@ private:
     void BeginFallRespawn(FallReason reason);
     FallGuard m_fall{};
     FallReason m_respawnReason = FallReason::None;
+    float m_pitFailSeconds = 0.0f;   // 批次10：落在断沟/地裂沟底持续计时间（≥0.2 s 判跳跃失败回存档点）
 
     bool m_demoNav = false;
     bool m_demoUi = false;

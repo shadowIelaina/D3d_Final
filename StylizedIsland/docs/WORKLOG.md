@@ -2719,3 +2719,29 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `--audit-falls`：A 0 踩空（前跳 6 / 跳过跳跃段 8）/ B 0 落水隐患 / C 12 试跳 0 穿地、断桥断言 2/2、连跳对 6/6 在包线内。
 - `--auto-walk` 实机：**60.0 s 登顶 CLEARED，收集 8/8；踩空候选 0 / FallGuard 重生 0 / 卡住 0**（两段 3 连跳全部一次过）。
 - run 副本 exe/pdb/ini 已同步并重启。
+
+### [A] 关卡重构批次10：阴影发黑优化 + 跳台失败回最新存档点（2027-01-01，分支 `feat/a-player-jump`）
+
+**用户反馈**：① 阴影变得很暗很不自然，优化；② 新增：平台跳跃失败后传送回最新已点亮的存档点。
+
+**改动**：
+- **① 阴影优化（静态世界阴影保留，修正发黑）**：
+  - `ShadowPass::Update`：静态阴影盒从「全岛半径 178 m / 中心 (0,25,0)」收紧为「可玩主线包围盒 半径 100 m /
+    中心 (-14,25,62)」→ 纹素 0.174 → 0.098 m（细 1.8 倍，消除大纹素自阴影发黑/发糊）；仍世界锚定，不随玩家移动。
+  - `StylizedLighting.hlsl`：接收端 bias 微调（NORMAL_BASE 0.75→0.90、NORMAL_SLOPE 0.85→1.00、BIAS_TEXELS 1.6→1.8），压掉粗纹素下的坡面自阴影 acne。
+  - `Renderer.cpp`：阴影强度 `shadowParams.y` 0.92→0.82，影区不再压得过暗发死；已过 DXC 并同步 bin/shaders。
+- **② 跳台失败回最新已点亮存档点**：
+  - `FallRespawn.h` 新增 `FallReason::JumpFail`（名 "JUMPFAIL"）；`WorldRuntime::InJumpPit(x,z)` 判定点是否落在任一
+    `[gully.NN]` 沟槽本体核心区（rawT∈[0.03,0.97]、垂直距 ≤ halfWidth+0.15；不做端帽扩张避免沟口外平地误判；
+    跳台/桥面都在范围外不会命中）。
+  - `GameSession` 3.3b：步行、未开图、`onGround`、站进沟底持续 0.20 s → 记日志「平台跳跃失败：落入沟底」→
+    `BeginFallRespawn(FallReason::JumpFail)`（与落水共用 0.55 s 下沉演出 + `ResetToSavePoint` → `LastSavePoint`
+    最新点亮的石灯站位）；Init/RestartLevel 清零 `m_pitFailSeconds`。
+
+**回归验证（Release，exit 0，0 warning）**：
+- `--dump-world --verify-route`：**PASS**；`--flow-sim`：**PASS**；
+  `--audit-falls`：A 0 踩空（前跳 6 / 跳过跳跃段 8）/ B 0 落水隐患 / C 12 跳 0 穿地、断桥 2/2、连跳 6/6。
+- `--auto-walk` 实机：**59.9 s 登顶 CLEARED，收集 8/8；踩空 0 / 重生 0 / 卡住 0**。
+- 实测跳跃失败回档：误落断沟日志「[批次10] 平台跳跃失败：落入沟底 @(…) → 传送回最新已点亮存档点」→
+  「存档点复位（批次10 平台跳跃失败重生 / 石灯存档点）：角色 (-24.0, 28.1)」= 最新点亮的石灯3 站位，链路生效。
+- run 副本 exe/pdb 已同步并重启。
