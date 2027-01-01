@@ -128,6 +128,7 @@ bool Props::Load(const std::wstring& path) {
     LogInfo("道具模型就绪：%u 件 / %u 三角（%ls）", count, totalTris, path.c_str());
     AppendHeroMesh();  // A-07：程序化 Q 版主角（运行时网格，PlayerPose 驱动）
     AppendInteractableMeshes();  // P1 V-08：交互物实体程序化网格（rock_block / stone_block / lantern_glow）
+    AppendJumpMeshes();          // 批次2：跳跃平台/神导光柱程序化网格（jump_step / bridge_deck / beacon_beam）
     return true;
 }
 
@@ -398,6 +399,233 @@ bool Props::AppendInteractableMeshes() {
     }
     LogInfo("交互物网格就绪：rock_block / stone_block / lantern_glow（程序化占位，P1 V-08）");
     return true;
+}
+
+// 批次2：跳跃平台/神导光柱程序化网格（与 hero 同法：平面着色低模 + 顶点色 + Cel 行号 0）
+bool Props::AppendJumpMeshes() {
+    // ── jump_step：跳台石台（两层石墩，脚印 2.4×2.4 m、顶面局部 +0.90 m；实例落点 = topY − 0.90）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stone  = {0.60f, 0.59f, 0.55f, 0.0f};
+        const XMFLOAT4 stoneL = {0.70f, 0.70f, 0.65f, 0.0f};
+        const XMFLOAT4 stoneD = {0.47f, 0.46f, 0.43f, 0.0f};
+        b.AddBox(0.0f, 0.35f, 0.0f, 0.95f, 0.35f, 0.95f, stone);    // 墩身 0..0.70
+        b.AddBox(0.0f, 0.78f, 0.0f, 1.20f, 0.12f, 1.20f, stoneL);   // 顶板 0.66..0.90（脚印 2.4×2.4）
+        b.AddBox(0.99f, 0.35f, 0.0f, 0.06f, 0.22f, 0.60f, stoneD);  // 侧刻线（手工感）
+        b.AddBox(-0.99f, 0.35f, 0.10f, 0.06f, 0.22f, 0.50f, stoneD);
+
+        MeshData m{};
+        m.info.name = "jump_step";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-1.20f, 0.0f, -1.20f);
+        m.info.bboxMax = XMFLOAT3(1.20f, 0.90f, 1.20f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── bridge_deck：断桥桥面（木板 + 两根托梁，脚印 2.2×2.6 m、顶面局部 +0.10 m；实例落点 = topY − 0.10）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 wood  = {0.58f, 0.42f, 0.26f, 0.0f};
+        const XMFLOAT4 woodL = {0.68f, 0.51f, 0.33f, 0.0f};
+        const XMFLOAT4 woodD = {0.42f, 0.30f, 0.18f, 0.0f};
+        b.AddBox(0.0f, 0.05f, 0.0f, 1.05f, 0.05f, 1.25f, wood);      // 桥面板 0..0.10
+        for (int k = 0; k < 5; ++k) {                                 // 面板拼缝刻线
+            b.AddBox(-1.05f + 0.42f * k, 0.105f, 0.0f, 0.015f, 0.008f, 1.20f, woodD);
+        }
+        b.AddBox(0.0f, -0.09f, 0.72f, 0.88f, 0.06f, 0.13f, woodD);    // 托梁 ×2
+        b.AddBox(0.0f, -0.09f, -0.72f, 0.88f, 0.06f, 0.13f, woodD);
+        b.AddBox(0.0f, 0.13f, 1.20f, 1.05f, 0.045f, 0.045f, woodL);   // 断口横沿（提示可跳的边缘）
+        b.AddBox(0.0f, 0.13f, -1.20f, 1.05f, 0.045f, 0.045f, woodL);
+
+        MeshData m{};
+        m.info.name = "bridge_deck";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-1.10f, -0.16f, -1.30f);
+        m.info.bboxMax = XMFLOAT3(1.10f, 0.18f, 1.30f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
+    //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 white = {1.0f, 1.0f, 1.0f, 0.0f};
+        constexpr int kSides = 10;
+        constexpr float kR = 0.55f;
+        constexpr float kH = 34.0f;
+        for (int i = 0; i < kSides; ++i) {
+            const float a0 = 6.2831853f * static_cast<float>(i) / kSides;
+            const float a1 = 6.2831853f * static_cast<float>(i + 1) / kSides;
+            const float c0 = std::cos(a0), s0 = std::sin(a0);
+            const float c1 = std::cos(a1), s1 = std::sin(a1);
+            b.PushQuad(XMFLOAT3(c0 * kR, 0.0f, s0 * kR), XMFLOAT3(c1 * kR, 0.0f, s1 * kR),
+                       XMFLOAT3(c1 * kR, kH, s1 * kR), XMFLOAT3(c0 * kR, kH, s0 * kR), white);
+            b.PushTri(XMFLOAT3(c0 * kR, kH, s0 * kR), XMFLOAT3(c1 * kR, kH, s1 * kR),
+                      XMFLOAT3(0.0f, kH, 0.0f), white);   // 顶盖
+        }
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.5f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "beacon_beam";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-kR, 0.0f, -kR);
+        m.info.bboxMax = XMFLOAT3(kR, kH, kR);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        // 单个动态实例：初始藏于地下且 scale=0（Renderer 每帧按流程目标点覆写）
+        PropInstance inst{};
+        inst.position = XMFLOAT3(0.0f, -100.0f, 0.0f);
+        inst.scale = 0.0f;
+        m.instances.push_back(inst);
+        m.info.instanceCount = 1;
+        m_beaconMesh = static_cast<int>(m_meshes.size());
+        m_beaconInst = 0;
+        m_beaconColorValid = false;
+        m_meshes.push_back(std::move(m));
+    }
+    LogInfo("跳跃平台/光柱网格就绪：jump_step / bridge_deck / beacon_beam（程序化，批次2）");
+    return true;
+}
+
+// 批次2：跳跃平台实体化（SetupInteractables 之后调用；topY 已由 BuildIslandCpu 预计算）
+void Props::SetupJumpPads(const WorldRuntime& world, const Terrain& terrain) {
+    const IslandDesc& d = world.Desc();
+    for (const JumpPadDesc& pad : d.jumpPads) {
+        const bool deck = (pad.kind == "deck");
+        const char* meshName = deck ? "bridge_deck" : "jump_step";
+        const int mi = FindMesh(meshName);
+        if (mi < 0) continue;
+        MeshData& m = m_meshes[static_cast<size_t>(mi)];
+        const float meshHalfX = deck ? 1.10f : 1.20f;
+        const float meshTop = deck ? 0.10f : 0.90f;   // 网格顶面局部高度
+        const float scale = (meshHalfX > 1e-3f) ? pad.halfX / meshHalfX : 1.0f;
+        PropInstance inst{};
+        inst.position = XMFLOAT3(pad.pos.x, pad.topY - meshTop * scale, pad.pos.z);
+        inst.yaw = pad.yaw;
+        inst.scale = scale;
+        inst.tint = 0.5f;
+        inst.outline = 1.0f;
+        AddInstance(static_cast<uint32_t>(mi), inst);
+        m.info.outlineUsed = true;
+        // 底部接触暗斑（跟随脚印外沿，贴合地形）
+        BuildContactMesh(terrain, pad.pos.x, pad.pos.z, std::max(pad.halfX, pad.halfZ) * 1.35f, 0.32f);
+        LogInfo("跳跃平台实例 %s [%s] mesh=%s scale=%.2f top=%.2f", pad.id.c_str(), pad.kind.c_str(), meshName,
+                scale, pad.topY);
+    }
+}
+
+// 批次2：参道灯笼线（[guide] 折线驱动；SetupInteractables 之后调用——glow 实例序号不与交互石灯冲突）
+void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain) {
+    const IslandDesc& d = world.Desc();
+    if (d.guide.path.size() < 2) return;
+    const int body = FindMesh("stone_lantern");
+    const int glow = FindMesh("lantern_glow");
+    if (body < 0) return;
+    constexpr float kScale = 0.8f;   // 小号（可交互石灯 1.45，尺寸明显区分）
+
+    // 避让：交互物（含可交互石灯）/ 收集物 / 跳跃平台（不挡落点）
+    auto tooClose = [&](float x, float z) {
+        for (const InteractableDesc& it : d.interactables) {
+            if (Dist2D(x, z, it.x, it.z) < 4.0f) return true;
+        }
+        for (const CollectibleDesc& c : d.collectibles) {
+            if (Dist2D(x, z, c.pos.x, c.pos.z) < 2.6f) return true;
+        }
+        for (const JumpPadDesc& p : d.jumpPads) {
+            if (Dist2D(x, z, p.pos.x, p.pos.z) < std::max(p.halfX, p.halfZ) + 2.2f) return true;
+        }
+        return false;
+    };
+    // 距任一跳跃平台 12 m 内 = 跳跃段（间距变密 = 跳跃提示）
+    auto nearPad = [&](float x, float z) {
+        for (const JumpPadDesc& p : d.jumpPads) {
+            if (Dist2D(x, z, p.pos.x, p.pos.z) < 12.0f) return true;
+        }
+        return false;
+    };
+
+    int placed = 0;
+    for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+        const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+        const float bx = d.guide.path[i + 1].x, bz = d.guide.path[i + 1].z;
+        const float dx = bx - ax, dz = bz - az;
+        const float len = std::sqrt(dx * dx + dz * dz);
+        if (len < 1.0f) continue;
+        const float dirX = dx / len, dirZ = dz / len;
+        const float yaw = std::atan2(dirX, dirZ);            // 面向参道前进方向
+        const float pxr = -dirZ, pzr = dirX;                 // 垂直方向（成对摆放）
+        float t = 0.0f;
+        while (t < len) {
+            const float px = ax + dirX * t;
+            const float pz = az + dirZ * t;
+            const float step = nearPad(px, pz) ? d.guide.jumpSpacing : d.guide.spacing;
+            constexpr float kOff = 1.8f;
+            for (int side = 0; side < 2; ++side) {
+                const float lx = px + (side ? -pxr : pxr) * kOff;
+                const float lz = pz + (side ? -pzr : pzr) * kOff;
+                const float h = terrain.HeightAt(lx, lz);
+                if (h < 0.35f || tooClose(lx, lz)) continue;   // 不下水、不挡交互
+                PropInstance inst{};
+                inst.position = XMFLOAT3(lx, h - 0.05f, lz);
+                inst.yaw = yaw;
+                inst.scale = kScale;
+                inst.tint = 0.5f;
+                inst.outline = 0.9f;
+                AddInstance(static_cast<uint32_t>(body), inst);
+                if (glow >= 0) {
+                    PropInstance g{};
+                    g.position = inst.position;
+                    g.yaw = yaw;
+                    g.scale = kScale;   // 常亮：参道灯笼一直发光（交互石灯未点燃时隐藏，二者区分）
+                    g.outline = 0.0f;
+                    AddInstance(static_cast<uint32_t>(glow), g);
+                }
+                BuildContactMesh(terrain, lx, lz, 0.55f, 0.20f);
+                ++placed;
+            }
+            t += step;
+        }
+    }
+    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩）", placed, kScale);
+}
+
+// 批次2：神导光柱每帧驱动（位置贴地 + 阶段变色；与上次相同时不上传）
+bool Props::UpdateBeacon(float x, float z, const XMFLOAT4& color, bool hide, Uploader& uploader,
+                         const Terrain& terrain) {
+    if (!m_gpuReady || m_beaconMesh < 0 || m_beaconMesh >= static_cast<int>(m_meshes.size())) return false;
+    MeshData& m = m_meshes[static_cast<size_t>(m_beaconMesh)];
+    if (m_beaconInst >= m.instances.size()) return false;
+
+    bool changed = false;
+    PropInstance& inst = m.instances[m_beaconInst];
+    const float wantScale = hide ? 0.0f : 1.0f;
+    const float wantY = hide ? -100.0f : (terrain.HeightAt(x, z) - 0.05f);
+    if (std::fabs(inst.position.x - x) > 1e-3f || std::fabs(inst.position.z - z) > 1e-3f ||
+        std::fabs(inst.position.y - wantY) > 1e-3f || std::fabs(inst.scale - wantScale) > 1e-3f) {
+        inst.position = XMFLOAT3(x, wantY, z);
+        inst.scale = wantScale;
+        changed |= UploadInstances(static_cast<uint32_t>(m_beaconMesh), uploader);
+    }
+
+    if (!hide) {
+        if (!m_beaconColorValid || std::fabs(color.x - m_beaconColor.x) > 1e-3f ||
+            std::fabs(color.y - m_beaconColor.y) > 1e-3f || std::fabs(color.z - m_beaconColor.z) > 1e-3f) {
+            for (PropVertex& v : m.verts) {
+                v.color.x = color.x;
+                v.color.y = color.y;
+                v.color.z = color.z;
+            }
+            const uint64_t vbBytes = static_cast<uint64_t>(m.verts.size()) * sizeof(PropVertex);
+            uploader.UploadBuffer(m.vb.Get(), m.verts.data(), vbBytes, 0,
+                                  D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+            m_beaconColor = color;
+            m_beaconColorValid = true;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 bool Props::UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader) {

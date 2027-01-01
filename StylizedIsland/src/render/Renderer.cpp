@@ -123,6 +123,19 @@ void LoadDebrisParams(const std::wstring& iniPath, DebrisPass::Params& p) {
     if (ini.GetFloat("fx.debris", "dust_life", f) && f > 0.0f) p.dustLife = f;
     if (ini.GetFloat("fx.debris", "dust_rise", f) && f >= 0.0f) p.dustRise = f;
 }
+
+// 批次2：神导光柱的阶段色（HDR 显示色，写进 beacon_beam 顶点色 + extra.y 自发光吃 Bloom，
+//   与 lantern_glow 同口径：过阈值才起辉）：
+//   ToLantern 金（石灯）/ ToRock 青（击石）/ ToBlock 紫（推块）/ ToSummit 红（登顶）/ 其余金
+XMFLOAT4 BeaconColorForStage(FlowStage stage) {
+    switch (stage) {
+    case FlowStage::ToLantern: return XMFLOAT4(1.80f, 1.48f, 0.76f, 0.0f);
+    case FlowStage::ToRock:    return XMFLOAT4(0.81f, 1.58f, 1.66f, 0.0f);
+    case FlowStage::ToBlock:   return XMFLOAT4(1.30f, 0.86f, 1.71f, 0.0f);
+    case FlowStage::ToSummit:  return XMFLOAT4(1.71f, 0.72f, 0.65f, 0.0f);
+    default:                   return XMFLOAT4(1.80f, 1.53f, 0.90f, 0.0f);
+    }
+}
 }  // namespace
 
 void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
@@ -186,7 +199,12 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // P1 V-07：建岛（尺寸校验 + 烘焙海图 + 初始化交互系统）→ 交互物实体挂到道具实例（须在 CreateGpu 之前）
     if (islandLoaded) {
         m_worldReady = m_world.BuildIslandCpu(&m_terrain);
-        if (m_props.Loaded()) m_props.SetupInteractables(m_world, m_terrain);
+        if (m_props.Loaded()) {
+            m_props.SetupInteractables(m_world, m_terrain);
+            // 批次2：跳跃平台（断桥桥面/跳台石台）+ 参道灯笼线实体化（同为静态实例，CreateGpu 之前）
+            m_props.SetupJumpPads(m_world, m_terrain);
+            m_props.SetupGuideLanterns(m_world, m_terrain);
+        }
         LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
                 m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
                 m_world.Map() ? "已烘焙" : "未烘焙");
@@ -502,29 +520,33 @@ Renderer::CineCamPose Renderer::ComputeCinePose() const {
     XMFLOAT3 followTarget{};
     m_camera.FollowPose(followEye, followTarget);
 
-    // ── V-14 开场：从海面/码头一侧的高处推进到角色落位（3 s，smoothstep 缓动） ──
+    // ── V-14 开场（批次2 出生构图）：先亮相「山顶鸟居 + 神导光柱」（前 30% 盯住山顶上空），
+    //     再收束到角色背后 Follow 机位——一开场就把「沿着光柱往山顶走」的线性目标印进玩家视野 ──
     if (m_gameSession.IntroActive()) {
         const PlayerPose& pp = m_gameSession.Player().Pose();
-        float cx = 0.0f, cz = 0.0f;
+        float sx = -2.0f, sz = -14.0f;
         if (m_worldReady) {
-            cx = m_world.Desc().center.x;
-            cz = m_world.Desc().center.z;
+            sx = m_world.Desc().summit.x;
+            sz = m_world.Desc().summit.z;
         }
-        // 朝外海方向（角色/船相对岛心的朝向）：起点悬在近海海面上空，正对出生点与岛
-        float ox = pp.x - cx, oz = pp.z - cz;
-        const float len = std::sqrt(ox * ox + oz * oz);
+        const float sh = m_terrain.HeightAt(sx, sz);
+        const XMFLOAT3 summitLook(sx, sh + 14.0f, sz);   // 山顶上空（光柱中段，柱高 34 m）
+        // 机位：出生点后上方、背对山顶方向——视线越过角色头顶直指山顶鸟居与光柱
+        float dirX = pp.x - sx, dirZ = pp.z - sz;
+        const float len = std::sqrt(dirX * dirX + dirZ * dirZ);
         if (len > 1e-3f) {
-            ox /= len;
-            oz /= len;
+            dirX /= len;
+            dirZ /= len;
         } else {
-            ox = 0.0f;
-            oz = 1.0f;
+            dirX = 0.0f;
+            dirZ = 1.0f;
         }
-        const XMFLOAT3 startTarget(pp.x, pp.y + 5.0f, pp.z);
-        const XMFLOAT3 startEye(pp.x + ox * 46.0f, pp.y + 30.0f, pp.z + oz * 82.0f);
+        const XMFLOAT3 startEye(pp.x + dirX * 7.0f, pp.y + 6.5f, pp.z + dirZ * 7.0f);
         const float t = m_gameSession.IntroProgress();
-        pose.eye = Lerp3(startEye, followEye, Smooth01(t));
-        pose.target = Lerp3(startTarget, followTarget, Smooth01(t * 1.25f));   // 视线先到位，镜头再收
+        const float lookT = Smooth01(Saturate((t - 0.30f) / 0.70f));   // 前 30% 盯山顶，之后视线收到角色
+        const float eyeT = Smooth01(Saturate((t - 0.45f) / 0.55f));    // 机位稍慢半拍收束（视线先到）
+        pose.eye = Lerp3(startEye, followEye, eyeT);
+        pose.target = Lerp3(summitLook, followTarget, lookT);
         return pose;
     }
 
@@ -815,6 +837,16 @@ void Renderer::Frame(const FrameContext& ctx) {
                     m_debrisPass.GetParams().chunkCount, m_debrisPass.GetParams().dustCount);
         }
         m_props.ClearPendingBreaks();
+        // 批次2：神导光柱——跟随流程目标点贴地 + 阶段变色（金/青/紫/红），自发光吃现有 Bloom；
+        //   未加载流程 / Epilogue（乘船离岛）时隐藏。位置与颜色不变时 CPU/GPU 均零开销。
+        {
+            float ox = 0.0f, oz = 0.0f;
+            m_gameSession.Flow().Objective(ox, oz);
+            const bool hide = !m_gameSession.Flow().Inited() ||
+                              m_gameSession.Flow().Stage() == FlowStage::Epilogue;
+            m_props.UpdateBeacon(ox, oz, BeaconColorForStage(m_gameSession.Flow().Stage()), hide, m_uploader,
+                                 m_terrain);
+        }
         // P1 V-16：收集物外观——悬浮 / 缓慢自转 / 拾取缩没；拾取那一帧复用碎石池放一小簇金色闪屑
         m_collectibles.Update(ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds), m_world, m_terrain);
         for (const CollectiblePass::Burst& b : m_collectibles.PendingBursts()) {

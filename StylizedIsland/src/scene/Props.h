@@ -139,6 +139,18 @@ public:
     void SetupInteractables(const WorldRuntime& world, const Terrain& terrain);
     bool SyncInteractables(const WorldRuntime& world, const Terrain& terrain, Uploader& uploader);
 
+    // 批次2：跳跃平台实体化（早于 CreateGpu 调用；须在 Place 之后、BuildIslandCpu 之后）——
+    //   按 desc.jumpPads 摆 bridge_deck（断桥桥面）/ jump_step（跳台石台）实例，落点高度对齐 topY。
+    void SetupJumpPads(const WorldRuntime& world, const Terrain& terrain);
+    // 批次2：参道灯笼线（[guide] 折线驱动）——小号石灯笼 + 常亮发光罩（与唯一可交互大石灯区分），
+    //   距任一跳跃平台 12 m 内自动加密（间距变密 = 跳跃提示）；避让交互物/收集物/平台。
+    void SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain);
+
+    // 批次2：神导光柱——跟随流程目标点（x, z 贴地）+ 阶段变色（重写顶点色并上传网格 VB）；
+    //   hide=true 时缩放归零隐藏（未加载岛 / Epilogue）。位置/颜色与上次相同时不重复上传。
+    bool UpdateBeacon(float x, float z, const DirectX::XMFLOAT4& color, bool hide, Uploader& uploader,
+                      const Terrain& terrain);
+
     // P1 V-08 收尾：击碎岩石事件——SyncInteractables 检测到 Break 转 Done 时记下岩体中心，
     // Renderer 每帧取走并在原位置播碎石粒子（岩石实例本身仍按原逻辑 scale=0 隐藏，互不影响）
     struct BreakBurst {
@@ -184,7 +196,14 @@ private:
     void CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
                       D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out);
     bool AppendInteractableMeshes();   // P1 V-08：程序化 rock_block / stone_block / lantern_glow 网格
+    bool AppendJumpMeshes();           // 批次2：程序化 jump_step / bridge_deck / beacon_beam 网格
     bool UploadInstances(uint32_t meshIndex, Uploader& uploader);   // 同步单个网格实例缓冲
+
+    // 批次2：神导光柱绑定（beacon_beam 网格 + 动态实例；AppendJumpMeshes 里创建，Load 末尾就位）
+    int m_beaconMesh = -1;
+    uint32_t m_beaconInst = 0;
+    DirectX::XMFLOAT4 m_beaconColor{};   // 上次写入的顶点色（相同则不重传）
+    bool m_beaconColorValid = false;
 
     // P1 V-08：交互物 → 道具实例绑定（body = 主体网格/实例；glow = 石灯发光块）
     struct InteractBinding {
