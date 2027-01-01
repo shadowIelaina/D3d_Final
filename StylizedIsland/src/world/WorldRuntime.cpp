@@ -132,6 +132,25 @@ bool WorldRuntime::BuildIslandCpu(Terrain* terrain) {
     m_collectEvents.clear();
     LogInfo("B-09 收集物已初始化：%zu 个", m_desc.collectibles.size());
 
+    // 批次2：跳跃平台——预计算顶面世界高度（QuerySurface 覆盖层用），并打印落点信息供摆位核对
+    for (JumpPadDesc& pad : m_desc.jumpPads) {
+        if (terrain == nullptr) {
+            pad.topY = pad.rise;   // 无地形（离线数据自检）：退化为相对高度
+            continue;
+        }
+        pad.topY = terrain->HeightAt(pad.pos.x, pad.pos.z) + pad.rise;
+        LogInfo("跳跃平台 %s [%s] @(%.1f, %.1f) 地形 %.2f + 抬升 %.2f = 顶面 %.2f（footprint %.1f×%.1f）",
+                pad.id.c_str(), pad.kind.c_str(), pad.pos.x, pad.pos.z,
+                pad.topY - pad.rise, pad.rise, pad.topY, pad.halfX * 2.0f, pad.halfZ * 2.0f);
+    }
+    if (!m_desc.jumpPads.empty()) {
+        LogInfo("批次2 跳跃平台：%zu 块（QuerySurface 覆盖层生效）", m_desc.jumpPads.size());
+    }
+    if (!m_desc.guide.path.empty()) {
+        LogInfo("批次2 参道灯笼线：%zu 顶点 / 常规 %.1f m / 跳跃段 %.1f m", m_desc.guide.path.size(),
+                m_desc.guide.spacing, m_desc.guide.jumpSpacing);
+    }
+
     LogInfo("BuildIslandCpu（CP0 首岛等价 no-op）：数据校验 %s%s", ok ? "通过" : "失败",
             terrain ? "；海图已烘焙" : "（未传入地形，跳过海图烘焙）");
     return ok;
@@ -427,6 +446,26 @@ SurfaceInfo WorldRuntime::QuerySurface(float x, float z) const {
     // 坡度阈值对 landing 放宽到 kMaxWalkSlopeDeg（人走下船的坡度容忍），与 walkable 一致
     const bool intertidal = (info.depth >= 0.0f) && (info.depth <= kBoatMinDepth + 0.5f);
     info.landing = intertidal && slopeOk;
+
+    // ── 批次2：跳跃平台覆盖层（断桥桥面 / 跳台石台）──
+    //   采样点落在 footprint（局部 2·halfX × 2·halfZ，yaw 旋转）内且顶面高于地形 → 站上台顶：
+    //   顶面平（视为可走），台缘到地面的台阶差 > kStepHeight 由角色控制器挡住 → 必须跳上去。
+    //   kind 按契约既有枚举：deck → Bridge、step → Stair（GameContract 冻结不改）。
+    for (const JumpPadDesc& pad : m_desc.jumpPads) {
+        const float dx = x - pad.pos.x;
+        const float dz = z - pad.pos.z;
+        if (dx * dx + dz * dz > (pad.halfX * pad.halfX + pad.halfZ * pad.halfZ) * 1.01f) continue;   // 粗筛
+        const float c = std::cos(pad.yaw), s = std::sin(pad.yaw);
+        const float lx = dx * c - dz * s;   // 局部 +x（right = (cos yaw, -sin yaw) 点积）
+        const float lz = dx * s + dz * c;   // 局部 +z（forward = (sin yaw, cos yaw) 点积）
+        if (std::fabs(lx) <= pad.halfX && std::fabs(lz) <= pad.halfZ && pad.topY > info.height) {
+            info.height = pad.topY;
+            info.depth = kSeaLevel - pad.topY;
+            info.kind = (pad.kind == "deck") ? SurfaceKind::Bridge : SurfaceKind::Stair;
+            info.walkable = true;
+            info.landing = false;
+        }
+    }
 
     (void)slopeDeg;   // 调试期保留，后续可加进 SurfaceInfo 日志
 

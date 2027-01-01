@@ -39,6 +39,28 @@ struct CollectibleDesc {
 inline constexpr uint8_t kLandmarkKindUnknown = 8;
 uint8_t LandmarkKindToPinKind(const std::string& kind);
 
+// 批次2：跳跃平台（断桥桥面 / 跳台石台）——WorldRuntime::QuerySurface 的覆盖层，
+//   顶面 = pos 处地形高度 + rise；脚点落在 footprint 内即可站立（顶面平，坡度视为可走）。
+//   kind 只决定视觉网格："deck" → bridge_deck（断桥桥面）、其余 → jump_step（跳台石台）。
+struct JumpPadDesc {
+    std::string id;            // 形如 "1_jump_01"，日志用
+    std::string kind = "step"; // "deck" / "step"
+    IslandPoint pos;           // 平台中心（世界米）
+    float rise = 0.9f;         // 顶面高出 pos 处地形的高度（米）
+    float halfX = 1.2f;        // 半长（局部 +x，米；俯视 footprint = 2·halfX × 2·halfZ）
+    float halfZ = 1.2f;        // 半宽（局部 +z，米）
+    float yaw = 0.0f;          // 局部朝向（弧度；局部 +z = (sin yaw, cos yaw)）
+    float topY = 0.0f;         // 运行时由 BuildIslandCpu 预计算（terrain.HeightAt(pos) + rise）
+};
+
+// 批次2：参道灯笼线（[guide]）——沿折线每 spacing 米摆一对装饰石灯笼（小号 + 常亮发光罩，
+//   与唯一可交互的大石灯外观区分）；距任一跳跃平台 12 m 内自动加密为 jumpSpacing（间距变密 = 跳跃提示）。
+struct GuideDesc {
+    std::vector<IslandPoint> path;   // 参道折线顶点（世界米，≥2 个才生效）
+    float spacing = 13.0f;           // 常规灯笼对间距（米）
+    float jumpSpacing = 8.0f;        // 跳跃段加密间距（米）
+};
+
 struct IslandDesc {
     uint32_t id = 0;
     std::string name;
@@ -55,6 +77,8 @@ struct IslandDesc {
     std::vector<LandmarkDesc> landmarks;
     std::vector<InteractableDesc> interactables;   // B-06 交互物列表
     std::vector<CollectibleDesc> collectibles;     // B-09 收集物列表（每岛 8 个）
+    std::vector<JumpPadDesc> jumpPads;             // 批次2：跳跃平台（断桥桥面/跳台石台）
+    GuideDesc guide;                               // 批次2：参道灯笼线
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);
