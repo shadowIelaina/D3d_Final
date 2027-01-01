@@ -18,7 +18,9 @@
 #include "core/Timer.h"
 #include "core/Window.h"
 #include "gameplay/GameFlow.h"
+#include "gameplay/GameInput.h"
 #include "gameplay/HeroAnim.h"
+#include "gameplay/PlayerController.h"
 #include "render/Renderer.h"
 #include "scene/Props.h"
 #include "scene/Terrain.h"
@@ -328,6 +330,169 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::LogInfo("--flow-sim 结束（岛 %u），code=%d", islandId, code);
         si::LogShutdown();
         return code;
+    }
+
+    // 批次2 修复③：--audit-falls —— 主线路踩空隐患全面排查（无窗口、无 GPU）。
+    //   A. 动态行走：真实 PlayerController 沿 guide.path 折线持续按前进，记录每次「非跳跃的
+    //      onGround→airborne」踩空事件，落点分类（跳台边软惩罚 / 落水 / 地形异常）；卡住 2 s
+    //      无进展则向目标前跳 1.2 m（计 teleport）继续走。
+    //   B. 静态落水：主线 ±6 m 带宽 0.5 m 网格，找「可走地面 → ≤2 m 落差 → 水深 > 0.65 m」
+    //      的 waterEntry 隐患点（走进去 0.35 s 后被 FallGuard 送回存档点）。
+    if (std::wcsstr(GetCommandLineW(), L"--audit-falls") != nullptr) {
+        const uint32_t islandId = ParseIslandArg();
+        si::WorldRuntime world;
+        const bool loadedIni = world.LoadIsland(islandId);
+        const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
+        si::Terrain terrain;
+        terrain.Generate(seed);
+        const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
+        if (!ok) {
+            si::LogError("--audit-falls 失败：岛 %u 加载/建岛失败", islandId);
+            si::LogShutdown();
+            return 1;
+        }
+        const si::IslandDesc& d = world.Desc();
+        std::vector<std::pair<float, float>> route;
+        for (const si::IslandPoint& p : d.guide.path) route.emplace_back(p.x, p.z);
+        if (route.size() < 2) {
+            si::LogError("--audit-falls：guide.path 少于 2 个顶点，无从审计");
+            si::LogShutdown();
+            return 1;
+        }
+
+        auto distToPadEdge = [&](float x, float z) {
+            float best = 1e9f;
+            for (const si::JumpPadDesc& p : d.jumpPads) {
+                const float dx = x - p.pos.x, dz = z - p.pos.z;
+                const float c = std::cos(p.yaw), s = std::sin(p.yaw);
+                const float lx = dx * c - dz * s, lz = dx * s + dz * c;
+                const float ex = std::max(std::fabs(lx) - p.halfX, 0.0f);
+                const float ez = std::max(std::fabs(lz) - p.halfZ, 0.0f);
+                best = std::min(best, std::sqrt(ex * ex + ez * ez));
+            }
+            return best;
+        };
+
+        si::PlayerController pc;
+        pc.Init(terrain);
+        pc.SetWorld(&world);
+        si::GameActions act{};
+        const float dt = 1.0f / 60.0f;
+        int fallEvents = 0, teleports = 0, terrainAnomalies = 0;
+
+        si::LogInfo("--audit-falls A：动态行走（真实 PlayerController，%zu 段）", route.size() - 1);
+        for (size_t i = 0; i + 1 < route.size(); ++i) {
+            pc.TeleportTo(route[i].first, route[i].second, terrain);
+            const float tx = route[i + 1].first, tz = route[i + 1].second;
+            int frames = 0;
+            bool airborne = false;
+            float ax = 0.0f, az = 0.0f, ay = 0.0f;
+            float lastDist = 1e9f;
+            int stuckFrames = 0;
+            while (frames < 5400) {
+                ++frames;
+                float dx = tx - pc.Pose().x, dz = tz - pc.Pose().z;
+                const float dist = std::sqrt(dx * dx + dz * dz);
+                if (dist < 1.2f) break;
+                if (dist > 1e-3f) {
+                    dx /= dist;
+                    dz /= dist;
+                    pc.SetViewYaw(std::atan2(dx, dz));
+                }
+                act.moveX = 0.0f;
+                act.moveZ = 1.0f;
+                act.sprint = false;
+                act.jumpPressed = false;
+                pc.Update(dt, act, terrain);
+                const si::PlayerPose& pp = pc.Pose();
+                if (!pp.onGround && !airborne) {
+                    airborne = true;
+                    ax = pp.x;
+                    az = pp.z;
+                    ay = pp.y;
+                    ++fallEvents;
+                    const float padDist = distToPadEdge(ax, az);
+                    si::LogInfo("  [踩空#%d] 起点 (%.2f, %.2f) y=%.2f（段 %zu，距跳台边 %.2f m）", fallEvents, ax, az,
+                                ay, i, padDist);
+                }
+                if (pp.onGround && airborne) {
+                    airborne = false;
+                    const si::SurfaceInfo s = world.QuerySurface(pp.x, pp.z);
+                    const bool onPad = (s.kind == si::SurfaceKind::Stair || s.kind == si::SurfaceKind::Bridge);
+                    const char* cls = onPad ? "跳台边软惩罚（预期）"
+                                            : (s.depth > 0.65f ? "落水（FallGuard 会重生）" : "地形踩空（异常！）");
+                    if (!onPad && s.depth <= 0.65f) ++terrainAnomalies;
+                    si::LogInfo("    [落点] (%.2f, %.2f) y=%.2f kind=%d depth=%.2f 落差=%.2f → %s", pp.x, pp.z, pp.y,
+                                static_cast<int>(s.kind), s.depth, ay - pp.y, cls);
+                }
+                // 卡住检测：2 s 无进展 → 向目标前跳 1.2 m（跳台侧壁/陡坡会挡路，前跳绕过）
+                if (dist < lastDist - 0.01f) {
+                    lastDist = dist;
+                    stuckFrames = 0;
+                } else if (++stuckFrames > 120) {
+                    const float nx = pc.Pose().x + dx * 1.2f;
+                    const float nz = pc.Pose().z + dz * 1.2f;
+                    pc.TeleportTo(nx, nz, terrain);
+                    ++teleports;
+                    lastDist = 1e9f;
+                    stuckFrames = 0;
+                }
+            }
+            if (airborne) {
+                const si::SurfaceInfo s = world.QuerySurface(pc.Pose().x, pc.Pose().z);
+                si::LogInfo("    [悬空未落地] (%.2f, %.2f) y=%.2f depth=%.2f（段 %zu 结束时仍悬空）", pc.Pose().x,
+                            pc.Pose().z, pc.Pose().y, s.depth, i);
+            }
+        }
+        si::LogInfo("--audit-falls A 完成：%d 次踩空（其中地形异常 %d），前跳 %d 次", fallEvents, terrainAnomalies,
+                    teleports);
+
+        // B. 静态落水扫描
+        si::LogInfo("--audit-falls B：静态落水扫描（主线 ±6 m，0.5 m 网格）");
+        int waterHazards = 0;
+        std::vector<std::pair<float, float>> reported;
+        auto farFromReported = [&](float x, float z) {
+            for (const auto& r : reported) {
+                const float ddx = x - r.first, ddz = z - r.second;
+                if (ddx * ddx + ddz * ddz < 4.0f) return false;
+            }
+            return true;
+        };
+        for (size_t i = 0; i + 1 < route.size(); ++i) {
+            const float ax = route[i].first, az = route[i].second;
+            const float bx = route[i + 1].first, bz = route[i + 1].second;
+            const float dx = bx - ax, dz = bz - az;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len < 1e-3f) continue;
+            const float ux = dx / len, uz = dz / len;
+            const float px = -uz, pz = ux;   // 垂直方向
+            for (float t = 0.0f; t < len; t += 0.5f) {
+                for (float off = -6.0f; off <= 6.01f; off += 0.5f) {
+                    const float x = ax + ux * t + px * off;
+                    const float z = az + uz * t + pz * off;
+                    const si::SurfaceInfo s = world.QuerySurface(x, z);
+                    if (!s.walkable || s.depth > 0.0f) continue;
+                    for (int k = 0; k < 8; ++k) {
+                        const float ang = 3.14159265f * 0.25f * static_cast<float>(k);
+                        const float qx = x + std::sin(ang) * 0.6f;
+                        const float qz = z + std::cos(ang) * 0.6f;
+                        const si::SurfaceInfo s2 = world.QuerySurface(qx, qz);
+                        const float drop = s.height - s2.height;
+                        if (s2.depth > 0.65f && drop > 0.0f && drop <= 2.0f && farFromReported(x, z)) {
+                            ++waterHazards;
+                            reported.emplace_back(x, z);
+                            si::LogInfo("  [落水隐患#%d] (%.2f, %.2f) h=%.2f → 0.6 m 外 depth=%.2f（落差 %.2f）",
+                                        waterHazards, x, z, s.height, s2.depth, drop);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        si::LogInfo("--audit-falls B 完成：%d 个落水隐患点", waterHazards);
+        si::LogInfo("--audit-falls 结束（岛 %u）", islandId);
+        si::LogShutdown();
+        return 0;
     }
 
     // 批次2：--probe="x1,z1;x2,z2;..." —— 沿折线每 1 m 采样 QuerySurface（高度/坡度/水深/可走），
