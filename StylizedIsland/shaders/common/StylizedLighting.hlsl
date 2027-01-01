@@ -348,7 +348,7 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     // 批次13：受光面过亮 → 直射系数 1.0 → 0.82（亮部收回一档多，暗部不动，仍保留清晰明暗对比）
     // 批次22：按参考截图实测亮度校准（参考草地 p50≈70 / p90≈100，此前实测 p50=175 过亮 2.5 倍）
     //   直射系数 0.74 → 0.30、环境补光 1.55 → 0.62：整体压回参考图的中调饱和绿
-    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.18f;
+    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.50f;
 
     // 阴影部 → 闭塞暗部：同一个 shadow 连续过渡，软边与级联混合带上不会留新硬边
     const float shadowMix = 1.0f - shadow;
@@ -363,7 +363,7 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     float3 ambientLit = albedo * ambTint * gFrame.sunColor.a;
     ambientLit = lerp(ambientLit, albedo * ambTint * 0.80f, 0.35f);
     float3 ambientTier = albedo * shadeTone * gFrame.sunColor.a;
-    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.05f, 0.35f) * SI_SHADOW_AMBIENT;
+    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.15f, 0.35f) * SI_SHADOW_AMBIENT;
     const float3 ambient = lerp(ambientLit, ambientTier, shadowMix);
 
     // 风格化高光块：用 smoothstep 切出干净的亮斑（粗糙材质几乎不反光，避免噪点闪碎）
