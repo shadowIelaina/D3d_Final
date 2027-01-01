@@ -413,6 +413,21 @@ bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
     return false;
 }
 
+bool WorldRuntime::CollidesJumpPad(float x, float z, float feetY, float radius) const {
+    // 台顶不高于「脚点 + 5 cm」时不挡：站台上 / 走齐平衔接面（如桥 B 北侧与坡面齐平）都放行。
+    // 低于台顶时整个扩边 footprint 是墙——角色只会落在台旁地面，不会钻到台底。
+    for (const JumpPadDesc& pad : m_desc.jumpPads) {
+        if (pad.topY <= feetY + 0.05f) continue;
+        const float dx = x - pad.pos.x;
+        const float dz = z - pad.pos.z;
+        const float c = std::cos(pad.yaw), s = std::sin(pad.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        if (std::fabs(lx) <= pad.halfX + radius && std::fabs(lz) <= pad.halfZ + radius) return true;
+    }
+    return false;
+}
+
 SurfaceInfo WorldRuntime::QuerySurface(float x, float z) const {
     SurfaceInfo info = {};
     info.kind = SurfaceKind::Blocked;

@@ -92,7 +92,10 @@ void PlayerController::AirMove(float deltaSeconds, const GameActions& actions, c
         const float step = targetSpeed * deltaSeconds;
         const float nextX = m_pose.x + dirX * step;
         const float nextZ = m_pose.z + dirZ * step;
-        if (!(m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius))) {
+        // 批次2 修复：空中同样不可穿入跳台侧壁（脚点低于台顶时）——跳跃失败只会落在台旁，
+        //   不会漂进台底卡进桥面网格；脚点高过台顶 −5 cm 后才放行（衔接落地穿越判定）
+        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, kPlayerRadius);
+        if (!(hitPadSide || (m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius)))) {
             m_pose.x = nextX;
             m_pose.z = nextZ;
             m_pose.speed = targetSpeed;
@@ -191,6 +194,8 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         const bool wadeOk = depth <= kPlayerWadeDepth;
         // P1 V-08：交互物 XZ 碰撞（未碎岩石 / 石灯 / 石块）；撞到则停在原地
         const bool hitObstacle = m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius);
+        // 批次2 修复：跳台侧壁——脚点低于台顶时不可穿入扩边 footprint（地面行走同口径）
+        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, kPlayerRadius);
         // 批次2：当前是否站在跳跃平台上（Stair/Bridge）——允许「迈出台缘」开始下落（跳台手感）；
         //   纯地形维持原规则（陡坡/崖边挡住），避免岸线坡口行为变化。
         bool onPlatform = false;
@@ -203,8 +208,8 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         //   FallGuard 判定（水深 0.65 m 起）并在短表现后送回存档点，岸边浪花不触发。
         const bool waterEntry = (depth > 0.0f) && (nextH < m_pose.y) && (m_pose.y - nextH <= 2.0f);
         // 批次2：台缘迈出——目标点比脚低超过台阶高度且无障碍 → 转空中（vy=0 自然下落）
-        const bool ledgeOff = !hitObstacle && onPlatform && (nextH < m_pose.y - kStepHeight);
-        if (!hitObstacle && ((slopeOk && stepOk && wadeOk) || waterEntry)) {
+        const bool ledgeOff = !hitObstacle && !hitPadSide && onPlatform && (nextH < m_pose.y - kStepHeight);
+        if (!hitObstacle && !hitPadSide && ((slopeOk && stepOk && wadeOk) || waterEntry)) {
             m_pose.x = nextX;
             m_pose.z = nextZ;
             m_pose.y = nextH;
@@ -235,8 +240,12 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         if (m_yaw < -kPi) m_yaw += 2.0f * kPi;
     } else {
         m_pose.speed = 0.0f;
-        // 无输入时贴地（防漂浮）
-        m_pose.y = GroundHeight(m_world, terrain, m_pose.x, m_pose.z);
+        // 无输入时贴地（防漂浮）；批次2 保险：脚下表面比脚高出台阶以上（覆盖层/桥面在头顶）时不吸附，
+        //   避免把台底的角色瞬移上台顶
+        const float gh = GroundHeight(m_world, terrain, m_pose.x, m_pose.z);
+        if (gh - m_pose.y <= kStepHeight) {
+            m_pose.y = gh;
+        }
         m_pose.onGround = m_pose.y >= kSeaLevel;
         m_pose.inWater = (kSeaLevel - m_pose.y) > 0.0f;
     }

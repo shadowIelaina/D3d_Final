@@ -64,6 +64,10 @@ public:
     // P1 V-08：玩家 XZ 碰撞（未碎岩石圆 / 石灯小圆 / 石块圆），true = 该点不可站立
     bool CollidesInteractable(float x, float z, float radius) const;
 
+    // 批次2 修复：跳台侧壁碰撞——脚点低于台顶时，扩边（+radius）footprint 视为不可穿入的墙，
+    //   防止跳跃失败从台侧下方漂进台底、卡进桥面网格；站在台顶（feetY ≥ topY）不受影响。
+    bool CollidesJumpPad(float x, float z, float feetY, float radius) const;
+
     // P2 V-19：关卡重开——交互物回初始状态、收集清零、海图迷雾/地标发现回初始（地形与海图底图不重建）
     void ResetLevel();
 
