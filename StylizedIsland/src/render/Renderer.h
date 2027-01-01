@@ -102,6 +102,10 @@ public:
     //   void ActivateIsland(uint32_t id);  // A-08 多岛切换
     const GameLaunchConfig& LaunchConfig() const { return m_launch; }
 
+    // 批次2 复测：--auto-walk 实机自动行走用的只读访问（不参与渲染 / 玩法逻辑）
+    const GameSession& Session() const { return m_gameSession; }
+    const WorldRuntime& WorldRef() const { return m_world; }
+
     void ToggleHud() { m_hudVisible = !m_hudVisible; }
     bool HudVisible() const { return m_hudVisible; }
     void ToggleVsync() { m_vsync = !m_vsync; }

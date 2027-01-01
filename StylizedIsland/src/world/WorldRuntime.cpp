@@ -413,17 +413,21 @@ bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
     return false;
 }
 
-bool WorldRuntime::CollidesJumpPad(float x, float z, float feetY, float radius) const {
-    // 台顶不高于「脚点 + 5 cm」时不挡：站台上 / 走齐平衔接面（如桥 B 北侧与坡面齐平）都放行。
-    // 低于台顶时整个扩边 footprint 是墙——角色只会落在台旁地面，不会钻到台底。
+bool WorldRuntime::CollidesJumpPad(float x, float z, float feetY, float stepAllow) const {
+    // 台顶不高于「脚点 + stepAllow」时不挡：
+    //   · 地面行走传 kStepHeight（0.45）：台阶差 ≤0.45 m 的平台可直接走上去（如桥 B 北侧与坡面差 0.40 m），
+    //     更高才当墙（桥 A 抬升 0.50 m 必须跳上去）
+    //   · 空中传 0.05：低于台顶 5 cm 以上时 footprint 是墙——从台侧下方漂不进台底
+    // 按点判定、不扩玩家半径：扩 0.35 m 会在台缘外留一圈 0.35 m 宽的「侧壁带」，从台缘走下后
+    //   每帧步长 0.07 m 走不出这圈带 → 原地卡死直到跳跃（--auto-walk 实机复测发现，已去掉扩边）。
     for (const JumpPadDesc& pad : m_desc.jumpPads) {
-        if (pad.topY <= feetY + 0.05f) continue;
+        if (pad.topY <= feetY + stepAllow) continue;
         const float dx = x - pad.pos.x;
         const float dz = z - pad.pos.z;
         const float c = std::cos(pad.yaw), s = std::sin(pad.yaw);
         const float lx = dx * c - dz * s;
         const float lz = dx * s + dz * c;
-        if (std::fabs(lx) <= pad.halfX + radius && std::fabs(lz) <= pad.halfZ + radius) return true;
+        if (std::fabs(lx) <= pad.halfX && std::fabs(lz) <= pad.halfZ) return true;
     }
     return false;
 }

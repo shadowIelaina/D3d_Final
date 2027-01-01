@@ -254,6 +254,564 @@ bool RunAnimSim() {
     return ok;
 }
 
+// ─────────────────────────────────────────────────────────────
+// 批次2 复测：--auto-walk —— 在真实游戏进程里自动走一遍主线（向 Input 注入合成键鼠，经
+//   Input → GameSession → PlayerController / FallGuard → Renderer 全链），核对「主线是否还有踩空」。
+//   路线（island_01.ini）：出生 → 石灯[E] → 岩石隘口[E] → 断桥跳（上台 A → 跨缺口 → 台 B）→
+//   石块[E×4 入槽] → 山顶鸟居（触发 Cleared）。行走用 1 m 网格 BFS 寻路 + 拉直（QuerySurface 口径：
+//   可走 / 不涉水 / 0.25 m 步进台阶 ≤ 0.45 m / 不撞交互物与跳台侧壁）；断桥两跳为固定参数脚本。
+//   判定：非跳跃离地 = 踩空候选；FallGuard 重生；卡住超限 = 失败。全部写进 island.log。
+// ─────────────────────────────────────────────────────────────
+class AutoWalk {
+public:
+    // 在 PumpMessages 之后、renderer.Frame 之前调用（合成的键鼠进本帧的 Input）
+    void Tick(si::Input& input, si::Renderer& renderer, float dt) {
+        if (m_phase == Phase::Done || m_phase == Phase::Failed) {
+            if (!m_released) {   // 收尾：松开所有合成按键（玩家可立即接管）
+                input.OnKeyUp('W');
+                input.OnKeyUp(VK_SHIFT);
+                input.OnKeyUp('E');
+                input.OnKeyUp(VK_SPACE);
+                m_released = true;
+            }
+            return;
+        }
+
+        m_dt = dt;
+        m_elapsed += dt;
+        m_timer += dt;
+        m_eCooldown -= dt;
+        m_jumpGuard -= dt;
+        m_logTimer -= dt;
+
+        // 单帧边沿：上一帧按下的 E / Space 本帧抬起；移动键先松开（SteerDirection 按需重按）
+        if (m_eDown) { input.OnKeyUp('E'); m_eDown = false; }
+        if (m_spaceDown) { input.OnKeyUp(VK_SPACE); m_spaceDown = false; }
+        input.OnKeyUp('W');
+        input.OnKeyUp(VK_SHIFT);
+
+        const si::GameSession& gs = renderer.Session();
+        const si::PlayerPose& pp = gs.Player().Pose();
+        const si::WorldRuntime& world = renderer.WorldRef();
+        const si::FlowStage stage = gs.Flow().Stage();
+
+        // FallGuard 落水 / 越界重生（真游戏逻辑触发）
+        if (gs.RespawnActive() && !m_respawnSeen) {
+            m_respawnSeen = true;
+            ++m_respawns;
+            si::LogInfo("[AUTO-WALK] FallGuard 触发（落水/越界重生）@(%.2f, %.2f) 阶段=%s", pp.x, pp.z,
+                        si::FlowStageName(stage));
+        } else if (!gs.RespawnActive()) {
+            m_respawnSeen = false;
+        }
+
+        // 非跳跃离地 = 踩空候选（我们按 Space 的 0.45 s 窗口内不算）
+        if (m_prevOnGround && !pp.onGround && m_jumpGuard <= 0.0f) {
+            ++m_falls;
+            si::LogInfo("[AUTO-WALK] 非跳跃离地（踩空候选）@(%.2f, %.2f, %.2f) 阶段=%s", pp.x, pp.y, pp.z,
+                        si::FlowStageName(stage));
+        }
+        m_prevOnGround = pp.onGround;
+
+        if (m_logTimer <= 0.0f) {
+            m_logTimer = 3.0f;
+            si::LogInfo("[AUTO-WALK] t=%.1f s phase=%s pos=(%.1f, %.1f, %.1f) stage=%s", m_elapsed, PhaseName(m_phase),
+                        pp.x, pp.y, pp.z, si::FlowStageName(stage));
+        }
+        if (m_elapsed > 300.0f) { Fail("总超时 300 s"); return; }
+
+        switch (m_phase) {
+        case Phase::WaitIntro:
+            if (!gs.IntroActive()) {
+                si::LogInfo("[AUTO-WALK] 开场结束 → 主线行走开始（目标：石灯）");
+                StartMoveToInteract(renderer, si::InteractKind::Light);
+            }
+            break;
+
+        case Phase::MoveToInteract:
+            if (FollowPath(input, renderer)) SetPhase(Phase::DoInteract);
+            break;
+
+        case Phase::DoInteract: {
+            const bool done = (m_targetKind == si::InteractKind::Light && stage != si::FlowStage::ToLantern) ||
+                              (m_targetKind == si::InteractKind::Break && stage != si::FlowStage::ToRock) ||
+                              (m_targetKind == si::InteractKind::Push && stage != si::FlowStage::ToBlock);
+            if (done) {
+                si::LogInfo("[AUTO-WALK] 交互完成：%s @(%.1f, %.1f) stage=%s", si::InteractKindToPrompt(m_targetKind),
+                            pp.x, pp.z, si::FlowStageName(stage));
+                if (m_targetKind == si::InteractKind::Light) {
+                    StartMoveToInteract(renderer, si::InteractKind::Break);
+                } else if (m_targetKind == si::InteractKind::Break) {
+                    StartBridge(renderer);
+                } else {
+                    StartMoveToSummit(renderer);
+                }
+                break;
+            }
+            TryPressInteract(input, gs);
+            if (m_timer > 12.0f) Fail("交互超时（提示未出现 / 未触发）");
+            break;
+        }
+
+        case Phase::MoveToBridge:
+            if (FollowPath(input, renderer)) {
+                si::LogInfo("[AUTO-WALK] 到达断桥集结位 @(%.2f, %.2f) → 面向北起跳上桥 A", pp.x, pp.z);
+                SetPhase(Phase::BridgeStage);
+            }
+            break;
+
+        case Phase::BridgeStage:
+            // 步行（4.2 m/s）朝正北走，z ≤ 94.5 起跳（预测落点 z≈92.4 在 A 台面内）
+            SteerDirection(input, renderer, 0.0f, -1.0f, false);
+            if (pp.onGround && pp.z <= 94.5f) {
+                PressJump(input);
+                si::LogInfo("[AUTO-WALK] 断桥：起跳上台 A @(%.2f, %.2f, %.2f)", pp.x, pp.y, pp.z);
+                SetPhase(Phase::BridgeAirA);
+            }
+            if (m_timer > 10.0f) Fail("走向桥 A 起跳点超时");
+            break;
+
+        case Phase::BridgeAirA:
+            SteerDirection(input, renderer, 0.0f, -1.0f, false);
+            if (pp.onGround) {
+                const si::SurfaceInfo s = world.QuerySurface(pp.x, pp.z);
+                if (s.kind == si::SurfaceKind::Bridge && std::fabs(s.height - m_padATop) < 0.4f) {
+                    si::LogInfo("[AUTO-WALK] 断桥：落在桥 A 台顶 @(%.2f, %.2f, %.2f)", pp.x, pp.y, pp.z);
+                    SetPhase(Phase::BridgeOnA);
+                } else {
+                    si::LogInfo("[AUTO-WALK] 断桥：上台 A 失手 @(%.2f, %.2f) kind=%d h=%.2f", pp.x, pp.z,
+                                static_cast<int>(s.kind), s.height);
+                    Fail("断桥：上台 A 跳跃失手");
+                }
+            }
+            if (m_timer > 5.0f) Fail("上台 A 跳跃后未落地");
+            break;
+
+        case Phase::BridgeOnA:
+            // 台面上冲刺（6.4 m/s），z ≤ 92.2 起跳跨 1.9 m 缺口（预测落点 z≈89.0 在 B 台面内）
+            SteerDirection(input, renderer, 0.0f, -1.0f, true);
+            if (pp.onGround && pp.z <= 92.2f) {
+                PressJump(input);
+                si::LogInfo("[AUTO-WALK] 断桥：冲刺起跳跨缺口 @(%.2f, %.2f, %.2f)", pp.x, pp.y, pp.z);
+                SetPhase(Phase::BridgeAirB);
+            }
+            if (m_timer > 8.0f) Fail("桥 A 台面助跑超时");
+            break;
+
+        case Phase::BridgeAirB:
+            SteerDirection(input, renderer, 0.0f, -1.0f, true);
+            if (pp.onGround) {
+                const si::SurfaceInfo s = world.QuerySurface(pp.x, pp.z);
+                if (s.kind == si::SurfaceKind::Bridge && std::fabs(s.height - m_padBTop) < 0.4f) {
+                    si::LogInfo("[AUTO-WALK] 断桥：落在桥 B 台顶 @(%.2f, %.2f, %.2f) → 继续主线", pp.x, pp.y, pp.z);
+                    StartMoveToInteract(renderer, si::InteractKind::Push);
+                } else {
+                    si::LogInfo("[AUTO-WALK] 断桥：跨缺口失手 @(%.2f, %.2f) kind=%d h=%.2f", pp.x, pp.z,
+                                static_cast<int>(s.kind), s.height);
+                    Fail("断桥：跨缺口跳跃失手");
+                }
+            }
+            if (m_timer > 5.0f) Fail("跨缺口跳跃后未落地");
+            break;
+
+        case Phase::MoveToSummit:
+            if (stage == si::FlowStage::Cleared) {
+                m_phase = Phase::Done;
+                si::LogInfo("── [AUTO-WALK] 主线走完：登顶成功（stage=CLEARED）用时 %.1f s；踩空候选 %d 次 / "
+                            "FallGuard 重生 %d 次 / 卡住 %d 次 ──",
+                            m_elapsed, m_falls, m_respawns, m_stuck);
+                break;
+            }
+            FollowPath(input, renderer);
+            if (m_timer > 120.0f) Fail("登顶行走超时");
+            break;
+
+        default:
+            break;
+        }
+    }
+
+private:
+    struct Pt { float x = 0.0f; float z = 0.0f; };
+
+    enum class Phase {
+        WaitIntro = 0, MoveToInteract, DoInteract, MoveToBridge, BridgeStage, BridgeAirA, BridgeOnA,
+        BridgeAirB, MoveToSummit, Done, Failed,
+    };
+
+    static const char* PhaseName(Phase p) {
+        switch (p) {
+        case Phase::WaitIntro: return "WaitIntro";
+        case Phase::MoveToInteract: return "MoveToInteract";
+        case Phase::DoInteract: return "DoInteract";
+        case Phase::MoveToBridge: return "MoveToBridge";
+        case Phase::BridgeStage: return "BridgeStage";
+        case Phase::BridgeAirA: return "BridgeAirA";
+        case Phase::BridgeOnA: return "BridgeOnA";
+        case Phase::BridgeAirB: return "BridgeAirB";
+        case Phase::MoveToSummit: return "MoveToSummit";
+        case Phase::Done: return "Done";
+        default: return "Failed";
+        }
+    }
+
+    void SetPhase(Phase p) {
+        m_phase = p;
+        m_timer = 0.0f;
+        m_checkTimer = 0.0f;
+        m_checkInit = false;
+        m_stuck = 0;
+    }
+
+    void Fail(const char* why) {
+        m_phase = Phase::Failed;
+        si::LogError("── [AUTO-WALK] 失败：%s（t=%.1f s，踩空候选 %d / 重生 %d）──", why, m_elapsed, m_falls, m_respawns);
+    }
+
+    // 可行走格：可走（坡度/水深）且不涉水、在陆地上、离交互物 / 跳台侧壁有 0.55 m 净空
+    static bool Passable(const si::WorldRuntime& w, float x, float z) {
+        const si::SurfaceInfo s = w.QuerySurface(x, z);
+        if (!s.walkable || s.depth > 0.0f || s.height < 0.2f) return false;
+        if (w.CollidesInteractable(x, z, 0.55f)) return false;
+        return true;
+    }
+
+    // 直线可走：0.25 m 步进，沿途可走不涉水、相邻采样高差 ≤ 台阶高度（挡住悬崖/台缘/跳台侧壁）、不撞交互物
+    static bool SegmentClear(const si::WorldRuntime& w, float ax, float az, float bx, float bz) {
+        const float dx = bx - ax, dz = bz - az;
+        const float len = std::sqrt(dx * dx + dz * dz);
+        const int steps = (len > 1e-3f) ? std::max(1, static_cast<int>(std::ceil(len / 0.25f))) : 1;
+        si::SurfaceInfo prev = w.QuerySurface(ax, az);
+        if (!prev.walkable || prev.depth > 0.0f || prev.height < 0.2f) return false;
+        for (int k = 1; k <= steps; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(steps);
+            const float x = ax + dx * t, z = az + dz * t;
+            const si::SurfaceInfo s = w.QuerySurface(x, z);
+            if (!s.walkable || s.depth > 0.0f || s.height < 0.2f) return false;
+            if (std::fabs(s.height - prev.height) > si::kStepHeight) return false;
+            if (w.CollidesInteractable(x, z, 0.40f)) return false;
+            // 跳台侧壁（地面口径：高差 > 台阶高度才算墙，脚点用它进入本采样点之前的高度）
+            if (w.CollidesJumpPad(x, z, prev.height, si::kStepHeight)) return false;
+            prev = s;
+        }
+        return true;
+    }
+
+    // 1 m 网格 BFS（8 邻接，不穿墙角；边做 SegmentClear 采样校验）+ 拉直 → m_path
+    bool BuildPath(const si::WorldRuntime& w, float sx, float sz, float gx, float gz) {
+        const si::IslandDesc& d = w.Desc();
+        constexpr float kCell = 1.0f;
+        const float half = d.worldSize * 0.5f;
+        const float ox = d.center.x - half;
+        const float oz = d.center.z - half;
+        const int nAll = std::max(16, static_cast<int>(d.worldSize / kCell));
+
+        constexpr float kMargin = 26.0f;
+        const int ix0 = std::clamp(static_cast<int>(std::floor((std::min(sx, gx) - kMargin - ox) / kCell)), 0, nAll - 1);
+        const int ix1 = std::clamp(static_cast<int>(std::floor((std::max(sx, gx) + kMargin - ox) / kCell)), 0, nAll - 1);
+        const int iz0 = std::clamp(static_cast<int>(std::floor((std::min(sz, gz) - kMargin - oz) / kCell)), 0, nAll - 1);
+        const int iz1 = std::clamp(static_cast<int>(std::floor((std::max(sz, gz) + kMargin - oz) / kCell)), 0, nAll - 1);
+        const int nx = ix1 - ix0 + 1;
+        const int nz = iz1 - iz0 + 1;
+        if (nx < 3 || nz < 3) return false;
+        auto cxAt = [&](int ix) { return ox + (static_cast<float>(ix) + 0.5f) * kCell; };
+        auto czAt = [&](int iz) { return oz + (static_cast<float>(iz) + 0.5f) * kCell; };
+
+        const size_t total = static_cast<size_t>(nx) * static_cast<size_t>(nz);
+        std::vector<uint8_t> walk(total, 0);
+        for (int iz = iz0; iz <= iz1; ++iz) {
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                walk[static_cast<size_t>(iz - iz0) * static_cast<size_t>(nx) + static_cast<size_t>(ix - ix0)] =
+                    Passable(w, cxAt(ix), czAt(iz)) ? uint8_t{1} : uint8_t{0};
+            }
+        }
+
+        auto nearestCell = [&](float x, float z, float maxR) -> int {
+            const int ax0 = static_cast<int>(std::floor((x - ox) / kCell));
+            const int az0 = static_cast<int>(std::floor((z - oz) / kCell));
+            const int rc = static_cast<int>(std::ceil(maxR / kCell));
+            int best = -1;
+            float bestD = maxR + 1e-3f;
+            for (int dz = -rc; dz <= rc; ++dz) {
+                for (int dx = -rc; dx <= rc; ++dx) {
+                    const int ix = ax0 + dx, iz = az0 + dz;
+                    if (ix < ix0 || ix > ix1 || iz < iz0 || iz > iz1) continue;
+                    const size_t idx = static_cast<size_t>(iz - iz0) * static_cast<size_t>(nx) + static_cast<size_t>(ix - ix0);
+                    if (walk[idx] == 0) continue;
+                    const float ddx = cxAt(ix) - x, ddz = czAt(iz) - z;
+                    const float dd = std::sqrt(ddx * ddx + ddz * ddz);
+                    if (dd <= maxR && dd < bestD) { bestD = dd; best = static_cast<int>(idx); }
+                }
+            }
+            return best;
+        };
+        const int sCell = nearestCell(sx, sz, 6.0f);
+        const int gCell = nearestCell(gx, gz, 3.0f);
+        if (sCell < 0 || gCell < 0) {
+            si::LogWarn("[AUTO-WALK] BFS 起点/终点附近没有可走格（%d / %d）", sCell, gCell);
+            return false;
+        }
+
+        std::vector<int> parent(total, -1);
+        std::vector<int> queue;
+        queue.reserve(total);
+        queue.push_back(sCell);
+        parent[static_cast<size_t>(sCell)] = sCell;
+        static const int kDirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (size_t head = 0; head < queue.size() && parent[static_cast<size_t>(gCell)] < 0; ++head) {
+            const int cur = queue[head];
+            const int cx = cur % nx;
+            const int cz = cur / nx;
+            const float x0 = cxAt(ix0 + cx);
+            const float z0 = czAt(iz0 + cz);
+            for (const auto& dir : kDirs) {
+                const int ax = cx + dir[0];
+                const int az = cz + dir[1];
+                if (ax < 0 || az < 0 || ax >= nx || az >= nz) continue;
+                const int ai = az * nx + ax;
+                if (walk[static_cast<size_t>(ai)] == 0 || parent[static_cast<size_t>(ai)] >= 0) continue;
+                if (dir[0] != 0 && dir[1] != 0 &&
+                    (walk[static_cast<size_t>(cz) * static_cast<size_t>(nx) + static_cast<size_t>(ax)] == 0 ||
+                     walk[static_cast<size_t>(az) * static_cast<size_t>(nx) + static_cast<size_t>(cx)] == 0)) {
+                    continue;   // 斜向不穿墙角
+                }
+                if (!SegmentClear(w, x0, z0, cxAt(ix0 + ax), czAt(iz0 + az))) continue;
+                parent[static_cast<size_t>(ai)] = cur;
+                queue.push_back(ai);
+            }
+        }
+        if (parent[static_cast<size_t>(gCell)] < 0) {
+            // 诊断：可达域里离终点最近的格（判断是被哪段断开的）
+            float bestD = 1e9f;
+            float bx = gx, bz = gz;
+            for (int c : queue) {
+                const float cxw = cxAt(ix0 + (c % nx));
+                const float czw = czAt(iz0 + (c / nx));
+                const float ddx = cxw - gx, ddz = czw - gz;
+                const float dd = ddx * ddx + ddz * ddz;
+                if (dd < bestD) { bestD = dd; bx = cxw; bz = czw; }
+            }
+            si::LogWarn("[AUTO-WALK] BFS 无路径：(%.1f, %.1f) → (%.1f, %.1f)；可达 %zu 格，最近可达格 (%.1f, %.1f) 距终点 %.1f m",
+                        sx, sz, gx, gz, queue.size(), bx, bz, std::sqrt(bestD));
+            return false;
+        }
+
+        std::vector<Pt> raw;
+        for (int c = gCell;; c = parent[static_cast<size_t>(c)]) {
+            raw.push_back(Pt{cxAt(ix0 + (c % nx)), czAt(iz0 + (c / nx))});
+            if (c == sCell) break;
+        }
+        std::reverse(raw.begin(), raw.end());
+
+        // 拉直：以「玩家真实位置」为起点做可见性跳跃（不能从 BFS 起始格心起算——格心可能离玩家
+        //   好几米，直接连到远处节点会从障碍物（如推块槽位里的石块）中间穿过去 → 角色顶住走不动）
+        std::vector<Pt> nodes;
+        nodes.reserve(raw.size() + 1);
+        nodes.push_back(Pt{sx, sz});
+        nodes.insert(nodes.end(), raw.begin(), raw.end());
+        std::vector<Pt> pulled;
+        size_t curIdx = 0;
+        while (curIdx + 1 < nodes.size()) {
+            size_t farIdx = curIdx + 1;   // 注意：far 是 Windows 头里的宏（winnt.h），不能作变量名
+            for (size_t j = nodes.size() - 1; j > curIdx + 1; --j) {
+                if (SegmentClear(w, nodes[curIdx].x, nodes[curIdx].z, nodes[j].x, nodes[j].z)) { farIdx = j; break; }
+            }
+            pulled.push_back(nodes[farIdx]);
+            curIdx = farIdx;
+        }
+        if (pulled.empty()) pulled = raw;
+        m_path = std::move(pulled);
+        return true;
+    }
+
+    bool BeginMoveTo(const si::Renderer& renderer, float gx, float gz, const char* what) {
+        const si::PlayerPose& pp = renderer.Session().Player().Pose();
+        if (!BuildPath(renderer.WorldRef(), pp.x, pp.z, gx, gz)) {
+            si::LogError("[AUTO-WALK] BFS 寻路失败：%s (%.1f, %.1f) ← (%.1f, %.1f)", what, gx, gz, pp.x, pp.z);
+            Fail("BFS 寻路失败");
+            return false;
+        }
+        m_pathIdx = 0;
+        m_goalX = gx;
+        m_goalZ = gz;
+        m_goalName = what;
+        si::LogInfo("[AUTO-WALK] 目标=%s (%.1f, %.1f)：路径 %zu 节点，末点 (%.1f, %.1f)", what, gx, gz, m_path.size(),
+                    m_path.back().x, m_path.back().z);
+        return true;
+    }
+
+    void StartMoveToInteract(const si::Renderer& renderer, si::InteractKind kind) {
+        const si::WorldRuntime& world = renderer.WorldRef();
+        const si::PlayerPose& pp = renderer.Session().Player().Pose();
+        const si::IslandDesc& d = world.Desc();
+        const si::InteractableDesc* item = nullptr;
+        for (const si::InteractableDesc& it : d.interactables) {
+            if (it.kind == kind) { item = &it; break; }
+        }
+        if (item == nullptr) { Fail("岛数据缺交互物"); return; }
+
+        // 站位：交互半径内 1.9 m、面向交互物；推块站在「起点 → 槽位」延长线后方（推得动且被跟随）
+        float dirX = 0.0f, dirZ = 0.0f;   // 交互物 → 站位
+        if (kind == si::InteractKind::Push && item->hasTarget) {
+            const float tx = item->targetX - item->x, tz = item->targetZ - item->z;
+            const float len = std::sqrt(tx * tx + tz * tz);
+            if (len > 1e-3f) { dirX = -tx / len; dirZ = -tz / len; }
+        }
+        if (dirX == 0.0f && dirZ == 0.0f) {
+            const float dx = pp.x - item->x, dz = pp.z - item->z;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len > 1e-3f) { dirX = dx / len; dirZ = dz / len; }
+        }
+        const float gx = item->x + dirX * 1.9f;
+        const float gz = item->z + dirZ * 1.9f;
+        m_targetKind = kind;
+        if (!BeginMoveTo(renderer, gx, gz, si::InteractKindToPrompt(kind))) return;
+        SetPhase(Phase::MoveToInteract);
+    }
+
+    void StartBridge(const si::Renderer& renderer) {
+        const si::IslandDesc& d = renderer.WorldRef().Desc();
+        const si::JumpPadDesc* a = nullptr;
+        const si::JumpPadDesc* b = nullptr;
+        for (const si::JumpPadDesc& p : d.jumpPads) {
+            if (p.kind != "deck") continue;
+            if (a == nullptr || p.pos.z > a->pos.z) { b = a; a = &p; }
+            else if (b == nullptr || p.pos.z > b->pos.z) { b = &p; }
+        }
+        if (a == nullptr || b == nullptr) { Fail("岛数据缺断桥平台（kind=deck）"); return; }
+        m_padATop = a->topY;
+        m_padBTop = b->topY;
+        const float gx = a->pos.x;
+        const float gz = a->pos.z + a->halfZ + 2.0f;
+        if (!BeginMoveTo(renderer, gx, gz, "断桥集结位")) return;
+        SetPhase(Phase::MoveToBridge);
+    }
+
+    void StartMoveToSummit(const si::Renderer& renderer) {
+        const si::IslandDesc& d = renderer.WorldRef().Desc();
+        if (!BeginMoveTo(renderer, d.summit.x, d.summit.z, "山顶鸟居")) return;
+        SetPhase(Phase::MoveToSummit);
+    }
+
+    // 转向目标方向并按住 W；返回是否到达（调用方用 FollowPath 的到达判定）
+    void SteerDirection(si::Input& input, const si::Renderer& renderer, float dirX, float dirZ, bool sprint) {
+        const float len = std::sqrt(dirX * dirX + dirZ * dirZ);
+        if (len > 1e-4f) {
+            const float wantYaw = std::atan2(dirX / len, dirZ / len);
+            const float cur = renderer.Session().Nav().viewYaw;
+            float delta = wantYaw - cur;
+            while (delta > 3.14159265f) delta -= 6.28318530f;
+            while (delta < -3.14159265f) delta += 6.28318530f;
+            // 相机鼠标灵敏度 0.0032 rad/px（Camera.cpp kFollowYawPerPixel）；单帧钳 ±190 px（< 相机 ±200）
+            input.OnMouseDelta(std::clamp(delta / 0.0032f, -190.0f, 190.0f), 0.0f);
+        }
+        input.OnKeyDown('W');
+        if (sprint) input.OnKeyDown(VK_SHIFT);
+    }
+
+    void PressJump(si::Input& input) {
+        input.OnKeyDown(VK_SPACE);
+        m_spaceDown = true;
+        m_jumpGuard = 0.45f;
+    }
+
+    void TryPressInteract(si::Input& input, const si::GameSession& gs) {
+        if (m_eCooldown > 0.0f) return;
+        const si::NavState& nav = gs.Nav();
+        if (!nav.hasPrompt || nav.promptKey == nullptr) return;
+        if (std::string(nav.promptKey) != si::InteractKindToPrompt(m_targetKind)) return;
+        input.OnKeyDown('E');
+        m_eDown = true;
+        m_eCooldown = 0.45f;
+    }
+
+    // 沿 m_path 行走：到节点 0.6 m 内算到达；每 0.6 s 位移不足 0.2 m 记一次受阻（原地跳试探，8 次判失败）
+    bool FollowPath(si::Input& input, si::Renderer& renderer) {
+        const si::PlayerPose& pp = renderer.Session().Player().Pose();
+        while (m_pathIdx < m_path.size()) {
+            const float dx = m_path[m_pathIdx].x - pp.x, dz = m_path[m_pathIdx].z - pp.z;
+            if (dx * dx + dz * dz > 0.36f) break;
+            // 只有「从当前位置能直线走到下一节点」才跳过本节点——否则会在拐点附近抄近路撞上障碍
+            //   （实机复测踩坑：推块槽位旁拐点被提前判到达 → 直接朝下一节点走 → 顶在石块上走不动）
+            if (m_pathIdx + 1 < m_path.size() &&
+                !SegmentClear(renderer.WorldRef(), pp.x, pp.z, m_path[m_pathIdx + 1].x, m_path[m_pathIdx + 1].z)) {
+                break;
+            }
+            ++m_pathIdx;
+        }
+        if (m_pathIdx >= m_path.size()) return true;
+
+        const float tx = m_path[m_pathIdx].x, tz = m_path[m_pathIdx].z;
+        SteerDirection(input, renderer, tx - pp.x, tz - pp.z, false);
+
+        m_checkTimer += m_dt;
+        if (m_checkTimer >= 0.6f) {
+            m_checkTimer = 0.0f;
+            if (!m_checkInit) {
+                m_checkInit = true;
+                m_checkX = pp.x;
+                m_checkZ = pp.z;
+            } else {
+                const float moved = std::sqrt((pp.x - m_checkX) * (pp.x - m_checkX) +
+                                              (pp.z - m_checkZ) * (pp.z - m_checkZ));
+                m_checkX = pp.x;
+                m_checkZ = pp.z;
+                if (moved < 0.2f) {
+                    ++m_stuck;
+                    if (m_stuck >= 2 && m_repaths < 6) {
+                        // 受阻两次（原地跳也没脱困）：以当前世界状态 / 当前位置重新寻路
+                        ++m_repaths;
+                        si::LogInfo("[AUTO-WALK] 行走受阻 @(%.2f, %.2f) → 重新寻路（第 %d 次）", pp.x, pp.z, m_repaths);
+                        if (BeginMoveTo(renderer, m_goalX, m_goalZ, m_goalName.c_str())) {
+                            m_checkInit = false;
+                            m_checkTimer = 0.0f;
+                            m_stuck = 0;
+                        }
+                    } else {
+                        si::LogInfo("[AUTO-WALK] 行走受阻 @(%.2f, %.2f) 目标节点(%.1f, %.1f) 第 %d 次（原地跳试探）",
+                                    pp.x, pp.z, tx, tz, m_stuck);
+                        PressJump(input);
+                        if (m_stuck >= 8) Fail("行走受阻无法脱困");
+                    }
+                } else {
+                    m_stuck = 0;
+                }
+            }
+        }
+        return false;
+    }
+
+    Phase m_phase = Phase::WaitIntro;
+    si::InteractKind m_targetKind = si::InteractKind::None;
+    std::vector<Pt> m_path;
+    size_t m_pathIdx = 0;
+    float m_padATop = 0.0f;
+    float m_padBTop = 0.0f;
+    float m_goalX = 0.0f;
+    float m_goalZ = 0.0f;
+    std::string m_goalName;
+    int m_repaths = 0;
+
+    float m_dt = 0.0f;
+    float m_elapsed = 0.0f;
+    float m_timer = 0.0f;
+    float m_eCooldown = 0.0f;
+    float m_jumpGuard = 0.0f;
+    float m_logTimer = 0.0f;
+    float m_checkTimer = 0.0f;
+    float m_checkX = 0.0f;
+    float m_checkZ = 0.0f;
+    bool m_checkInit = false;
+    bool m_eDown = false;
+    bool m_spaceDown = false;
+    bool m_released = false;
+    bool m_prevOnGround = true;
+    bool m_respawnSeen = false;
+    int m_stuck = 0;
+    int m_falls = 0;
+    int m_respawns = 0;
+};
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -616,6 +1174,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         Stopwatch stopwatch;
         double lastCpuMs = 0.0;
 
+        // 批次2 复测：--auto-walk 实机自动走主线（真游戏进程 / 合成键鼠注入 Input / 真渲染）
+        const bool autoWalkOn = std::wcsstr(GetCommandLineW(), L"--auto-walk") != nullptr;
+        AutoWalk autoWalk;
+        if (autoWalkOn) si::LogInfo("[AUTO-WALK] 已启用：实机自动走主线（石灯→岩石→断桥跳→推块→登顶）");
+
         // M7 设备丢失恢复演练：F9 随时手动重建一次 GPU 资源；命令行带 --test-device-lost 时
         // 启动后自动重建 3 次（每 90 帧一次），用于验证重建路径不崩溃、不泄漏、画面不残留。
         const bool autoDrill = std::wcsstr(GetCommandLineW(), L"--test-device-lost") != nullptr;
@@ -663,6 +1226,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 ctx.totalSeconds = timer.TotalSeconds();
                 ctx.deltaSeconds = static_cast<float>(timer.DeltaSeconds());
                 ctx.input = &input;
+                if (autoWalkOn) autoWalk.Tick(input, renderer, ctx.deltaSeconds);   // 批次2 复测：注入合成键鼠
                 renderer.Frame(ctx);
                 // V-27：bench（--bench / --bench-sweep）跑完所有组合后自动退出
                 if (renderer.BenchFinished()) break;

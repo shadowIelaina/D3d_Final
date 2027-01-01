@@ -92,9 +92,9 @@ void PlayerController::AirMove(float deltaSeconds, const GameActions& actions, c
         const float step = targetSpeed * deltaSeconds;
         const float nextX = m_pose.x + dirX * step;
         const float nextZ = m_pose.z + dirZ * step;
-        // 批次2 修复：空中同样不可穿入跳台侧壁（脚点低于台顶时）——跳跃失败只会落在台旁，
+        // 批次2 修复：空中同样不可穿入跳台侧壁（脚点低于台顶 −5 cm 时）——跳跃失败只会落在台旁，
         //   不会漂进台底卡进桥面网格；脚点高过台顶 −5 cm 后才放行（衔接落地穿越判定）
-        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, kPlayerRadius);
+        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, 0.05f);
         if (!(hitPadSide || (m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius)))) {
             m_pose.x = nextX;
             m_pose.z = nextZ;
@@ -133,7 +133,9 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         const float groundH = GroundHeight(m_world, terrain, m_pose.x, m_pose.z);
         // 批次2：只从上方穿越表面才落地——跳上石台/桥面时，若身体还在台顶之下（从台侧掠过），
         //   不能「吸附」到台顶；继续下落，落到下方真实地形。水面以下 = 落水（FallGuard 送回存档点）。
-        if (m_vy <= 0.0f && prevY >= groundH && m_pose.y <= groundH) {
+        //   6 cm 容差：空中进入跳台 footprint 的下限是「台顶 − 5 cm」（CollidesJumpPad 空中阈值），
+        //   恰在台顶下 0~5 cm 进入后下落时，prevY 可能只略低于台顶——不留容差会穿过台顶落到虚空。
+        if (m_vy <= 0.0f && prevY >= groundH - 0.06f && m_pose.y <= groundH) {
             const bool landInWater = groundH < kSeaLevel;
             m_pose.y = groundH;
             m_vy = 0.0f;
@@ -194,8 +196,9 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         const bool wadeOk = depth <= kPlayerWadeDepth;
         // P1 V-08：交互物 XZ 碰撞（未碎岩石 / 石灯 / 石块）；撞到则停在原地
         const bool hitObstacle = m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius);
-        // 批次2 修复：跳台侧壁——脚点低于台顶时不可穿入扩边 footprint（地面行走同口径）
-        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, kPlayerRadius);
+        // 批次2 修复：跳台侧壁——脚点比台顶低超过台阶高度（0.45 m）才算墙；≤0.45 m 的台缘可直接走上去
+        //   （如桥 B 北侧 0.40 m 台阶），从台缘走下来也不会被侧壁带卡住
+        const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, kStepHeight);
         // 批次2：当前是否站在跳跃平台上（Stair/Bridge）——允许「迈出台缘」开始下落（跳台手感）；
         //   纯地形维持原规则（陡坡/崖边挡住），避免岸线坡口行为变化。
         bool onPlatform = false;
