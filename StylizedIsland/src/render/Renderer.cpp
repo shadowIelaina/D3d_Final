@@ -88,9 +88,11 @@ const char* ObjectiveTextForFlow(const GameFlow& flow) {
 //   方位每循环转一周；起始相位 (elev 0.74, az 0.72) 与旧「默认上午」逐位一致 → 首帧画面不变。
 //   高度同时决定色温 / 天空色板 / 雾色（RecomputeSun 里一套推导），所以只改这两个角就够。
 constexpr float kDayCycleSeconds = 720.0f;
-constexpr float kSunElevBase = 0.74f;    // 起始仰角（= 旧默认上午 0.74 rad ≈ 42°）
-constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.28（黄昏 ≈16°，低角度暖金）~ 1.20（正午 ≈69°）
-constexpr float kSunAzimBase = 0.72f;    // 起始方位（= 旧默认 0.72 rad）
+// 批次12：按用户提供的参考截图，恢复旧默认太阳（上午：仰角 0.74 rad ≈42°、方位 0.72）——
+//   全新主线在西侧背光发暗，改为恢复原东南日照后与参考图一致（昼夜循环仍 720 s 慢速，独立于玩家进度）。
+constexpr float kSunElevBase = 0.74f;    // 起始仰角（≈42°）
+constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.28（黄昏 ≈16°，暖金）~ 1.20（正午 ≈69°）
+constexpr float kSunAzimBase = 0.72f;    // 起始方位（东南上午光，与参考截图一致）
 
 // P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
 constexpr float kLanternLightHeight = 2.30f;   // 灯室中心相对灯座落点的高度（save_lantern 灯室 y1.84..2.74，中心 2.29）
@@ -517,7 +519,7 @@ void Renderer::RecomputeSun() {
     const float se = std::sin(m_sunElevation);
     m_sunDir = XMFLOAT3(ce * std::sin(m_sunAzimuth), se, ce * std::cos(m_sunAzimuth));
 
-    // 高度决定色温：低角度暖金，高角度亮白
+    // 高度决定色温：低角度暖金，高角度亮白（恢复旧参数，与参考截图一致）
     const float t = Smooth01((m_sunElevation - 0.10f) / 1.05f);
 
     m_sunColor = XMFLOAT4(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
@@ -1067,8 +1069,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
         // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
         //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
-        // 批次11：阴影强度 0.82 → 0.95（纹素已收紧到 0.098 m + bias 修正，深影不再发黑，明暗对比恢复）
-        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.95f, 1.0f,
+        // 批次12：恢复旧阴影强度 0.92（与参考截图一致）
+        pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.0f,
                                     1.0f / static_cast<float>(ShadowPass::kSize));
         pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
         pfc.windParams = XMFLOAT4(0.6f, 0.7f, static_cast<float>(ctx.totalSeconds), 1.0f);

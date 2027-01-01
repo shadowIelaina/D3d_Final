@@ -56,9 +56,9 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 //   · SLOPE 太小 → 掠射面 acne / 摩尔纹（地形缓坡、树冠底部）
 //   · BIAS_TEXELS/BIAS_CONST 太大 → 浮空 peter-panning（影子与物体根部脱开）
 // ─────────────────────────────────────────────────────────────
-#define SI_SHADOW_NORMAL_BASE 0.90f
-#define SI_SHADOW_NORMAL_SLOPE 1.00f
-#define SI_SHADOW_BIAS_TEXELS 1.80f
+#define SI_SHADOW_NORMAL_BASE 0.75f
+#define SI_SHADOW_NORMAL_SLOPE 0.85f
+#define SI_SHADOW_BIAS_TEXELS 1.60f
 #define SI_SHADOW_BIAS_CONST 0.00030f
 
 // ─────────────────────────────────────────────────────────────
@@ -97,8 +97,8 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 // 说明：阴影可见度 shadow 仍是连续乘积，所以 V-20 的软阴影边缘与 V-21 的级联混合不会被量化。
 // ─────────────────────────────────────────────────────────────
 #define SI_SHADOW_HUE_SHIFT 0.35f
-// 批次11：阴影部环境光压暗系数（只压 shadow 侧环境光，亮部逐字不变）→ 与直射侧拉开明暗对比
-#define SI_SHADOW_AMBIENT 0.78f
+// 批次12：恢复旧环境光/直射参数（与参考截图一致）
+#define SI_SHADOW_AMBIENT 1.00f
 #define SI_OCCLUSION_TINT float3(0.33f, 0.40f, 0.68f)
 #define SI_OCCLUSION_FACE_LO 0.24f
 #define SI_OCCLUSION_FACE_HI 0.56f

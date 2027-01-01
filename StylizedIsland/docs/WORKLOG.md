@@ -2761,3 +2761,20 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
   - `island_01.ini` 移除 `well_01(75,-7)` / `bridge_01(36.5,-139)` 两个旧地标，仅留山顶鸟居 `torii_01` 与码头 `boat_01`。
 **回归（不做全流程 auto-walk）**：Release exit 0 / 0 warning；`--dump-world --verify-route` **PASS**；`--flow-sim` **PASS**；
 `--audit-falls`：A 0 踩空（前跳 6 / 跳过跳跃段 8）/ C 12 跳 0 穿地、断桥 2/2、连跳 6/6。run 副本已同步并重启。
+
+### [A] 关卡重构批次12：按参考截图恢复旧光影效果（回退世界锚定阴影 → CSM）（2027-01-01，分支 `feat/a-player-jump`）
+
+**用户反馈**：光影效果参考图中之前的效果就行（附参考截图：明亮日光、饱和草地、清晰投影与明暗交界）。
+
+**诊断（实机截图 + `SI_SHADOW_DEBUG` 灰度 + 去 shadow 对照，亮度均值 41 → 183）**：
+- 批次9-11 的「世界锚定静态阴影盒」在大范围正交盒下地形遮挡/深度比较失效 → 阴影项几乎整屏为 0（调试灰度全黑），
+  只剩冷色环境光 → 画面又暗又平、无明暗对比；期间调大/收紧阴影盒、改 bias、改太阳方位均无效。
+**改动（恢复参考效果）**：
+- `ShadowPass::Update`：回退为原「随相机视锥的 CSM」（三级级联包围球 + 纹素对齐），`SI_SHADOW_DEBUG` 临时宏已移除。
+- `StylizedLighting.hlsl`：恢复旧参数（NORMAL_BASE 0.75 / SLOPE 0.85 / BIAS_TEXELS 1.60、HUE_SHIFT 0.35、
+  SI_SHADOW_AMBIENT=1.0、ambient 1.55、lit 系数 1.0）。
+- `Renderer.cpp`：恢复旧太阳参数（kSunElevBase 0.74 / amp 0.46 / kSunAzimBase 0.72、t=(elev-0.10)/1.05、
+  sunColor (1,0.70+0.26t,0.42+0.44t, 0.30+0.20t)、阴影强度 0.92）；昼夜循环逻辑保留（仍 720 s 独立于进度）。
+- 注：阴影覆盖区重新随视锥移动（与参考截图时期一致）。
+**验证**：Release exit 0 / 0 warning；PrintWindow 实机截图复核：草地/土路日光饱和明亮、树影/灯影清晰、明暗交界自然
+（与参考截图同风格）；`--dump-world --verify-route`、`--flow-sim` 与此前一致通过（玩法逻辑未改）。run 副本已同步并重启。
