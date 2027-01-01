@@ -397,7 +397,94 @@ bool Props::AppendInteractableMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
-    LogInfo("交互物网格就绪：rock_block / stone_block / lantern_glow（程序化占位，P1 V-08）");
+    // ── save_lantern：存档石灯（批次4）——比参道路灯（stone_lantern ×0.8）更大更精美：
+    //   双层八角基座 + 束腰立柱（双环箍）+ 六角中台 + 六角大灯室（纸窗 + 六根角柱）+
+    //   朱红饰带 + 三层反翘屋檐 + 金宝珠顶刹 + 六角檐下金铃。实例 scale 1.0（本地尺寸即世界米，总高 ~3.86 m）。
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stoneL = {0.79f, 0.77f, 0.71f, 0.0f};
+        const XMFLOAT4 stone  = {0.66f, 0.65f, 0.60f, 0.0f};
+        const XMFLOAT4 stoneD = {0.47f, 0.46f, 0.43f, 0.0f};
+        const XMFLOAT4 paper  = {0.92f, 0.80f, 0.54f, 0.0f};   // 纸窗（未点亮时也略暖）
+        const XMFLOAT4 vermil = {0.60f, 0.24f, 0.16f, 0.0f};   // 朱红饰带 / 檐下
+        const XMFLOAT4 gold   = {0.87f, 0.69f, 0.30f, 0.0f};   // 宝珠 / 金铃
+        const float kPi = 3.14159265f;
+
+        // 基座：八角双层（下大上小）+ 十二角莲瓣环
+        b.AddCylinderY(0.0f, 0.10f, 0.0f, 0.66f, 0.20f, 8, stoneD, true, false);
+        b.AddCylinderY(0.0f, 0.27f, 0.0f, 0.50f, 0.14f, 8, stone, true, true);
+        b.AddCylinderY(0.0f, 0.40f, 0.0f, 0.42f, 0.12f, 12, stoneL, true, false);
+        // 束腰立柱 + 双环箍
+        b.AddCylinderY(0.0f, 0.86f, 0.0f, 0.20f, 0.80f, 8, stone, false, false);
+        b.AddCylinderY(0.0f, 0.70f, 0.0f, 0.235f, 0.06f, 8, stoneL, true, true);
+        b.AddCylinderY(0.0f, 1.43f, 0.0f, 0.16f, 0.34f, 8, stone, false, false);
+        // 六角中台 + 灯室底梁
+        b.AddCylinderY(0.0f, 1.68f, 0.0f, 0.46f, 0.16f, 6, stoneL, true, true);
+        b.AddCylinderY(0.0f, 1.80f, 0.0f, 0.40f, 0.08f, 6, stoneD, true, true);
+        // 灯室：六扇纸窗（r=0.30，y 1.84..2.74）+ 六根角柱
+        constexpr float kWinR = 0.30f;
+        constexpr float kWinY0 = 1.84f, kWinY1 = 2.74f;
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i);
+            const float a1 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i + 1);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            b.PushQuad(XMFLOAT3(c0 * kWinR, kWinY0, s0 * kWinR), XMFLOAT3(c1 * kWinR, kWinY0, s1 * kWinR),
+                       XMFLOAT3(c1 * kWinR, kWinY1, s1 * kWinR), XMFLOAT3(c0 * kWinR, kWinY1, s0 * kWinR), paper);
+            b.AddBox(c0 * 0.325f, 0.5f * (kWinY0 + kWinY1), s0 * 0.325f, 0.042f, 0.5f * (kWinY1 - kWinY0) + 0.04f,
+                     0.042f, stoneD);
+        }
+        // 灯室顶梁 + 朱红饰带
+        b.AddCylinderY(0.0f, 2.79f, 0.0f, 0.44f, 0.10f, 6, stoneL, true, true);
+        b.AddCylinderY(0.0f, 2.87f, 0.0f, 0.40f, 0.07f, 6, vermil, false, false);
+        // 三层反翘屋檐（由宽到窄的六角檐盘）+ 檐下金铃 ×6
+        b.AddCylinderY(0.0f, 2.94f, 0.0f, 0.86f, 0.08f, 6, stoneD, true, true);
+        b.AddCylinderY(0.0f, 3.04f, 0.0f, 0.68f, 0.13f, 6, stone, true, true);
+        b.AddCylinderY(0.0f, 3.17f, 0.0f, 0.50f, 0.13f, 6, stoneD, true, true);
+        for (int i = 0; i < 6; ++i) {
+            const float a = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i);
+            b.AddBox(std::cos(a) * 0.72f, 2.80f, std::sin(a) * 0.72f, 0.035f, 0.10f, 0.035f, gold);
+        }
+        // 顶盖 + 宝珠顶刹
+        b.AddConeY(0.0f, 3.34f, 0.0f, 0.36f, 0.22f, 6, stoneD, true);
+        b.AddCylinderY(0.0f, 3.49f, 0.0f, 0.055f, 0.10f, 8, gold, false, false);
+        b.AddSphere(0.0f, 3.60f, 0.0f, 0.095f, 4, 8, gold);
+        b.AddConeY(0.0f, 3.73f, 0.0f, 0.05f, 0.14f, 6, gold, false);
+
+        MeshData m{};
+        m.info.name = "save_lantern";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.86f, 0.0f, -0.86f);
+        m.info.bboxMax = XMFLOAT3(0.86f, 3.86f, 0.86f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── save_lantern_glow：存档石灯点燃后的暖橙发光罩（套在 save_lantern 灯室纸窗外侧，同坐标系同缩放）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 glow = {1.7f, 1.05f, 0.40f, 0.0f};
+        constexpr float kR = 0.312f;   // 比纸窗半径 0.30 略大 1.2 cm，避免 z-fighting
+        constexpr float kY0 = 1.85f, kY1 = 2.73f;
+        constexpr float kPi = 3.14159265f;
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i);
+            const float a1 = kPi / 6.0f + (2.0f * kPi / 6.0f) * static_cast<float>(i + 1);
+            const float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            b.PushQuad(XMFLOAT3(c0 * kR, kY0, s0 * kR), XMFLOAT3(c1 * kR, kY0, s1 * kR),
+                       XMFLOAT3(c1 * kR, kY1, s1 * kR), XMFLOAT3(c0 * kR, kY1, s0 * kR), glow);
+        }
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.5f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "save_lantern_glow";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-kR, kY0, -kR);
+        m.info.bboxMax = XMFLOAT3(kR, kY1, kR);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    LogInfo("交互物网格就绪：rock_block / stone_block / lantern_glow / save_lantern / save_lantern_glow（程序化，P1 V-08 + 批次4）");
     return true;
 }
 
@@ -550,11 +637,30 @@ void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain
         }
         return false;
     };
+    // 到参道折线的最短距离（米）——细节处（拐角）也要保证灯不落进路面中央
+    auto distToGuide = [&](float x, float z) {
+        float best = 1e9f;
+        for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+            const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+            const float vx = d.guide.path[i + 1].x - ax, vz = d.guide.path[i + 1].z - az;
+            const float l2 = vx * vx + vz * vz;
+            float u = 0.0f;
+            if (l2 > 1e-6f) u = ((x - ax) * vx + (z - az) * vz) / l2;
+            u = std::clamp(u, 0.0f, 1.0f);
+            const float dx = x - (ax + vx * u), dz = z - (az + vz * u);
+            best = std::min(best, std::sqrt(dx * dx + dz * dz));
+        }
+        return best;
+    };
 
-    // 批次3（地形引导）：路灯退为「稀疏点景」——间距按全环累计弧长算（不因折线顶点重置而加密），
-    //   主引导交给地形雕刻出的山腰台地与踩实土路；只在跳跃段附近自动加密作为跳跃提示。
+    // 批次3（地形引导）+ 批次4（清爽路面）：路灯退为「稀疏点景」——间距按全环累计弧长算（不因折线顶点重置
+    //   而加密），主引导交给地形雕刻出的山腰台地与踩实土路；路灯只摆路肩（中心线外 3.0 m，踏面半宽 ≤2.25 m），
+    //   且与折线保持 ≥2.4 m、开头 12 m 出生段不摆、跳跃段附近自动加密作跳跃提示。
+    constexpr float kOff = 3.0f;        // 灯到中心线的横向距离（路肩外，绝不落进踏面）
+    constexpr float kMinGuideDist = 2.4f;  // 距折线最小距离（拐角处会把灯往外推/跳过）
     int placed = 0;
     float sinceLast = 1e9f;   // 距上一对灯走过的弧长（跨顶点累计）
+    float arc = 0.0f;         // 从折线起点累计的弧长
     for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
         const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
         const float bx = d.guide.path[i + 1].x, bz = d.guide.path[i + 1].z;
@@ -568,13 +674,13 @@ void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain
             const float px = ax + dirX * t;
             const float pz = az + dirZ * t;
             const float step = nearPad(px, pz) ? d.guide.jumpSpacing : d.guide.spacing;
-            if (sinceLast >= step) {
-                constexpr float kOff = 1.8f;
+            if (arc >= 12.0f && sinceLast >= step) {
                 for (int side = 0; side < 2; ++side) {
                     const float lx = px + (side ? -pxr : pxr) * kOff;
                     const float lz = pz + (side ? -pzr : pzr) * kOff;
                     const float h = terrain.HeightAt(lx, lz);
-                    if (h < 0.35f || tooClose(lx, lz)) continue;   // 不下水、不挡交互
+                    if (h < 0.35f || tooClose(lx, lz)) continue;              // 不下水、不挡交互
+                    if (distToGuide(lx, lz) < kMinGuideDist) continue;        // 不落进路面中央
                     PropInstance inst{};
                     inst.position = XMFLOAT3(lx, h - 0.05f, lz);
                     inst.yaw = yaw;
@@ -596,10 +702,11 @@ void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain
                 sinceLast = 0.0f;
             }
             sinceLast += 1.0f;
+            arc += 1.0f;
         }
     }
-    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩；稀疏点景，主引导由地形台地承担）",
-            placed, kScale);
+    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩；路肩外 %.1f m，主引导由地形台地承担）",
+            placed, kScale, kOff);
 }
 
 // 批次2：神导光柱每帧驱动（位置贴地 + 阶段变色；与上次相同时不上传）
@@ -689,12 +796,19 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
         const float h = terrain.HeightAt(d.x, d.z);
 
         if (d.kind == InteractKind::Light) {
-            const int body = FindMesh("stone_lantern");
+            // 批次4：存档灯用专属「save_lantern」大号精美网格（体积更大、双层基座 + 三层屋檐 + 金宝珠 + 檐铃），
+            //   与参道小号装饰石灯笼（stone_lantern ×0.8）明显区分；缺网格时回退旧 stone_lantern ×1.45。
+            const int ornate = FindMesh("save_lantern");
+            const bool useOrnate = (ornate >= 0);
+            const int body = useOrnate ? ornate : FindMesh("stone_lantern");
+            const float bodyScale = useOrnate ? 1.0f : 1.45f;   // save_lantern 本地尺寸即世界米
+            const float bodySink = useOrnate ? 0.14f : 0.08f;   // 大基座略多埋一点，贴坡不悬空
+            b.bodyScale = bodyScale;
             if (body >= 0) {
                 PropInstance inst{};
-                inst.position = XMFLOAT3(d.x, h - 0.08f, d.z);
+                inst.position = XMFLOAT3(d.x, h - bodySink, d.z);
                 inst.yaw = 0.0f;
-                inst.scale = 1.45f;
+                inst.scale = bodyScale;
                 inst.tint = 0.5f;
                 inst.outline = 1.0f;
                 b.bodyMesh = body;
@@ -702,19 +816,19 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
                 AddInstance(static_cast<uint32_t>(body), inst);
                 m_meshes[body].info.outlineUsed = true;
             }
-            const int glow = FindMesh("lantern_glow");
+            const int glow = useOrnate ? FindMesh("save_lantern_glow") : FindMesh("lantern_glow");
             if (glow >= 0) {
                 PropInstance g{};
-                // 与灯体（stone_lantern，scale 1.45）同落点同朝向同缩放：发光罩套在灯室六扇纸窗外侧
-                g.position = XMFLOAT3(d.x, h - 0.08f, d.z);
+                // 与灯体同落点同朝向同缩放：发光罩套在灯室纸窗外侧
+                g.position = XMFLOAT3(d.x, h - bodySink, d.z);
                 g.yaw = 0.0f;
-                g.scale = 0.0f;   // 未点燃：隐藏；Done 后显形（scale 1.45）
+                g.scale = 0.0f;   // 未点燃：隐藏；Done 后显形（scale = bodyScale）
                 g.outline = 0.0f;
                 b.glowMesh = glow;
                 b.glowInst = static_cast<uint32_t>(m_meshes[glow].instances.size());
                 AddInstance(static_cast<uint32_t>(glow), g);
             }
-            BuildContactMesh(terrain, d.x, d.z, 0.75f, 0.26f);
+            BuildContactMesh(terrain, d.x, d.z, useOrnate ? 1.05f : 0.75f, 0.28f);
         } else if (d.kind == InteractKind::Break) {
             const int body = FindMesh("rock_block");
             if (body >= 0) {
@@ -792,7 +906,7 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
             if (b.glowMesh >= 0 && b.glowMesh < static_cast<int>(m_meshes.size())) {
                 MeshData& m = m_meshes[static_cast<size_t>(b.glowMesh)];
                 if (b.glowInst < m.instances.size()) {
-                    m.instances[b.glowInst].scale = done ? 1.45f : 0.0f;   // 与灯体同缩放，盖在灯室纸窗外侧
+                    m.instances[b.glowInst].scale = done ? b.bodyScale : 0.0f;   // 与灯体同缩放，盖在灯室纸窗外侧
                     changed |= UploadInstances(static_cast<uint32_t>(b.glowMesh), uploader);
                 }
             }
@@ -1060,6 +1174,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 78.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
             if (h < 6.0f || h > 18.0f || n.y < 0.965f || sp.z < 0.65f) return;
+            if (terrain.TrailWeightAt(x, z) > 0.05f) return;   // 批次4：水井不占路面
             if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 16.0f) return;
             if (!freeOfAnchors(x, z, 4.0f * kS)) return;
             if (NearVegetation(vegetation, x, z, 4.6f * kS, 2.2f * kS, 1.8f * kS)) return;
@@ -1118,6 +1233,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             float bx = 0.0f, bz = 0.0f;
             ScanGrid(terrain, 172.0f, 1.0f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
                 if (h < 2.0f || h > 4.6f || n.y < 0.86f) return;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) return;   // 批次4：长椅不占路面
                 if (sp.y + sp.z < 0.55f) return;  // 草/沙交界
                 if (hasTorii && Dist2D(x, z, toriiX, toriiZ) < 26.0f) return;
                 if (hasWell && Dist2D(x, z, wellX, wellZ) < 14.0f) return;
@@ -1166,6 +1282,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             float bx = 0.0f, bz = 0.0f;
             ScanGrid(terrain, 88.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
                 if (h < 5.0f || h > 24.0f || n.y < 0.90f || sp.z < 0.55f) return;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) return;   // 批次4：樱花树不占路面
                 if (!freeOfAnchors(x, z, 6.5f * kS)) return;
                 if (NearVegetation(vegetation, x, z, 5.2f * kS, 2.2f * kS, 1.6f * kS)) return;
                 for (int k = 0; k < placed; ++k) {
@@ -1194,6 +1311,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         float bx = 0.0f, bz = 0.0f;
         ScanGrid(terrain, 80.0f, 1.2f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
             if (h < 4.0f || h > 15.0f || n.y < 0.92f || sp.z < 0.6f) return;
+            if (terrain.TrailWeightAt(x, z) > 0.05f) return;   // 批次4：竹丛不占路面
             if (!freeOfAnchors(x, z, 5.0f * kS)) return;
             if (NearVegetation(vegetation, x, z, 5.0f * kS, 2.0f * kS, 1.5f * kS)) return;
             const float score = 8.0f * n.y - 0.2f * std::fabs(h - 8.0f) + rng.Unit() * 3.0f;
@@ -1217,6 +1335,7 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
             float bx = 0.0f, bz = 0.0f;
             ScanGrid(terrain, 80.0f, 1.5f, [&](float x, float z, float h, const XMFLOAT3& n, const XMFLOAT4& sp) {
                 if (h < 4.0f || h > 22.0f || n.y < 0.90f || sp.z < 0.5f) return;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) return;   // 批次4：倒木不占路面
                 if (!freeOfAnchors(x, z, 3.0f * kS)) return;
                 if (NearVegetation(vegetation, x, z, 2.0f * kS, 1.4f * kS, 1.0f * kS)) return;
                 const float score = 8.0f * n.y + rng.Unit() * 4.0f;

@@ -447,6 +447,7 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 3.4f || h > 33.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路面中间不长树
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 if (n.y < 0.86f) continue;
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
@@ -482,6 +483,7 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 2.6f || h > 36.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路面中间不长灌木
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 if (n.y < 0.80f) continue;
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
@@ -513,6 +515,7 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < -2.2f || h > 44.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路中间不摆碎石
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
                 float prob = 0.025f;
@@ -548,6 +551,7 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 2.9f || h > 30.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路中间不长草簇
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
                 if (sp.z < 0.50f) continue;
                 const XMFLOAT3 n = terrain.NormalAt(x, z);

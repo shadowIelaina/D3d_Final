@@ -678,4 +678,30 @@ float Terrain::HeightAt(float x, float z) const {
     return top + (bottom - top) * fz;
 }
 
+float Terrain::TrailWeightAt(float x, float z) const {
+    if (m_trailMask.empty()) return 0.0f;
+
+    const float u = (x + kHalf) / kHeightCell;
+    const float v = (z + kHalf) / kHeightCell;
+    const float maxIndex = static_cast<float>(kHeightRes - 1);
+    const float cu = std::clamp(u, 0.0f, maxIndex);
+    const float cv = std::clamp(v, 0.0f, maxIndex);
+
+    const int x0 = static_cast<int>(cu);
+    const int z0 = static_cast<int>(cv);
+    const int x1 = std::min(x0 + 1, static_cast<int>(kHeightRes - 1));
+    const int z1 = std::min(z0 + 1, static_cast<int>(kHeightRes - 1));
+    const float fx = cu - static_cast<float>(x0);
+    const float fz = cv - static_cast<float>(z0);
+
+    const int N = static_cast<int>(kHeightRes);
+    const float w00 = m_trailMask[static_cast<size_t>(z0) * N + x0];
+    const float w10 = m_trailMask[static_cast<size_t>(z0) * N + x1];
+    const float w01 = m_trailMask[static_cast<size_t>(z1) * N + x0];
+    const float w11 = m_trailMask[static_cast<size_t>(z1) * N + x1];
+    const float top = w00 + (w10 - w00) * fx;
+    const float bottom = w01 + (w11 - w01) * fx;
+    return top + (bottom - top) * fz;
+}
+
 }  // namespace si

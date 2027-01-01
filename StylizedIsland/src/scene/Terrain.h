@@ -58,6 +58,10 @@ public:
     // 双线性采样 splat 权重（已归一化：R=岩 G=沙 B=草 A=水下），供植被按地表类型散布
     DirectX::XMFLOAT4 SplatAt(float x, float z) const;
 
+    // 双线性采样「踩实土路」权重（0..1；主线 2 m 内接近 1，向外衰减到 0；无主线时恒 0）——
+    //   植被/装饰物据此避让路面，保证路中间没有杂物
+    float TrailWeightAt(float x, float z) const;
+
 private:
     void GenerateHeightfield(uint32_t seed);
     void ApplyErosion();

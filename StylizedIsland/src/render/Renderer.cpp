@@ -106,7 +106,7 @@ SunStageTime SunTimeForFlow(const GameFlow& flow) {
 constexpr float kSunStageTau = 1.15f;   // 缓动时间常数（秒）：≈3 s 收敛 95%，阶段切换不跳变
 
 // P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
-constexpr float kLanternLightHeight = 1.75f;   // 灯室中心相对灯座落点的高度（stone_lantern 灯室 y1.12..1.46 × 1.45）
+constexpr float kLanternLightHeight = 2.30f;   // 灯室中心相对灯座落点的高度（save_lantern 灯室 y1.84..2.74，中心 2.29）
 constexpr float kLanternLightRadius = 6.0f;    // 影响半径（米）：只染亮灯周围一小圈，远处无溢出
 constexpr float kLanternLightIntensity = 1.0f;
 

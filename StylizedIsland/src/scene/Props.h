@@ -213,6 +213,7 @@ private:
         uint32_t bodyInst = 0;
         int glowMesh = -1;
         uint32_t glowInst = 0;
+        float bodyScale = 1.0f;    // 灯体实例缩放（发光罩同缩放；save_lantern=1.0 / stone_lantern=1.45）
         int lastState = -1;        // -1 = 尚未同步
         float lastPushX = 0.0f;    // B-10：石块实例上次落点（多档推进时 Available 状态也会移动）
         float lastPushZ = 0.0f;
