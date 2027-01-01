@@ -90,9 +90,9 @@ const char* ObjectiveTextForFlow(const GameFlow& flow) {
 constexpr float kDayCycleSeconds = 720.0f;
 // 批次12：按用户提供的参考截图，恢复旧默认太阳（上午：仰角 0.74 rad ≈42°、方位 0.72）——
 //   全新主线在西侧背光发暗，改为恢复原东南日照后与参考图一致（昼夜循环仍 720 s 慢速，独立于玩家进度）。
-constexpr float kSunElevBase = 0.74f;    // 起始仰角（≈42°）
-constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.28（黄昏 ≈16°，暖金）~ 1.20（正午 ≈69°）
-constexpr float kSunAzimBase = 0.72f;    // 起始方位（东南上午光，与参考截图一致）
+constexpr float kSunElevBase = 0.84f;    // 起始仰角（≈48°：阴影范围收敛、受光面更多 → 明暗对比清晰）
+constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.38（黄昏 ≈22° 暖金）~ 1.30（正午 ≈74°）
+constexpr float kSunAzimBase = 0.62f;    // 起始方位（东南偏南，点亮主线朝向的坡面）
 
 // P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
 constexpr float kLanternLightHeight = 2.30f;   // 灯室中心相对灯座落点的高度（save_lantern 灯室 y1.84..2.74，中心 2.29）
