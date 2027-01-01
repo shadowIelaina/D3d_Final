@@ -318,13 +318,14 @@ public:
             si::LogInfo("[AUTO-WALK] t=%.1f s phase=%s pos=(%.1f, %.1f, %.1f) stage=%s", m_elapsed, PhaseName(m_phase),
                         pp.x, pp.y, pp.z, si::FlowStageName(stage));
         }
-        if (m_elapsed > 300.0f) { Fail("总超时 300 s"); return; }
+        if (m_elapsed > 720.0f) { Fail("总超时 720 s"); return; }
 
         switch (m_phase) {
         case Phase::WaitIntro:
             if (!gs.IntroActive()) {
-                si::LogInfo("[AUTO-WALK] 开场结束 → 主线行走开始（目标：石灯）");
-                StartMoveToInteract(renderer, si::InteractKind::Light);
+                si::LogInfo("[AUTO-WALK] 开场结束 → 环岛门链行走开始（当前门：%s）",
+                            gs.Flow().CurrentGateId().c_str());
+                StartNextGate(renderer);
             }
             break;
 
@@ -333,18 +334,16 @@ public:
             break;
 
         case Phase::DoInteract: {
-            const bool done = (m_targetKind == si::InteractKind::Light && stage != si::FlowStage::ToLantern) ||
-                              (m_targetKind == si::InteractKind::Break && stage != si::FlowStage::ToRock) ||
-                              (m_targetKind == si::InteractKind::Push && stage != si::FlowStage::ToBlock);
+            // 门链：当前门不再是本目标（Done → 门推进 / 进 TO_SUMMIT）= 本门完成
+            const bool done = (stage != si::FlowStage::Gates) || (gs.Flow().CurrentGateId() != m_targetGateId);
             if (done) {
-                si::LogInfo("[AUTO-WALK] 交互完成：%s @(%.1f, %.1f) stage=%s", si::InteractKindToPrompt(m_targetKind),
-                            pp.x, pp.z, si::FlowStageName(stage));
-                if (m_targetKind == si::InteractKind::Light) {
-                    StartMoveToInteract(renderer, si::InteractKind::Break);
-                } else if (m_targetKind == si::InteractKind::Break) {
-                    StartBridge(renderer);
+                si::LogInfo("[AUTO-WALK] 门完成：%s（%s）@(%.1f, %.1f) stage=%s → 下一门：%s", m_targetGateId.c_str(),
+                            si::InteractKindToPrompt(m_targetKind), pp.x, pp.z, si::FlowStageName(stage),
+                            stage == si::FlowStage::Gates ? gs.Flow().CurrentGateId().c_str() : "TO_SUMMIT");
+                if (m_targetKind == si::InteractKind::Break) {
+                    StartBridge(renderer);   // 西脊断桥两连跳（脚本化）
                 } else {
-                    StartMoveToSummit(renderer);
+                    StartNextGate(renderer);
                 }
                 break;
             }
@@ -403,8 +402,8 @@ public:
             if (pp.onGround) {
                 const si::SurfaceInfo s = world.QuerySurface(pp.x, pp.z);
                 if (s.kind == si::SurfaceKind::Bridge && std::fabs(s.height - m_padBTop) < 0.4f) {
-                    si::LogInfo("[AUTO-WALK] 断桥：落在桥 B 台顶 @(%.2f, %.2f, %.2f) → 继续主线", pp.x, pp.y, pp.z);
-                    StartMoveToInteract(renderer, si::InteractKind::Push);
+                    si::LogInfo("[AUTO-WALK] 断桥：落在桥 B 台顶 @(%.2f, %.2f, %.2f) → 继续下一门", pp.x, pp.y, pp.z);
+                    StartNextGate(renderer);
                 } else {
                     si::LogInfo("[AUTO-WALK] 断桥：跨缺口失手 @(%.2f, %.2f) kind=%d h=%.2f", pp.x, pp.z,
                                 static_cast<int>(s.kind), s.height);
@@ -640,15 +639,26 @@ private:
         return true;
     }
 
-    void StartMoveToInteract(const si::Renderer& renderer, si::InteractKind kind) {
-        const si::WorldRuntime& world = renderer.WorldRef();
-        const si::PlayerPose& pp = renderer.Session().Player().Pose();
-        const si::IslandDesc& d = world.Desc();
-        const si::InteractableDesc* item = nullptr;
-        for (const si::InteractableDesc& it : d.interactables) {
-            if (it.kind == kind) { item = &it; break; }
+    // 环岛门链：前往 GameFlow 当前门（按 id 在岛数据里找交互物）；门链走完（TO_SUMMIT）则直奔山顶
+    void StartNextGate(const si::Renderer& renderer) {
+        const si::GameSession& gs = renderer.Session();
+        if (gs.Flow().Stage() != si::FlowStage::Gates) {
+            StartMoveToSummit(renderer);
+            return;
         }
-        if (item == nullptr) { Fail("岛数据缺交互物"); return; }
+        const std::string gateId = gs.Flow().CurrentGateId();
+        const si::WorldRuntime& world = renderer.WorldRef();
+        const si::PlayerPose& pp = gs.Player().Pose();
+        const si::InteractableDesc* item = nullptr;
+        for (const si::InteractableDesc& it : world.Desc().interactables) {
+            if (it.id == gateId) { item = &it; break; }
+        }
+        if (item == nullptr) {
+            const std::string why = "门链目标不在岛数据里：" + gateId;
+            Fail(why.c_str());
+            return;
+        }
+        const si::InteractKind kind = item->kind;
 
         // 站位：交互半径内 1.9 m、面向交互物；推块站在「起点 → 槽位」延长线后方（推得动且被跟随）
         float dirX = 0.0f, dirZ = 0.0f;   // 交互物 → 站位
@@ -665,7 +675,8 @@ private:
         const float gx = item->x + dirX * 1.9f;
         const float gz = item->z + dirZ * 1.9f;
         m_targetKind = kind;
-        if (!BeginMoveTo(renderer, gx, gz, si::InteractKindToPrompt(kind))) return;
+        m_targetGateId = gateId;
+        if (!BeginMoveTo(renderer, gx, gz, gateId.c_str())) return;
         SetPhase(Phase::MoveToInteract);
     }
 
@@ -783,6 +794,7 @@ private:
 
     Phase m_phase = Phase::WaitIntro;
     si::InteractKind m_targetKind = si::InteractKind::None;
+    std::string m_targetGateId;
     std::vector<Pt> m_path;
     size_t m_pathIdx = 0;
     float m_padATop = 0.0f;
@@ -1078,6 +1090,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 pz = z;
             }
         }
+        // 环岛全环后 guide 主线已全可走（不再有陡坡边界）：补两条历史踩坑点做回归——
+        //   修复⑤ 的两个 41° 陡坡带（原主线经过处），冲刺跳冲向坡面必须被挡、不得穿地。
+        steepSpots.push_back({-25.45f, 45.90f, 0.014f, -0.9999f});
+        steepSpots.push_back({-20.56f, 8.59f, 0.716f, -0.698f});
         int jumpRuns = 0, jumpSinks = 0, jumpLanded = 0;
         si::LogInfo("--audit-falls C：跳跃冲坡（步行/冲刺 两档 × %zu 个主线陡坡边界）", steepSpots.size());
         for (const SteepSpot& sp : steepSpots) {

@@ -2508,3 +2508,29 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - Release 构建 exit 0、0 warning；无着色器改动（无需 DXC）；无新增源文件。
 
 **取舍**：跳着上陡坡（≤40°）仍可通行；>40° 坡变成「跳不进去的墙」，落地贴在坡面上想离开时跳一下即可（从坡面起跳下降方向地面更低，放行）。`--audit-falls` C 段作为跳跃穿地形回归常驻。用户 run 目录副本已同步为新构建（save.ini 未动，读档即在 TO_SUMMIT 8/8，可直接走回山顶验证）。
+
+### [A] 关卡全环化：第一关扩成「朝圣大回环」（~760 m 顺时针环岛，五门链条，2027-01-01，分支 `feat/a-player-jump`）
+
+**用户拍板**：「做全环，水井存档灯就够了」——把第一关从西侧 180 m 单线扩成覆盖岛屿大部分场景的环形线性关卡，终点仍是山顶鸟居；水井只做存档灯（不新增 InteractKind）。
+
+**设计（全环走线，逐米 probe 实测 770/770 采样 100% 可走）**：
+出生滩 → ①石灯1 → ②岩石隘口(破) → ③断桥两跳 → ④石阶跳台(收集) → 西肩绕行（避开参道口，离推块 7 m）→ 北坡长下坡 → ⑤北岸木桥（新增断木桥踏板 ×2 + collect.07）→ 东岸上坡 → ⑥水井（石灯3 + collect.06 + 回望全岛）→ L3 东绕 → 东南坡 → 南坡 → ⑩参道口推块（第五道/最终门）→ 新参道（西绕，避开 41° 陡坡带）→ ⑪鸟居登顶。
+- **门链**：`[route] flow = 1_lantern_01, 1_rock_01, 1_lantern_02, 1_lantern_03, 1_block_01`；`requires` 逐门串链（石灯1→岩石→石灯2→石灯3→推块），`summit_requires` 五门全列（缺任一不触发，防抄近路）。
+- **新数据**：`1_lantern_02`(31,-132.5) / `1_lantern_03`(79,-8) 两盏存档灯（savepoint=1）；`jump.05/06` 北岸断木桥踏板（29.5,-134.5 / 32.5,-136.8，rise 0.5，缺口 1.8 m，主路径外 3~4 m 可选连跳）；`[guide] path` 9 → 62 顶点全环（装饰石灯笼 22 → 143 尊）；8 个收集物位置不变（06 水井旁 / 07 木桥旁 从绕路点变顺路点）；`1_block_01` 保持 (-25,14) 只把 requires 改到 `1_lantern_03`。
+- **流程数据化（GameFlow 重写）**：`FlowStage` 七阶段 → 五阶段 `Intro → Gates → ToSummit → Cleared → Epilogue`；`Gates` 按 `[route] flow` 逐门推进（缺 flow 退回旧 kind 分批行为）；新增 `CurrentGateId()/GateKind()/GateIndex()/GateCount()/GateProgress01()`；`RestoreSnapshot` 读档后按交互物实际状态重算门序号。
+- **表现**：Renderer `ObjectiveTextForFlow`（Light→「点亮石灯」/Break→「击碎挡路的岩石」/Push→「把石块推到石座凹槽」复用 UiText 既有文案）；太阳时段 `SunTimeForFlow`（门链进度 0→1 缓降 0.74→0.58，登顶黄金时刻不变）；光柱 `BeaconColorForFlow`（按当前门 kind 着色金/青/紫，ToSummit 红）。
+- **存档**：`version=1` → `2`（FlowStage 枚举与交互物表变更，旧档忽略并提示「版本不符，期望 2」）；flow-sim 的 V-17 存档/重生/越界/VOID 用例原样保留。
+
+**工具同步**：
+- `--flow-sim` 重写为门链版（逐门校验 stage/gate id/kind/目标点/按 E 次数 → TO_SUMMIT → 登顶 → 离岛；事件数 = 门数+3 且 param 序列校验；重开复位 + 二轮再通关 + 收集重拾 + V-17 全套）。
+- `--audit-falls` C 段：guide 全程可走后自动扫描无陡坡边界，补两条历史踩坑点（(-25.45,45.90)/(-20.56,8.59) 41° 带）做修复⑤回归。
+- `--auto-walk`：由「Light→Break→Push→Push」硬编码改为**门链驱动**（`StartNextGate()` 按 `Flow().CurrentGateId()` 寻路按 E；断桥仍脚本化两连跳；门完成判定 = 门 id 变化/离开 GATES）；总超时 300 → 720 s。
+
+**回归验证**：
+- `--flow-sim`：**PASS（59 项 PASS / 0 FAIL）**，5 门链 + 登顶 + 离岛 + 重开后再通关 + V-17 全套。
+- `--dump-world --verify-route`：**PASS**（8 收集物可达、岩石挡路、出生/码头间距等原断言全部保持）。
+- `--audit-falls`：A 段 61 段 0 踩空（前跳 6 次均为 guide 经过交互物/跳台处的预期越障）/ B 段 0 落水隐患 / C 段 3 边界 6 次试跳 0 穿地 6 落地。
+- `--auto-walk` 实机：**155.1 s 登顶 stage=CLEARED；踩空候选 0 / FallGuard 重生 0 / 卡住 0**；门链顺序日志 `1_lantern_01 → 1_rock_01 → 断桥两跳落 A(92.05)→B(88.88) → 1_lantern_02(+31,-132.5) → 1_lantern_03(79,-8) → 1_block_01 → TO_SUMMIT → CLEARED`。
+- Release 构建 exit 0、0 warning；无着色器改动、无新增源文件。
+
+**遗留 / 说明**：旧版 `save.ini`（version=1）会被忽略并从头开始（新关卡布局变了，需重玩一遍全环）；用户在 run 目录的旧存档即属此类。run 副本的 exe 与 `assets/islands/island_01.ini` 均已同步为新版。

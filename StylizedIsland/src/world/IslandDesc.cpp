@@ -159,6 +159,8 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
     // B-11：登顶判定数据——半径（缺省沿用结构体默认）+ 必经交互物 id（逗号分隔，空 = 只看位置）
     ini.GetFloat("route", "summit_radius", summitRadius);
     summitRequires = SplitIds(ini.GetString("route", "summit_requires", ""));
+    // 环岛门链：GameFlow 按 flow 顺序逐个把交互物作为目标点推进（空 = 旧行为按 kind 分批）
+    flowOrder = SplitIds(ini.GetString("route", "flow", ""));
     if (summitRadius <= 0.0f) {
         LogError("INI [route] summit_radius 必须为正（当前 %.1f）", summitRadius);
         ok = false;
@@ -271,7 +273,7 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
     }
 
     WarnUnknownKeys(ini, "island", {"id", "name", "style", "seed", "center", "radius", "world_size"});
-    WarnUnknownKeys(ini, "route", {"dock", "spawn", "summit", "summit_radius", "summit_requires"});
+    WarnUnknownKeys(ini, "route", {"dock", "spawn", "summit", "summit_radius", "summit_requires", "flow"});
     WarnUnknownKeys(ini, "style", {});   // [style] 的键由 B-04 StylePack 定义，CP0 先全部视为未实现
 
     // ── 批次2：跳跃平台 [jump.01] … [jump.NN]（断桥桥面 / 跳台石台）──

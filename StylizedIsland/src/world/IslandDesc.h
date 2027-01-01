@@ -74,6 +74,7 @@ struct IslandDesc {
     IslandPoint summit;              // 山顶（登顶判定中心）
     float summitRadius = 10.0f;      // B-11 登顶判定半径（米，[route] summit_radius）
     std::vector<std::string> summitRequires;   // B-11 登顶前必须完成的交互物 id（[route] summit_requires，逗号分隔）
+    std::vector<std::string> flowOrder;        // 环岛门链：GameFlow 顺序推进的交互物 id（[route] flow，逗号分隔；空 = 旧行为按 kind 分批）
     std::vector<LandmarkDesc> landmarks;
     std::vector<InteractableDesc> interactables;   // B-06 交互物列表
     std::vector<CollectibleDesc> collectibles;     // B-09 收集物列表（每岛 8 个）

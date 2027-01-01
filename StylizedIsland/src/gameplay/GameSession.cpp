@@ -198,7 +198,8 @@ void GameSession::Init(const Terrain& terrain) {
     // P2 V-12：第一关流程状态机（山顶 / 码头取岛数据；目标链由交互物状态驱动）
     if (m_world && m_world->IslandLoaded()) {
         const IslandDesc& d = m_world->Desc();
-        m_flow.Init(&m_world->Interactables(), d.summit.x, d.summit.z, d.summitRadius, d.dock.x, d.dock.z);
+        m_flow.Init(&m_world->Interactables(), d.summit.x, d.summit.z, d.summitRadius, d.dock.x, d.dock.z,
+                    &d.flowOrder);
     } else {
         m_flow.Init(nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -622,7 +623,8 @@ void GameSession::WriteSave() const {
     text.reserve(1024);
     text += "; 风之屿（第一关）存档 —— P2 V-17 可选落盘存档；删掉本文件即从头开始\n";
     char buf[192];
-    std::snprintf(buf, sizeof(buf), "version=1\nisland=%d\nstage=%d\nelapsed=%.2f\n", m_activeIsland,
+    // 版本 2（环岛全环）：FlowStage 枚举与交互物表变了（新增两盏存档灯），旧版存档不再兼容
+    std::snprintf(buf, sizeof(buf), "version=2\nisland=%d\nstage=%d\nelapsed=%.2f\n", m_activeIsland,
                   static_cast<int>(m_flow.Stage()), m_flow.Elapsed());
     text += buf;
     std::snprintf(buf, sizeof(buf), "save.has=%d\nsave.x=%.3f\nsave.z=%.3f\n", hasSave ? 1 : 0,
@@ -676,8 +678,8 @@ bool GameSession::TryLoadSave(const Terrain& terrain) {
         LogInfo("[V-17] 无存档（%s）：从头开始", SaveFilePath().c_str());
         return false;
     }
-    if (SaveInt(kv, "version", 0) != 1) {
-        LogInfo("[V-17] 存档版本不符（version=%d，期望 1）：忽略并从头开始", SaveInt(kv, "version", 0));
+    if (SaveInt(kv, "version", 0) != 2) {
+        LogInfo("[V-17] 存档版本不符（version=%d，期望 2）：忽略并从头开始", SaveInt(kv, "version", 0));
         return false;
     }
     const int island = SaveInt(kv, "island", 0);

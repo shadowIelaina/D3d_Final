@@ -65,13 +65,17 @@ XMFLOAT3 Lerp3(const XMFLOAT3& a, const XMFLOAT3& b, float t) {
     return XMFLOAT3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
 }
 
-// P2 V-13：GameFlow 阶段 → 顶部目标引导行文案（界面文案唯一来源仍是 UiText.h）
-const char* ObjectiveTextForStage(FlowStage stage) {
-    switch (stage) {
+// P2 V-13 / 环岛全环：GameFlow 阶段 + 当前门 → 顶部目标引导行文案（界面文案唯一来源仍是 UiText.h）
+const char* ObjectiveTextForFlow(const GameFlow& flow) {
+    switch (flow.Stage()) {
         case FlowStage::Intro: return UiText::ObjectiveIntro;
-        case FlowStage::ToLantern: return UiText::ObjectiveLantern;
-        case FlowStage::ToRock: return UiText::ObjectiveRock;
-        case FlowStage::ToBlock: return UiText::ObjectiveBlock;
+        case FlowStage::Gates:
+            switch (flow.GateKind()) {
+                case InteractKind::Light: return UiText::ObjectiveLantern;
+                case InteractKind::Break: return UiText::ObjectiveRock;
+                case InteractKind::Push: return UiText::ObjectiveBlock;
+                default: return UiText::ObjectiveSummit;
+            }
         case FlowStage::ToSummit: return UiText::ObjectiveSummit;
         case FlowStage::Cleared: return UiText::ObjectiveClear;
         case FlowStage::Epilogue: return UiText::ObjectiveLeave;
@@ -79,21 +83,24 @@ const char* ObjectiveTextForStage(FlowStage stage) {
     }
 }
 
-// P4 V-29：流程阶段 → 太阳时段（开场上午 → 逐段缓降 → 登顶结算黄金时刻）
+// P4 V-29 / 环岛全环：太阳时段（开场上午 → 随门链推进逐段缓降 → 登顶结算黄金时刻）
 //   高度同时决定色温 / 天空色板 / 雾色（RecomputeSun 里一套推导），所以只改这两个角就够。
 //   方位也随流程微移：太阳更偏西 → 结算环绕时是斜逆光、影子拉长。
 struct SunStageTime {
     float elevation;
     float azimuth;
 };
-SunStageTime SunTimeForStage(FlowStage stage) {
-    switch (stage) {
-        case FlowStage::ToRock: return {0.66f, 0.80f};
-        case FlowStage::ToBlock: return {0.58f, 0.88f};
+SunStageTime SunTimeForFlow(const GameFlow& flow) {
+    switch (flow.Stage()) {
+        case FlowStage::Gates: {
+            // 门链进度 0→1：上午 (0.74, 0.72) 平滑降到 (0.58, 0.88)，与旧 ToRock→ToBlock 区间同幅
+            const float t = flow.GateProgress01();
+            return {0.74f + (0.58f - 0.74f) * t, 0.72f + (0.88f - 0.72f) * t};
+        }
         case FlowStage::ToSummit: return {0.50f, 0.96f};
         case FlowStage::Cleared:
         case FlowStage::Epilogue: return {0.40f, 1.06f};   // 黄金时刻：低角度暖金 + 斜逆光
-        default: return {0.74f, 0.72f};                    // Intro / ToLantern：默认上午（原值）
+        default: return {0.74f, 0.72f};                    // Intro：默认上午（原值）
     }
 }
 constexpr float kSunStageTau = 1.15f;   // 缓动时间常数（秒）：≈3 s 收敛 95%，阶段切换不跳变
@@ -124,17 +131,20 @@ void LoadDebrisParams(const std::wstring& iniPath, DebrisPass::Params& p) {
     if (ini.GetFloat("fx.debris", "dust_rise", f) && f >= 0.0f) p.dustRise = f;
 }
 
-// 批次2：神导光柱的阶段色（HDR 显示色，写进 beacon_beam 顶点色 + extra.y 自发光吃 Bloom，
+// 批次2 / 环岛全环：神导光柱的位置色（HDR 显示色，写进 beacon_beam 顶点色 + extra.y 自发光吃 Bloom，
 //   与 lantern_glow 同口径：过阈值才起辉）：
-//   ToLantern 金（石灯）/ ToRock 青（击石）/ ToBlock 紫（推块）/ ToSummit 红（登顶）/ 其余金
-XMFLOAT4 BeaconColorForStage(FlowStage stage) {
-    switch (stage) {
-    case FlowStage::ToLantern: return XMFLOAT4(1.80f, 1.48f, 0.76f, 0.0f);
-    case FlowStage::ToRock:    return XMFLOAT4(0.81f, 1.58f, 1.66f, 0.0f);
-    case FlowStage::ToBlock:   return XMFLOAT4(1.30f, 0.86f, 1.71f, 0.0f);
-    case FlowStage::ToSummit:  return XMFLOAT4(1.71f, 0.72f, 0.65f, 0.0f);
-    default:                   return XMFLOAT4(1.80f, 1.53f, 0.90f, 0.0f);
+//   当前门按交互类型着色：Light 金（石灯）/ Break 青（击石）/ Push 紫（推块）/ ToSummit 红（登顶）/ 其余金
+XMFLOAT4 BeaconColorForFlow(const GameFlow& flow) {
+    if (flow.Stage() == FlowStage::Gates) {
+        switch (flow.GateKind()) {
+            case InteractKind::Light: return XMFLOAT4(1.80f, 1.48f, 0.76f, 0.0f);
+            case InteractKind::Break: return XMFLOAT4(0.81f, 1.58f, 1.66f, 0.0f);
+            case InteractKind::Push: return XMFLOAT4(1.30f, 0.86f, 1.71f, 0.0f);
+            default: break;
+        }
     }
+    if (flow.Stage() == FlowStage::ToSummit) return XMFLOAT4(1.71f, 0.72f, 0.65f, 0.0f);
+    return XMFLOAT4(1.80f, 1.53f, 0.90f, 0.0f);
 }
 }  // namespace
 
@@ -498,8 +508,7 @@ void Renderer::RecomputeSun() {
 // ─────────────────────────────────────────────────────────────
 void Renderer::UpdateSunStage(float deltaSeconds) {
     if (deltaSeconds <= 0.0f) return;
-    const FlowStage stage = m_gameSession.Flow().Inited() ? m_gameSession.Flow().Stage() : FlowStage::Intro;
-    const SunStageTime target = SunTimeForStage(stage);
+    const SunStageTime target = SunTimeForFlow(m_gameSession.Flow());
     const float de = target.elevation - m_sunElevation;
     const float da = target.azimuth - m_sunAzimuth;
     if (std::fabs(de) < 1e-4f && std::fabs(da) < 1e-4f) return;   // 已到位：不动天空色板
@@ -844,8 +853,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_gameSession.Flow().Objective(ox, oz);
             const bool hide = !m_gameSession.Flow().Inited() ||
                               m_gameSession.Flow().Stage() == FlowStage::Epilogue;
-            m_props.UpdateBeacon(ox, oz, BeaconColorForStage(m_gameSession.Flow().Stage()), hide, m_uploader,
-                                 m_terrain);
+            m_props.UpdateBeacon(ox, oz, BeaconColorForFlow(m_gameSession.Flow()), hide, m_uploader, m_terrain);
         }
         // P1 V-16：收集物外观——悬浮 / 缓慢自转 / 拾取缩没；拾取那一帧复用碎石池放一小簇金色闪屑
         m_collectibles.Update(ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds), m_world, m_terrain);
@@ -1265,7 +1273,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             }
             m_navOverlay.SetTopInsetPx(topInset);
             // P2 V-13：顶部目标引导行文案随 GameFlow 阶段切换（--demo-ui 假数据源不参与流程）
-            const char* objectiveText = m_demoUi ? nullptr : ObjectiveTextForStage(m_gameSession.Flow().Stage());
+            const char* objectiveText = m_demoUi ? nullptr : ObjectiveTextForFlow(m_gameSession.Flow());
             // P2 V-14/V-15：流程演出叠层（开场字幕 + 淡入黑场 / 登顶金色横幅 + 结算面板）
             FlowUi flowUi{};
             flowUi.introActive = m_gameSession.IntroActive();
