@@ -227,8 +227,9 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
     if (!m_propsGenerated) {
         if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
-            // 批次11：excludeBoat=true——旧自由探索时期摆在东侧海滩的装饰小帆船移除（船由驾船系统放在码头）
-            m_props.Place(m_terrain, m_vegetation, worldSeed, true);
+            // 批次19：恢复小船实例（excludeBoat=false）——该实例即玩家可见的小船（由驾船系统同步到码头位置），
+            //   批次11 误传 true 把船整个隐藏掉了（用户反馈「我的船去哪里了」）
+            m_props.Place(m_terrain, m_vegetation, worldSeed, false);
             // P1.5 H-04：主角换成正版 KayKit Knight 逐帧烘焙网格（缺文件时保留程序化 Q 版兜底）
             m_props.LoadHero(ResolveAssetRoot() + L"/hero.sihero");
         }

@@ -346,8 +346,8 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
 
     // 亮部：直射走 R 色阶；shadow 保持连续乘积（V-20 软边 / V-21 级联混合不受影响）
     // 批次13：受光面过亮 → 直射系数 1.0 → 0.82（亮部收回一档多，暗部不动，仍保留清晰明暗对比）
-    // 批次18：亮部直射 0.88（受光鲜明不过曝），配合标准画面投影与档位环境光形成清晰明暗对比
-    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.88f;
+    // 批次19：亮部仍过亮 → 直射系数 0.88 → 0.74（受光面收一档，投影对比保留）
+    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.74f;
 
     // 阴影部 → 闭塞暗部：同一个 shadow 连续过渡，软边与级联混合带上不会留新硬边
     const float shadowMix = 1.0f - shadow;
