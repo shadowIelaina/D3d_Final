@@ -96,7 +96,7 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 //   SI_RIM_IN_SHADOW    ：Rim 在 CSM 阴影里的保留比例（1 = 完全不管遮挡，0 = 只在受光侧）
 // 说明：阴影可见度 shadow 仍是连续乘积，所以 V-20 的软阴影边缘与 V-21 的级联混合不会被量化。
 // ─────────────────────────────────────────────────────────────
-#define SI_SHADOW_HUE_SHIFT 0.28f
+#define SI_SHADOW_HUE_SHIFT 0.35f
 // 批次17：明暗对比校准——阴影补光回收到中档（暗部仍可读绿但不灰亮），亮部直射提回 0.90 拉开对比
 #define SI_SHADOW_AMBIENT 1.00f
 #define SI_OCCLUSION_TINT float3(0.33f, 0.40f, 0.68f)
@@ -346,7 +346,8 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
 
     // 亮部：直射走 R 色阶；shadow 保持连续乘积（V-20 软边 / V-21 级联混合不受影响）
     // 批次13：受光面过亮 → 直射系数 1.0 → 0.82（亮部收回一档多，暗部不动，仍保留清晰明暗对比）
-    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.90f;
+    // 批次18：亮部直射 0.88（受光鲜明不过曝），配合标准画面投影与档位环境光形成清晰明暗对比
+    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.88f;
 
     // 阴影部 → 闭塞暗部：同一个 shadow 连续过渡，软边与级联混合带上不会留新硬边
     const float shadowMix = 1.0f - shadow;
@@ -359,9 +360,9 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     const float3 shadeHue = lerp(ambTint, SI_SHADOW_TINT, SI_SHADOW_HUE_SHIFT);
     const float3 shadeTone = lerp(shadeHue, SI_OCCLUSION_TINT, occMask) * lerp(tier.g, tier.b, occMask);
     float3 ambientLit = albedo * ambTint * gFrame.sunColor.a;
-    ambientLit = lerp(ambientLit, albedo * ambTint * 1.50f, 0.35f);
+    ambientLit = lerp(ambientLit, albedo * ambTint * 1.55f, 0.35f);
     float3 ambientTier = albedo * shadeTone * gFrame.sunColor.a;
-    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.80f, 0.35f) * SI_SHADOW_AMBIENT;
+    ambientTier = lerp(ambientTier, albedo * shadeTone * 1.55f, 0.35f) * SI_SHADOW_AMBIENT;
     const float3 ambient = lerp(ambientLit, ambientTier, shadowMix);
 
     // 风格化高光块：用 smoothstep 切出干净的亮斑（粗糙材质几乎不反光，避免噪点闪碎）

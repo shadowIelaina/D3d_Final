@@ -142,7 +142,10 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
     constexpr float kRadius = 100.0f;
 
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
-        const XMVECTOR lightEye = center - sun * (kRadius * 2.0f + 50.0f);
+        // 批次18：光照相机改到太阳侧（center + sun*d）沿 -sun 俯视 —— 深度 = 距太阳远近（标准阴影约定）：
+        //   反侧（-sun）在大范围盒下会把多道山脊之间的受光面误判为阴影（大片假阴影/整屏发暗）；
+        //   太阳侧则只让真正被遮挡处落影，世界锚定矩阵保证阴影不随玩家移动。
+        const XMVECTOR lightEye = center + sun * (kRadius * 2.0f + 50.0f);
         const XMMATRIX lightView = XMMatrixLookAtLH(lightEye, center, up);
         const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-kRadius, kRadius, -kRadius, kRadius, 0.0f,
                                                                    kRadius * 4.0f + 200.0f);
