@@ -258,14 +258,22 @@ void Terrain::ApplyTrailShaping(const std::vector<XMFLOAT2>& trail,
     }
 
     // 3) 空间索引：4 m 粗格，每格存「可能影响本格」的折线节点（距节点 ≤ reach + 1 格）
-    //   抬填控制：上坡侧（原地形高于台面）按台面削平 → 挖出平踏面 + 土坎；
-    //   下坡侧只垫 kFill 比例（矮肩），绝不抬高海岸 / 压陡下坡（否则海滩会被垫成 >38° 不可走）。
-    constexpr float kHalfW = 1.9f;      // 上坡侧台面半宽（被噪声 ±0.35 m 调制）
-    constexpr float kBlend = 2.8f;      // 上坡侧削壁 → 原地形的过渡带
-    constexpr float kHalfWDown = 1.2f;  // 下坡侧垫肩半宽
-    constexpr float kBlendDown = 2.6f;  // 下坡侧过渡带
-    constexpr float kFill = 0.30f;      // 下坡侧抬升比例（只垫一点路肩）
-    constexpr float kReach = std::max(kHalfW + 0.35f + kBlend, kHalfWDown + 0.2f + kBlendDown) + 0.3f;
+    //   批次6 根治「路肩卡脚」：上坡侧不再是「1.9 m 台面 + 2.8 m 陡削壁」（切出的土坎 45~55°，
+    //   比 38° 可走坡度陡，玩家踩到路面外缘就被隐形墙挡住）。改为「坡率封顶削坡」：
+    //     从踏面边缘起，把高于 target + kBankSlope·(d-halfW) 的山体削掉——
+    //     高于此斜面的山体被削成 kBankSlope（23.7°）的缓坡土坎（与沿线爬坡合成约 ≤35° 仍可走），
+    //     低于此斜面的自然缓坡原样保留。影响半径 kCutR1（10 m）处平滑收回。
+    //   下坡侧仍只垫 kFill 比例（矮肩），绝不抬高海岸 / 压陡下坡。
+    constexpr float kHalfW = 1.9f;       // 踏面半宽（被噪声 ±0.35 m 调制）
+    constexpr float kBankSlope = 0.44f;  // 上坡削坡封顶坡率 tan(23.7°)；与沿线爬坡（≤~27°）合成仍 ≤35° 可走
+    constexpr float kCutR0 = 7.0f;       // 削坡全量保持到 7.0 m
+    constexpr float kCutR1 = 10.0f;      // 10.0 m 平滑收回原地形
+    constexpr float kHalfWDown = 1.2f;   // 下坡侧垫肩半宽
+    constexpr float kBlendDown = 2.6f;   // 下坡侧过渡带
+    constexpr float kFill = 0.30f;       // 下坡侧抬升比例（只垫一点路肩）
+    constexpr float kHalfWNotch = 1.05f; // 岩石隘口「窄槽」雕刻半宽（近隘口 3 m 内改用窄槽：只沿中心线压平，
+    constexpr float kBlendNotch = 1.25f; //   两侧仍留天然陡壁 → 走廊仍 ≤2.6 m 岩石照旧堵死，但上坡打石头的路不卡脚）
+    constexpr float kReach = std::max(kCutR1, kHalfWDown + 0.2f + kBlendDown) + 0.4f;
     constexpr float kCell = 4.0f;
     const int gridDim = static_cast<int>(std::ceil(kWorldSize / kCell));
     std::vector<std::vector<int>> buckets(static_cast<size_t>(gridDim) * gridDim);
@@ -336,37 +344,55 @@ void Terrain::ApplyTrailShaping(const std::vector<XMFLOAT2>& trail,
                     const float target = smooth[static_cast<size_t>(bestSeg)] +
                                          (smooth[static_cast<size_t>(bestSeg + 1)] -
                                           smooth[static_cast<size_t>(bestSeg)]) * bestT;
-                    const float delta = target - hOrig;
+                    const float halfW = kHalfW + wob * 0.7f;
+                    // 上坡封顶斜面：从踏面边缘起按 kBankSlope 抬升，高于此面的山体削掉
+                    const float ramp = target + kBankSlope * std::max(d - halfW, 0.0f);
 
-                    float w = 0.0f;
-                    float fill = 1.0f;
-                    if (delta <= 0.0f) {
-                        // 上坡侧：削到台面高程
-                        const float halfW = kHalfW + wob * 0.7f;
-                        w = 1.0f - SmoothStep(halfW, halfW + kBlend, d);
-                    } else {
-                        // 下坡侧：只垫矮肩
-                        const float halfW = kHalfWDown + wob * 0.4f;
-                        w = 1.0f - SmoothStep(halfW, halfW + kBlendDown, d);
-                        fill = kFill;
-                    }
-                    w *= land;
-                    if (w <= 0.0f) continue;
+                    if (land <= 0.0f) continue;
 
-                    // 隘口保护：岩石门附近保留天然窄口
+                    // 隘口因子：岩石门 3 m 内 = 0（窄槽模式），3→7.5 m 平滑过渡到 1（正常宽台地模式）
                     float protect = 1.0f;
                     for (const XMFLOAT2& c : keepNarrow) {
                         const float ddx = x - c.x, ddz = z - c.y;
                         protect = std::min(protect, Smooth01((std::sqrt(ddx * ddx + ddz * ddz) - 3.0f) / 4.5f));
                     }
-                    if (protect <= 0.0f) continue;
-                    w *= protect;
 
-                    m_heights[idx] = hOrig + delta * w * fill;
+                    // A) 宽台地雕刻（离隘口较远）：上坡按封顶斜面削坡，下坡只垫 30% 矮肩
+                    float hWide = hOrig;
+                    if (hOrig > ramp) {
+                        const float w = (1.0f - SmoothStep(kCutR0, kCutR1, d)) * land;
+                        if (w > 0.0f) hWide = hOrig - (hOrig - ramp) * w;
+                    } else if (hOrig < target) {
+                        const float midW = kHalfWDown + wob * 0.4f;
+                        const float w = (1.0f - SmoothStep(midW, midW + kBlendDown, d)) * land;
+                        if (w > 0.0f) hWide = hOrig + (target - hOrig) * w * kFill;
+                    }
 
-                    const float tread = (1.0f - SmoothStep(0.9f, 2.1f + wob * 0.8f, d)) * land * protect;
+                    // B) 隘口窄槽雕刻（岩石门 3 m 内）：只把中心线 ~2 m 宽压成平缓槽底（削到 target），
+                    //    两侧 1.25 m 过渡后仍是天然陡壁 → 不卡脚、又不会把隘口拓宽成能绕过岩石
+                    float hTight = hOrig;
+                    {
+                        const float hwT = kHalfWNotch + wob * 0.25f;
+                        const float wT = (1.0f - SmoothStep(hwT, hwT + kBlendNotch, d)) * land;
+                        if (wT > 0.0f) {
+                            if (hOrig > target) {
+                                hTight = hOrig - (hOrig - target) * wT;
+                            } else {
+                                hTight = hOrig + (target - hOrig) * wT * kFill;
+                            }
+                        }
+                    }
+
+                    float newH = hWide;
+                    if (protect < 1.0f) newH = hTight + (hWide - hTight) * protect;
+                    if (std::fabs(newH - hOrig) < 0.001f) continue;
+                    m_heights[idx] = newH;
+
+                    // 踩实土路 splat：正常段宽 ~3.6 m；隘口窄槽收窄 ~2.7 m，仍顺路画到岩石脚下
+                    const float edge = 1.8f + wob * 0.4f - (1.0f - protect) * 0.45f;
+                    const float tread = (1.0f - SmoothStep(0.8f, edge, d)) * land;
                     if (tread > m_trailMask[idx]) m_trailMask[idx] = tread;
-                    if (w > 0.05f) ++carved;
+                    if (std::fabs(newH - hOrig) > 0.02f) ++carved;
                 }
             }
         }
@@ -377,8 +403,10 @@ void Terrain::ApplyTrailShaping(const std::vector<XMFLOAT2>& trail,
         const float dx = trail[i + 1].x - trail[i].x, dz = trail[i + 1].y - trail[i].y;
         length += std::sqrt(dx * dx + dz * dz);
     }
-    LogInfo("关卡地形雕刻：沿主线 %.0f m 压出山腰台地（上坡削壁半宽 %.1f m / 过渡 %.1f m；下坡垫肩 %.0f%%），"
-            "雕刻 %zu 采样点", length, kHalfW, kBlend, kFill * 100.0f, carved);
+    LogInfo("关卡地形雕刻：沿主线 %.0f m 压出山腰台地（踏面半宽 %.1f m；上坡封顶坡率 %.2f ≤%.0f° 削至 %.1f m 收回；"
+            "隘口 3 m 内窄槽半宽 %.2f m；下坡垫肩 %.0f%%），雕刻 %zu 采样点",
+            length, kHalfW, kBankSlope, std::atan(kBankSlope) * 57.2958f, kCutR1, kHalfWNotch, kFill * 100.0f,
+            carved);
 }
 
 void Terrain::BakeSplat(uint32_t seed) {
