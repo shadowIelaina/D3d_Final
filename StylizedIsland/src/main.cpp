@@ -5,10 +5,13 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cwchar>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "audio/Audio.h"
 #include "core/Log.h"
@@ -325,6 +328,75 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::LogInfo("--flow-sim 结束（岛 %u），code=%d", islandId, code);
         si::LogShutdown();
         return code;
+    }
+
+    // 批次2：--probe="x1,z1;x2,z2;..." —— 沿折线每 1 m 采样 QuerySurface（高度/坡度/水深/可走），
+    //   供关卡摆位（断桥/跳台石阶）选点与跳距核对；无窗口、无 GPU，与 --dump-world 同一条数据加载路径。
+    if (std::wcsstr(GetCommandLineW(), L"--probe=") != nullptr) {
+        const uint32_t islandId = ParseIslandArg();
+        si::WorldRuntime world;
+        const bool loadedIni = world.LoadIsland(islandId);
+        const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
+        si::Terrain terrain;
+        terrain.Generate(seed);
+        const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
+        if (!ok) {
+            si::LogError("--probe 失败：岛 %u 加载/建岛失败", islandId);
+            si::LogShutdown();
+            return 1;
+        }
+
+        // 解析折线顶点："x1,z1;x2,z2;..."（容忍空格与引号——PowerShell 会把引号一并传进来）
+        const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--probe=") + 8;
+        std::vector<std::pair<float, float>> pts;
+        const wchar_t* q = p;
+        while (*q != L'\0') {
+            while (*q == L'"' || *q == L';' || *q == L' ') ++q;
+            if (*q == L'\0') break;
+            wchar_t* end = nullptr;
+            const float x = std::wcstof(q, &end);
+            float z = 0.0f;
+            bool got = false;
+            if (end != q && *end == L',') {
+                const wchar_t* q2 = end + 1;
+                z = std::wcstof(q2, &end);
+                got = (end != q2);
+            }
+            if (!got) break;
+            pts.emplace_back(x, z);
+            q = end;
+            while (*q == L';' || *q == L' ') ++q;
+        }
+        if (pts.size() < 2) {
+            si::LogError("--probe 至少需要 2 个顶点（--probe=\"x1,z1;x2,z2\"）");
+            si::LogShutdown();
+            return 1;
+        }
+        si::LogInfo("--probe 折线 %zu 顶点，1 m 步进采样：idx     x      z   height  slope  depth  walk  kind",
+                    pts.size());
+        int idx = 0;
+        auto sampleAt = [&](float x, float z) {
+            const si::SurfaceInfo s = world.QuerySurface(x, z);
+            const DirectX::XMFLOAT3 n = terrain.NormalAt(x, z);
+            const float slope = std::acos(std::min(1.0f, std::fabs(n.y))) * 180.0f / 3.14159265f;
+            si::LogInfo("  [%3d] %7.1f %7.1f  %6.2f  %5.1f  %6.2f   %d   %d", idx, x, z, s.height, slope, s.depth,
+                        s.walkable ? 1 : 0, static_cast<int>(s.kind));
+            ++idx;
+        };
+        for (size_t i = 0; i + 1 < pts.size(); ++i) {
+            const float dx = pts[i + 1].first - pts[i].first;
+            const float dz = pts[i + 1].second - pts[i].second;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            const int steps = std::max(1, static_cast<int>(std::ceil(len)));
+            for (int sIdx = 0; sIdx < steps; ++sIdx) {   // 折点交给下一段起点采样，避免重复
+                const float t = static_cast<float>(sIdx) / static_cast<float>(steps);
+                sampleAt(pts[i].first + dx * t, pts[i].second + dz * t);
+            }
+        }
+        sampleAt(pts.back().first, pts.back().second);
+        si::LogInfo("--probe 结束（岛 %u），共 %d 个采样点", islandId, idx);
+        si::LogShutdown();
+        return 0;
     }
 
     // P1.5 H-04：--hero-check 只读 assets/hero.sihero 做格式/段表自检（无窗口、无 GPU）
