@@ -4,7 +4,8 @@
 //   · 冷蓝紫阴影 + 抬升的暗部
 //   · 收敛型风格化高光块（不是写实 GGX 尾巴）
 //   · 暖色边缘光（Rim）
-//   · CSM 3 级阴影采样（V-20：中心 0/1 判定 + 半影区 Poisson Disk + 每像素旋转）
+//   · CSM 3 级阴影采样（V-20：中心 0/1 判定 + 半影区 Poisson Disk + 每像素旋转；
+//     V-22：PCSS 遮挡体搜索，半影宽度随遮挡距离变化 —— 贴地硬、悬空软）
 //   · 距离雾（与地平线色统一，产生空气透视）
 // 说明：本头文件按工程约定直接声明阴影资源（t2 / s1），
 //       对应 TerrainPass 根签名的 3 张连续 SRV 表与比较采样器。
@@ -59,6 +60,28 @@ static const float3 SI_SHADOW_TINT = float3(0.40f, 0.47f, 0.72f);
 #define SI_SHADOW_NORMAL_SLOPE 0.85f
 #define SI_SHADOW_BIAS_TEXELS 1.60f
 #define SI_SHADOW_BIAS_CONST 0.00030f
+
+// ─────────────────────────────────────────────────────────────
+// V-22 PCSS 真半影（改这里即可调）
+//   V-20 是「固定核半径的 Poisson」：无论遮挡体贴地还是悬在头顶，半影宽度都一样，
+//   所以树冠和岩石根部看起来一样软。V-22 在这之上加一步 blocker search：
+//     ① 在「请求核半径 × SEARCH_SCALE」的范围内用 8 个方向探针找遮挡体，累计其深度；
+//     ② 半影宽度(世界米) = (接收面到遮挡体的光向距离) × LIGHT_SIZE；
+//     ③ 把宽度换成 uv 半径，并 clamp 在 [0.75, SI_PCSS_MAX_TEXELS] 纹素之间做 Poisson。
+//   → 贴地的遮挡（岩石根部、角色脚下、栏杆底）半影只有 1 个纹素量级 = 硬边；
+//     悬空的遮挡（树冠、鸟居横梁、屋檐）半影随高度变宽 = 虚边，这就是「近实远虚」。
+//   SI_PCSS_LIGHT_SIZE：光源角尺寸（tan 值）。太阳实际约 0.0047（0.26°），直接用会几乎全硬，
+//     这里取 0.10（≈5.7°）做为**风格化柔和度**，与赛璐璐的克制软阴影一致。
+//   SI_PCSS_SEARCH_SCALE：遮挡搜索半径 = 请求核 × 该系数（太小找不到远遮挡、半影偏窄）。
+//   SI_PCSS_MAX_TEXELS：半影上限（纹素）。V-20 的核只有 1~2.5 纹素，PCSS 必须能画得更宽，
+//     否则「悬空遮挡」只会被钳回原核、等于没做；这里给 4 纹素（0 级约 0.12 m）作为上限
+//     （实测 10 纹素会出大斜坡 + 颗粒，4 纹素才是「软而不糊」），
+//     Poisson 仍是 16 点，宽度变大不吃额外采样，靠每像素旋转 + TAA 消噪。
+//   置 SI_PCSS_SEARCH_SCALE 为 0 即退回 V-20 的固定核（A/B 对比用）。
+// ─────────────────────────────────────────────────────────────
+#define SI_PCSS_LIGHT_SIZE 0.16f
+#define SI_PCSS_SEARCH_SCALE 3.0f
+#define SI_PCSS_MAX_TEXELS 4.0f
 
 // ─────────────────────────────────────────────────────────────
 // V-23 三级阴影色阶 / V-24 阴影色相与明暗交界暖色带（改这里即可调）
@@ -166,14 +189,44 @@ float SampleCascade(float3 worldPos, float3 N, float2 pixel, uint cascade, uint 
     if (litSum > 8.5f) return 1.0f;                          // 完全受光：不付 Poisson 采样
     if (litSum < 0.5f) return lerp(1.0f, 0.0f, fade);        // 完全遮挡：直接压到阴影强度
 
-    // ── 3) 半影区：整盘按每像素角度旋转后做 Poisson 采样 ──
+    // ── 3) 半影区：V-22 PCSS —— 先估遮挡体距离，再按距离定半影宽度，最后做 Poisson ──
     const float angle = ShadowDiskAngle(pixel);
     const float ca = cos(angle);
     const float sa = sin(angle);
+
+    // 3a) blocker search：8 方向探针（半径 = 请求核 × SEARCH_SCALE），用 Load 直接读深度
+    //     （比较采样器给不出深度值，这里按纹素坐标 Load，越界钳制，不需要额外采样器）
+    float2 penumbra = radius;
+    if (SI_PCSS_SEARCH_SCALE > 0.0f) {
+        const float shadowSize = 1.0f / texelSize;              // 阴影图边长
+        const int2 sizeI = int2(shadowSize, shadowSize);
+        const float2 searchR = radius * SI_PCSS_SEARCH_SCALE;   // uv
+        float blockerSum = 0.0f;
+        float blockerCount = 0.0f;
+        [unroll] for (uint b = 0u; b < 8u; ++b) {
+            const float2 q = probeDirs[b] * searchR;
+            const float2 uvB = uv + float2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
+            const int2 px = clamp(int2(uvB * shadowSize), int2(0, 0), sizeI - 1);
+            const float zB = gShadowMap.Load(int4(px, (int)cascade, 0));
+            if (zB < compareDepth) {                 // 该探针里有比接收面更近的几何 = 遮挡体
+                blockerSum += zB;
+                blockerCount += 1.0f;
+            }
+        }
+        if (blockerCount > 0.0f) {
+            // 沿光线方向的世界距离（米）：投影深度差 × 本级深度范围
+            const float gapMeters = max(compareDepth - blockerSum / blockerCount, 0.0f) * depthRange;
+            // 半影宽度(米) → uv 半径：本级 uv 跨度对应 2×级联半径
+            const float uvPerMeter = 1.0f / (2.0f * cascadeRadius);
+            penumbra = clamp(gapMeters * SI_PCSS_LIGHT_SIZE * uvPerMeter, texelSize * 0.75f,
+                             texelSize * SI_PCSS_MAX_TEXELS);
+        }
+    }
+
     float sum = center;
     [unroll] for (uint i = 0u; i < SI_SHADOW_POISSON_SAMPLES; ++i) {
         const uint idx = (i * 16u) / SI_SHADOW_POISSON_SAMPLES;   // 8/12/16 点均可均匀取子集
-        const float2 q = kPoissonDisk16[idx] * radius;
+        const float2 q = kPoissonDisk16[idx] * penumbra;
         sum += gShadowMap.SampleCmpLevelZero(gShadowSampler,
                                             float3(uv + float2(q.x * ca - q.y * sa, q.x * sa + q.y * ca), cascade),
                                             compareDepth);
