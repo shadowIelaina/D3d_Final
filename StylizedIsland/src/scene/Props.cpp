@@ -956,7 +956,55 @@ void Props::SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain
             arc += 1.0f;
         }
     }
-    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩；路肩外 %.1f m，主引导由地形台地承担）",
+    // 批次24：可选分岔支线石灯笼——沿 [side.NN] 折线每 8 m 一对（比主线 38 m 密 → 岔路口一眼可见、沿路指到观景点）
+    for (const SideTrailDesc& st : d.sideTrails) {
+        float sArc = 0.0f;
+        float sSince = 1e9f;
+        for (size_t i = 0; i + 1 < st.path.size(); ++i) {
+            const float ax = st.path[i].x, az = st.path[i].z;
+            const float bx = st.path[i + 1].x, bz = st.path[i + 1].z;
+            const float dx = bx - ax, dz = bz - az;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len < 0.5f) continue;
+            const float dirX = dx / len, dirZ = dz / len;
+            const float yaw = std::atan2(dirX, dirZ);
+            const float pxr = -dirZ, pzr = dirX;
+            for (float t = 0.0f; t < len; t += 1.0f) {
+                const float px = ax + dirX * t;
+                const float pz = az + dirZ * t;
+                if (sArc >= 4.0f && sSince >= 8.0f) {
+                    for (int side = 0; side < 2; ++side) {
+                        const float lx = px + (side ? -pxr : pxr) * 2.4f;
+                        const float lz = pz + (side ? -pzr : pzr) * 2.4f;
+                        const float h = terrain.HeightAt(lx, lz);
+                        if (h < 0.35f || tooClose(lx, lz)) continue;
+                        PropInstance inst{};
+                        inst.position = XMFLOAT3(lx, h - 0.05f, lz);
+                        inst.yaw = yaw;
+                        inst.scale = kScale;
+                        inst.tint = 0.5f;
+                        inst.outline = 0.9f;
+                        AddInstance(static_cast<uint32_t>(body), inst);
+                        if (glow >= 0) {
+                            PropInstance g{};
+                            g.position = inst.position;
+                            g.yaw = yaw;
+                            g.scale = kScale;
+                            g.outline = 0.0f;
+                            AddInstance(static_cast<uint32_t>(glow), g);
+                        }
+                        BuildContactMesh(terrain, lx, lz, 0.55f, 0.20f);
+                        ++placed;
+                    }
+                    sSince = 0.0f;
+                }
+                sSince += 1.0f;
+                sArc += 1.0f;
+            }
+        }
+    }
+
+    LogInfo("参道灯笼线就绪：%d 尊装饰石灯笼（小号 %.1f 倍 + 常亮发光罩；路肩外 %.1f m，主引导由地形台地承担；含支线岔道加密灯）",
             placed, kScale, kOff);
 }
 
