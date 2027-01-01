@@ -203,7 +203,14 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
     if (!m_vegetationGenerated) {
-        m_vegetation.Generate(m_terrain, worldSeed);
+        // 存档石灯周围保持通透（不长树/灌木/大石），保证拾光存档点亮眼可见
+        std::vector<XMFLOAT2> clearings;
+        if (islandLoaded) {
+            for (const InteractableDesc& it : m_world.Desc().interactables) {
+                if (it.kind == InteractKind::Light) clearings.emplace_back(it.x, it.z);
+            }
+        }
+        m_vegetation.Generate(m_terrain, worldSeed, clearings);
         m_vegetationGenerated = true;
     }
     // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
