@@ -62,6 +62,8 @@ KEEP_ORDER = [
 CASUAL_HIDE = ["Knight_Helmet", "Knight_Cape", "1H_Sword", "Spike_Shield"]
 
 # 选用动画（顺序即 sihero 里的 clip 顺序，改顺序要同步 src/gameplay/HeroAnim.h）
+# 批次1跳跃：Jump_Start（起跳，一次性）→ Jump_Idle（滞空循环）→ Jump_Land（落地，一次性），
+# 追加在表尾——前面的 clip 帧号不变，HeroAnim.h 的 kHeroClips 需同步追加同名表项。
 KEEP_CLIPS = [
     ("Idle", True),
     ("Walking_A", True),
@@ -69,6 +71,9 @@ KEEP_CLIPS = [
     ("Interact", False),
     ("1H_Melee_Attack_Chop", False),
     ("Cheer", False),
+    ("Jump_Start", False),
+    ("Jump_Idle", True),
+    ("Jump_Land", False),
 ]
 
 COMPONENT = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}

@@ -10,7 +10,7 @@
 #pragma once
 
 #define SI_HERO_VERT_COUNT 5227
-#define SI_HERO_FRAME_COUNT 88
+#define SI_HERO_FRAME_COUNT 118
 
 StructuredBuffer<float3> gHeroAnim : register(t3);
 

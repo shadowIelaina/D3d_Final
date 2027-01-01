@@ -33,6 +33,7 @@ struct GameActions {
     float zoom = 0.0f;
 
     bool sprint = false;        // Shift 按住
+    bool jumpPressed = false;   // Space 边沿：地面起跳（空中/水中忽略）
     bool interactPressed = false;   // E 边沿：交互 / 上下船
     bool toggleMapPressed = false;  // M 边沿
     bool backPressed = false;        // Esc 边沿

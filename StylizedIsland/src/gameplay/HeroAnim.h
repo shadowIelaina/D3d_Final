@@ -5,7 +5,8 @@
 //   · 输出「A/B 两姿态各两帧 + 两个插值系数 + 混合权重」，喂给 shaders/common/HeroAnim.hlsl
 //   · 数据来自 assets/hero.sihero（tools/bake_hero.py 烘焙），帧号是「绝对帧号」：
 //       Idle 0..12 / Walking_A 13..25 / Running_A 26..35 / Interact 36..52 /
-//       Chop 53..66 / Cheer 67..87（共 88 帧，12 fps）
+//       Chop 53..66 / Cheer 67..87 / Jump_Start 88..95 / Jump_Idle 96..108 / Jump_Land 109..117
+//       （共 118 帧，12 fps）
 //   · 与 dl 无关的常量都放这里，烘焙脚本与本文件必须同步（--hero-check 会核对）
 // ─────────────────────────────────────────────────────────────
 #include <DirectXMath.h>
@@ -18,8 +19,8 @@ namespace si {
 
 // hero.sihero 的顶点数 / 帧数：顶点着色器里 SI_HERO_VERT_COUNT / SI_HERO_FRAME_COUNT 必须等于这两个值
 inline constexpr uint32_t kHeroVertexCount = 5227;
-inline constexpr uint32_t kHeroFrameCount = 88;
-static_assert(kHeroFrameCount == 88, "需同步 shaders/common/HeroAnim.hlsl 的 SI_HERO_FRAME_COUNT");
+inline constexpr uint32_t kHeroFrameCount = 118;
+static_assert(kHeroFrameCount == 118, "需同步 shaders/common/HeroAnim.hlsl 的 SI_HERO_FRAME_COUNT");
 // 动画表是「块主序」：kind * (F*N) + frame * N + vid，kind = 0 位置 / 1 着色法线 / 2 描边平滑法线
 // （不是按帧交错的 (frame*3+kind)*N —— 写成那样会让位置以 3 倍速前进并在后半段读到法线段）
 
@@ -30,7 +31,10 @@ enum class HeroClip : uint8_t {
     Interact = 3,
     Chop = 4,
     Cheer = 5,
-    Count = 6,
+    JumpStart = 6,
+    JumpAir = 7,
+    JumpLand = 8,
+    Count = 9,
 };
 
 struct HeroClipDesc {
@@ -46,6 +50,9 @@ inline constexpr HeroClipDesc kHeroClips[static_cast<size_t>(HeroClip::Count)] =
     {"Interact", 36, 17, false},
     {"1H_Melee_Attack_Chop", 53, 14, false},
     {"Cheer", 67, 21, false},
+    {"Jump_Start", 88, 8, false},     // 起跳（一次性，播完转滞空循环）
+    {"Jump_Idle", 96, 13, true},      // 滞空循环
+    {"Jump_Land", 109, 9, false},     // 落地（一次性，播完回 Idle/Walk/Run）
 };
 
 // 喂给 GPU 的两组 float4（对应 PerFrameConstants.heroAnim0 / heroAnim1）
@@ -98,6 +105,9 @@ private:
         float frac = 0.0f;
     };
 
+    // 批次1跳跃子状态（pose.onGround 边沿驱动；基础层走 Jump 剪辑，交叉淡入复用既有机制）
+    enum class JumpPhase : uint8_t { None = 0, Rise, Air, Land };
+
     struct Action {
         HeroClip clip = HeroClip::Interact;
         float time = 0.0f;
@@ -119,6 +129,8 @@ private:
     float m_prevTime = 0.0f;
     float m_baseMix = 1.0f;    // 0 = 还是旧 clip，1 = 完全切到新 clip
     Action m_action{};
+    JumpPhase m_jumpPhase = JumpPhase::None;   // 跳跃子状态
+    float m_jumpTime = 0.0f;                   // 当前跳跃段已播秒数
     bool m_hidden = false;
     bool m_started = false;
     float m_speed = 0.0f;

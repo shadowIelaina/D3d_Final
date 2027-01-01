@@ -2360,3 +2360,30 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - 本轮没重拍实机截图：沙箱里 `GetClientRect / GetWindowRect` 对游戏窗口都返回 0，截图脚本取不到画面；
   改由 `--dump-world` 的高度 / 可走性 / 走廊宽度保证「不悬空、不半埋、走得到」，实机观感留待下次复测。
 - 岛 2 数据未动（本轮只重整第一关）。
+
+### [A] 批次1：角色跳跃功能（2027-01-01，分支 `feat/a-player-jump`）
+
+**需求**：第一关线性化改造方案（用户确认）——先给主角加跳跃，为后续「断桥跳 / 跳台石阶 / 跳跃收集点」关卡元素打底。本批只做角色能力 + 动画，不改关卡数据。
+
+**实现**：
+
+1. **跳跃物理**（`src/gameplay/PlayerController.{h,cpp}`）：
+   - `Space` 边沿在地面且不在水中时起跳：`kJumpGravity 22 m/s²`（风格化重力，现实 9.8 太「漂」）、`kJumpHeight 1.2 m` → 起跳初速 `kJumpLaunchSpeed 7.27 m/s = √(2gh)`，总滞空 ≈0.66 s，能上 0.9~1.1 m 的台。
+   - 新增 `AirMove`：空中沿用地面同一套相机相对方向 + 最短弧转身，只挡交互物碰撞（不做坡度/台阶/涉水检查）；无输入原地起跳。
+   - 落地判定：`y += vy·dt` 后与 `GroundHeight`（QuerySurface/HeightAt）比较截断；**落进深水（surface < 海平面）不置 `onGround`**，交给 GameSession 的 FallGuard 按既有规则送回存档点——跳跃不会绕过落水惩罚。
+   - `Init / TeleportTo` 清零 `m_vy`；`PlayerPose.onGround` 直接复用，**GameContract.h 零改动**。
+2. **输入映射**（`GameInput.{h,cpp}`）：`GameActions.jumpPressed`（Space 边沿，`!mapOpen` 分支内，海图打开冻结操控时为 false）。
+3. **滞空豁免**（`GameSession.cpp` FallGuard）：判定条件追加 `m_player.Pose().onGround`——空中飞跃水面不算落水；落深水落地帧照常触发。
+4. **跳跃动画**（三件套同步）：
+   - `tools/bake_hero.py`：`KEEP_CLIPS` 尾部追加 `Jump_Start(一次性) / Jump_Idle(循环) / Jump_Land(一次性)`，重烘焙 `hero.sihero` → **118 帧 / 9 段 / 21.36 MB**（Jump_Start 88..95 / Jump_Idle 96..108 / Jump_Land 109..117；前 6 段帧号不变）。
+   - `HeroAnim.h`：`kHeroFrameCount 118`、`HeroClip` 追加 `JumpStart/JumpAir/JumpLand`、`kHeroClips` 同步表项；`HeroAnim.cpp` 加 `JumpPhase` 子状态机（`pose.onGround` 边沿驱动：None→Rise→Air→Land→None；落水边沿直接收尾），基础段选择优先跳跃段、否则按速度 Idle/Walk/Run，交叉淡入复用既有机制。
+   - `shaders/common/HeroAnim.hlsl`：`SI_HERO_FRAME_COUNT 88 → 118`（与 C++ 常量、sihero 头三方一致）。
+5. **自检扩展**（`main.cpp --anim-sim`）：新增用例 8——起跳/滞空/落地三段帧号区间断言 + 播完回 Idle。踩坑：**交叉淡入期间新剪辑帧号在 B 层 `anim0.w`**（旧剪辑在 `anim0.x`），首版断言读错字段报「Jump_Start 帧应在 88..95」，改为统一读 `anim0.w` 后通过。
+
+**验证**：Release 构建 **exit 0、无 warning**；`--anim-sim` **全部断言通过**（含新跳跃用例）；`--hero-check` OK（v=5227 f=118，9 段表与 C++ 常量一致）；`--flow-sim` 岛 1 / 岛 2 双 PASS（FallGuard 滞空豁免不影响关卡链）。进程已启动（PID 12932）供实机试手感。
+
+**遗留 / 下一步**：
+- 烘焙用便携 Python（tools/python）曾随 e6dc873 清理，本轮从 `b15a603` 临时恢复使用后已移除；后续重烘焙可 `git checkout b15a603 -- StylizedIsland/tools/python`。
+- 批次 2：断桥跳 + 跳台石阶 + 跳跃收集点摆位 + 神导光柱 / 参道灯笼线 / 出生构图（线性引导三件套）。
+- 批次 3：`verify-route` 跳跃可达性 BFS（跳高 ≤1.2 m / 跨口 ≤2.5 m）+ `flow-sim` 跳跃段用例 + `DEMO_SCRIPT.md` 键位表补 Space。
+- 实机待验：跳高手感（1.2 m 是否合适）、空中转向灵敏度、落地过渡是否自然、跳跃中开图/上船/漫游边界情况。

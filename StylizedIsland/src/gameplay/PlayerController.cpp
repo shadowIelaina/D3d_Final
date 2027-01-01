@@ -32,6 +32,7 @@ void PlayerController::Init(const Terrain& terrain) {
     m_pose.speed = 0.0f;
     m_pose.onGround = true;
     m_pose.inWater = false;
+    m_vy = 0.0f;
 }
 
 void PlayerController::TeleportTo(float x, float z, const Terrain& terrain) {
@@ -41,6 +42,7 @@ void PlayerController::TeleportTo(float x, float z, const Terrain& terrain) {
     m_pose.speed = 0.0f;
     m_pose.onGround = true;
     m_pose.inWater = false;
+    m_vy = 0.0f;
 }
 
 // P2 V-18：推块跟随——石块缓动时把同帧位移原样补给玩家（推的人跟着走，不会被甩在原地）。
@@ -75,7 +77,68 @@ void PlayerController::FaceToward(float x, float z) {
     }
 }
 
+void PlayerController::AirMove(float deltaSeconds, const GameActions& actions, const Terrain& terrain) {
+    // ── 空中水平操控（批次1）：与地面同一套相机相对方向，保持走/跑速度可转向；
+    //    不做坡度/台阶/涉水检查（空中越过它们），只挡交互物（未碎岩石/石灯/石块）──
+    const float targetSpeed = actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed;
+    const float moveLen = std::sqrt(actions.moveX * actions.moveX + actions.moveZ * actions.moveZ);
+    if (moveLen > 1e-4f) {
+        const float nx = actions.moveX / moveLen;
+        const float nz = actions.moveZ / moveLen;
+        const float sv = std::sin(m_viewYaw);
+        const float cv = std::cos(m_viewYaw);
+        const float dirX = nx * cv + nz * sv;
+        const float dirZ = -nx * sv + nz * cv;
+        const float step = targetSpeed * deltaSeconds;
+        const float nextX = m_pose.x + dirX * step;
+        const float nextZ = m_pose.z + dirZ * step;
+        if (!(m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius))) {
+            m_pose.x = nextX;
+            m_pose.z = nextZ;
+            m_pose.speed = targetSpeed;
+        } else {
+            m_pose.speed = 0.0f;
+        }
+
+        // 空中同样平滑转身（与地面同一套最短弧指数趋近）
+        const float targetYaw = std::atan2(dirX, dirZ);
+        float dyaw = targetYaw - m_yaw;
+        while (dyaw > kPi) dyaw -= 2.0f * kPi;
+        while (dyaw < -kPi) dyaw += 2.0f * kPi;
+        m_yaw += dyaw * (1.0f - std::exp(-kTurnRate * deltaSeconds));
+        if (m_yaw > kPi) m_yaw -= 2.0f * kPi;
+        if (m_yaw < -kPi) m_yaw += 2.0f * kPi;
+    } else {
+        m_pose.speed = 0.0f;
+    }
+}
+
 void PlayerController::Update(float deltaSeconds, const GameActions& actions, const Terrain& terrain) {
+    // ── 跳跃（批次1）：地面且不在水中时响应 Space 边沿 ──
+    if (m_pose.onGround && !m_pose.inWater && actions.jumpPressed) {
+        m_vy = kJumpLaunchSpeed;
+        m_pose.onGround = false;
+    }
+
+    // ── 空中：重力积分 + 空中水平操控 + 落地判定 ──
+    if (!m_pose.onGround) {
+        m_vy -= kJumpGravity * deltaSeconds;
+        AirMove(deltaSeconds, actions, terrain);
+        m_pose.y += m_vy * deltaSeconds;
+
+        const float groundH = GroundHeight(m_world, terrain, m_pose.x, m_pose.z);
+        if (m_pose.y <= groundH) {
+            // 落到表面：陆地 = 落地；水面以下 = 落水（不置 onGround，FallGuard 会送回存档点）
+            const bool landInWater = groundH < kSeaLevel;
+            m_pose.y = groundH;
+            m_vy = 0.0f;
+            m_pose.onGround = !landInWater;
+            m_pose.inWater = landInWater;
+        }
+        m_pose.yaw = m_yaw;
+        return;
+    }
+
     // ── 目标速度（走/跑） ──
     const float targetSpeed = actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed;
 

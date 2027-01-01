@@ -225,6 +225,26 @@ bool RunAnimSim() {
     check(anim.Hidden(), "驾船应隐藏角色");
     check(anim.Pose().anim1.z <= 0.0001f, "隐藏时不应残留一次性动作权重");
 
+    // 8) 批次1跳跃：起跳 Jump_Start（88..95）→ 滞空 Jump_Idle（96..108）→ 落地 Jump_Land（109..117）→ 回 Idle
+    //   注意：切换段会走 kFadeState 交叉淡入，新剪辑帧号在 B 层 anim0.w（旧剪辑在 anim0.x），
+    //   所以帧区间断言统一读 anim0.w（无论 mix 是否到 1，无一次性动作时它恒 = 新基础段当前帧）。
+    anim.Reset();
+    tick(0.3f, 0.0f, true);   // 预热到 Idle
+    check(std::string(anim.BaseClipName()) == "Idle", "跳跃用例前置应回 Idle");
+    pose.onGround = false;    // 离地边沿（起跳）
+    tick(0.1f, 0.0f, true);
+    check(std::string(anim.BaseClipName()) == "Jump_Start", "起跳应播 Jump_Start");
+    check(anim.Pose().anim0.w >= 88.0f && anim.Pose().anim0.w <= 95.0f, "Jump_Start 帧应在 88..95");
+    tick(0.8f, 0.0f, true);   // Rise 播完（0.583 s）→ 滞空循环
+    check(std::string(anim.BaseClipName()) == "Jump_Idle", "滞空应播 Jump_Idle");
+    check(anim.Pose().anim0.w >= 96.0f && anim.Pose().anim0.w <= 108.0f, "Jump_Idle 帧应在 96..108");
+    pose.onGround = true;     // 落地边沿
+    tick(0.1f, 0.0f, true);
+    check(std::string(anim.BaseClipName()) == "Jump_Land", "落地应播 Jump_Land");
+    check(anim.Pose().anim0.w >= 109.0f && anim.Pose().anim0.w <= 117.0f, "Jump_Land 帧应在 109..117");
+    tick(0.8f, 0.0f, true);   // Land 播完（0.667 s）→ 回 Idle
+    check(std::string(anim.BaseClipName()) == "Idle", "落地播完应回 Idle");
+
     si::LogInfo("--anim-sim 结束：%s", ok ? "全部断言通过" : "存在失败项");
     return ok;
 }

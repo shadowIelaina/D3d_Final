@@ -413,7 +413,10 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     // 3.3) P2 V-17：落水 / 走出关卡边界 / 掉出世界 → 短表现后回当前存档点
     //   判定用与行走同一份 QuerySurface（水深）与岛域边界；滞回/豁免在 FallGuard（纯逻辑，--flow-sim 覆盖）。
     //   驾船在深水是正常玩法，开图/漫游/过渡冻结玩法 → 不判定；表现期间由上面的 Cine 分支接管。
-    if (m_mode == GameMode::OnFoot && !m_mapOpen && m_world && m_world->IslandLoaded()) {
+    //   批次1跳跃：滞空（onGround=false）时不判定——跳过水面不算落水；落进深水落地时
+    //   PlayerController 不置 onGround，下一帧这里照常触发送回存档点。
+    if (m_mode == GameMode::OnFoot && !m_mapOpen && m_world && m_world->IslandLoaded() &&
+        m_player.Pose().onGround) {
         const PlayerPose& pp = m_player.Pose();
         const SurfaceInfo surface = m_world->QuerySurface(pp.x, pp.z);
         const IslandDesc& desc = m_world->Desc();
