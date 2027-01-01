@@ -345,7 +345,8 @@ float3 StylizedShade(float3 albedo, float3 N, float3 V, float3 worldPos, float s
     const float3 termTint = lerp(float3(1.0f, 1.0f, 1.0f), SI_TERM_WARM, term);
 
     // 亮部：直射走 R 色阶；shadow 保持连续乘积（V-20 软边 / V-21 级联混合不受影响）
-    float3 lit = albedo * tier.r * sun * shadow * termTint;
+    // 批次13：受光面过亮 → 直射系数 1.0 → 0.82（亮部收回一档多，暗部不动，仍保留清晰明暗对比）
+    float3 lit = albedo * tier.r * sun * shadow * termTint * 0.82f;
 
     // 阴影部 → 闭塞暗部：同一个 shadow 连续过渡，软边与级联混合带上不会留新硬边
     const float shadowMix = 1.0f - shadow;

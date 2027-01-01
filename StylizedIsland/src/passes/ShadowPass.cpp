@@ -117,9 +117,14 @@ void ShadowPass::Destroy() {
 
 void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, float cameraNear, float cameraFar,
                         float cameraDistance, const XMFLOAT3& sunDir, PerFrameConstants& pfc) {
-    // 批次12 回退：恢复「随相机视锥的 CSM」（参考图中之前的效果：明亮日光 + 清晰投影 + 明暗对比）。
-    //   批次9-11 试过世界锚定静态阴影盒，但大范围正交盒下地形遮挡关系与级联包围球不同 → 实测整屏落入阴影
-    //   （调试灰度输出全黑、去掉 shadow 项画面亮度 41→183），导致「很暗、没有明暗对比」；按用户要求回退到原 CSM。
+    // 批次13：世界锚定静态阴影（**阴影不再随玩家/相机动**），并修正光照相机朝向：
+    //   批次9-11 失败（整屏落影）的根因是 lightEye 放在太阳反侧（center - sun*d），正交深度轴与遮挡关系颠倒；
+    //   现把光照相机放在太阳侧（center + sun*d）沿 -sun 俯视：近→远 = 顺光→背光，标准深度比较与法线偏移成立。
+    //   整座岛用一块固定正交盒（可玩主线包围盒；纹素 ~0.098 m、世界原点对齐），玩家走到哪阴影都固定在世界。
+    (void)invViewProj;
+    (void)cameraPos;
+    (void)cameraNear;
+    (void)cameraFar;
     static constexpr float kSplitRatios[kCascadeCount] = {0.35f, 0.85f, 2.20f};
     static constexpr float kSplitFarLimit[kCascadeCount] = {0.50f, 0.75f, 0.95f};
     float splits[kCascadeCount]{};
@@ -129,53 +134,22 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
                                cameraFar * kSplitFarLimit[c]);
     }
 
-    const XMVECTOR eye = XMVectorSet(cameraPos.x, cameraPos.y, cameraPos.z, 1.0f);
-    const XMMATRIX invVP = invViewProj;
-
-    // 四条视锥角射线（远平面 z=1）
-    XMVECTOR rays[4];
-    {
-        const float xs[4] = {-1.0f, 1.0f, -1.0f, 1.0f};
-        const float ys[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
-        for (int i = 0; i < 4; ++i) {
-            const XMVECTOR farP = XMVector3TransformCoord(XMVectorSet(xs[i], ys[i], 1.0f, 1.0f), invVP);
-            rays[i] = XMVector3Normalize(farP - eye);
-        }
-    }
-
     const XMVECTOR sun = XMVector3Normalize(XMVectorSet(sunDir.x, sunDir.y, sunDir.z, 0.0f));
     const float sunY = XMVectorGetY(sun);
     const XMVECTOR up = (std::fabs(sunY) > 0.95f) ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f) : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
 
+    const XMVECTOR center = XMVectorSet(-14.0f, 25.0f, 62.0f, 1.0f);   // 可玩主线包围盒中心
+    constexpr float kRadius = 100.0f;                                    // 覆盖整条主线（纹素 200/2048 ≈ 0.098 m）
+
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
-        const float nearD = (c == 0) ? cameraNear : splits[c - 1];
-        const float farD = splits[c];
-
-        // 8 个角点 → 包围球
-        XMVECTOR corners[8];
-        for (int i = 0; i < 4; ++i) {
-            corners[i] = eye + rays[i] * nearD;
-            corners[i + 4] = eye + rays[i] * farD;
-        }
-        XMVECTOR center = XMVectorZero();
-        for (int i = 0; i < 8; ++i) center += corners[i];
-        center *= (1.0f / 8.0f);
-
-        float radius = 0.0f;
-        for (int i = 0; i < 8; ++i) {
-            const float d = XMVectorGetX(XMVector3Length(corners[i] - center));
-            radius = std::max(radius, d);
-        }
-        // 量化包围半径，减少相机移动时的阴影抖动
-        radius = std::ceil(radius * 8.0f) / 8.0f + 1.0f;
-
-        const XMVECTOR lightEye = center - sun * (radius * 2.0f + 50.0f);
+        // 光照相机在太阳一侧，沿 -sun 照相：深度 = 距太阳的远近（标准阴影深度序）
+        const XMVECTOR lightEye = center + sun * (kRadius * 2.0f + 50.0f);
         const XMMATRIX lightView = XMMatrixLookAtLH(lightEye, center, up);
-        const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-radius, radius, -radius, radius, 0.0f,
-                                                                   radius * 4.0f + 200.0f);
+        const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-kRadius, kRadius, -kRadius, kRadius, 0.0f,
+                                                                   kRadius * 4.0f + 200.0f);
         XMMATRIX lightVP = lightView * lightProj;
 
-        // 纹素对齐：把世界原点投影到阴影 NDC，按纹素尺寸取整后平移矩阵
+        // 纹素对齐（世界锚定：矩阵只随太阳方位/高度变，不随相机/玩家位置变 → 阴影不移动）
         const XMVECTOR originNdc = XMVector3TransformCoord(XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f), lightVP);
         const float texelNdc = 2.0f / static_cast<float>(kSize);
         const float dx = std::round(XMVectorGetX(originNdc) / texelNdc) * texelNdc - XMVectorGetX(originNdc);
@@ -185,7 +159,7 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
 
         XMStoreFloat4x4(&m_matrices[c], lightVP);
         pfc.lightViewProj[c] = m_matrices[c];
-        texelWorld[c] = 2.0f * radius / static_cast<float>(kSize);
+        texelWorld[c] = 2.0f * kRadius / static_cast<float>(kSize);
     }
 
     // V-27：xyz = 各级纹素世界尺寸，供接收端按「纹素 × tanθ」推导法线偏移与深度 bias
