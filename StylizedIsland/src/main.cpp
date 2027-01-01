@@ -342,6 +342,10 @@ public:
                             stage == si::FlowStage::Gates ? gs.Flow().CurrentGateId().c_str() : "TO_SUMMIT");
                 if (m_targetKind == si::InteractKind::Break) {
                     StartBridge(renderer);   // 西脊断桥两连跳（脚本化）
+                } else if (m_targetGateId == "1_lantern_03") {
+                    StartPadChain(renderer, "1_trial_a", false);   // 批次9：石灯3 → 石阶试炼 3 连跳 → 推块门
+                } else if (m_targetKind == si::InteractKind::Push) {
+                    StartPadChain(renderer, "1_trial_b", true);    // 批次9：推块入槽 → 风见台 3 连跳 → 收齐收集物 → 登顶
                 } else {
                     StartNextGate(renderer);
                 }
@@ -440,6 +444,115 @@ public:
             if (m_timer > 5.0f) Fail("跨缺口跳跃后未落地");
             break;
 
+        case Phase::PadApproach:
+            if (FollowPath(input, renderer)) {
+                si::LogInfo("[AUTO-WALK] 到达连跳集结位 @(%.2f, %.2f) → 连跳 %zu 块石台", pp.x, pp.z,
+                            m_padChain.size());
+                m_padIdx = 0;
+                m_padAir = false;
+                SetPhase(Phase::PadJump);
+            }
+            break;
+
+        case Phase::PadJump: {
+            if (m_padIdx >= m_padChain.size()) { SetPhase(Phase::PadExit); break; }
+            const si::JumpPadDesc& pad = m_padChain[m_padIdx];
+            const bool first = (m_padIdx == 0);
+            SteerDirection(input, renderer, pad.pos.x - pp.x, pad.pos.z - pp.z, !first);
+            if (!m_padAir) {
+                // 第一块：从地面步行跳上（同断桥脚本口径）；后续：从上一块石台冲刺跳——
+                //   按台顶高差解抛物线（v0=7.27 / g=22 / 冲刺 7.68 m/s）求「落到目标台心」的起跳 z，
+                //   上坡跳晚起、下坡跳早起，避免飞过头或差半步。
+                float trigZ = pad.pos.z + pad.halfZ + 1.42f;
+                if (!first) {
+                    const float dTop = pad.topY - m_padChain[m_padIdx - 1].topY;
+                    const float disc = std::max(0.0f, 7.27f * 7.27f - 44.0f * dTop);
+                    const float travel = 7.68f * (7.27f + std::sqrt(disc)) / 22.0f;
+                    trigZ = pad.pos.z + travel;
+                }
+                if (pp.onGround && pp.z <= trigZ) {
+                    PressJump(input);
+                    m_padAir = true;
+                    si::LogInfo("[AUTO-WALK] 连跳：%s起跳 → %s @(%.2f, %.2f, %.2f)", first ? "步行" : "冲刺",
+                                pad.id.c_str(), pp.x, pp.y, pp.z);
+                }
+                if (m_timer > 6.0f) Fail("连跳助跑超时");
+            } else if (pp.onGround) {
+                const si::SurfaceInfo s = world.QuerySurface(pp.x, pp.z);
+                // 石阶跳台在 QuerySurface 里报 Stair（kind=1）；桥面报 Bridge
+                if ((s.kind == si::SurfaceKind::Bridge || s.kind == si::SurfaceKind::Stair) &&
+                    std::fabs(s.height - pad.topY) < 0.4f) {
+                    si::LogInfo("[AUTO-WALK] 连跳：落在 %s 台顶 @(%.2f, %.2f, %.2f)", pad.id.c_str(), pp.x, pp.y,
+                                pp.z);
+                    m_padAir = false;
+                    ++m_padIdx;
+                    m_timer = 0.0f;
+                    if (m_padIdx >= m_padChain.size()) SetPhase(Phase::PadExit);
+                } else {
+                    si::LogInfo("[AUTO-WALK] 连跳失手：%s 落点 @(%.2f, %.2f) kind=%d h=%.2f（台顶 %.2f）",
+                                pad.id.c_str(), pp.x, pp.z, static_cast<int>(s.kind), s.height, pad.topY);
+                    Fail("连跳石台失手");
+                }
+            }
+            if (m_phase == Phase::PadJump && m_timer > 5.0f) Fail("连跳落地超时");
+            break;
+        }
+
+        case Phase::PadExit: {
+            // 从最后一块石台走跳离开：朝下一段主线方向（A → 推块门；B → 山顶鸟居）
+            const si::WorldRuntime& w = world;
+            float ex = -2.0f - pp.x, ez = -14.0f - pp.z;
+            if (!m_chainThenCollect) {
+                for (const si::InteractableDesc& q : w.Desc().interactables) {
+                    if (q.id == "1_block_01") { ex = q.x - pp.x; ez = q.z - pp.z; break; }
+                }
+            }
+            SteerDirection(input, renderer, ex, ez, false);
+            if (pp.onGround && !m_padAir) {
+                PressJump(input);
+                m_padAir = true;
+            }
+            if (m_padAir && pp.onGround && m_timer > 0.15f) {
+                m_padAir = false;
+                if (m_chainThenCollect) StartCollectAll(renderer);
+                else StartNextGate(renderer);
+            }
+            if (m_timer > 5.0f) Fail("离开跳台超时");
+            break;
+        }
+
+        case Phase::CollectAll: {
+            const si::IslandDesc& d = world.Desc();
+            if (m_collectIdx >= d.collectibles.size()) {
+                StartMoveToSummit(renderer);
+                break;
+            }
+            if (world.IsCollected(static_cast<uint16_t>(m_collectIdx))) {
+                ++m_collectIdx;
+                m_collectInit = false;
+                break;
+            }
+            if (!m_collectInit) {
+                const si::CollectibleDesc& c = d.collectibles[m_collectIdx];
+                if (!BeginMoveTo(renderer, c.pos.x, c.pos.z, c.name.c_str())) break;
+                m_collectInit = true;
+            }
+            const bool arrived = FollowPath(input, renderer);
+            if (world.IsCollected(static_cast<uint16_t>(m_collectIdx)) || arrived) {
+                if (!world.IsCollected(static_cast<uint16_t>(m_collectIdx))) {
+                    si::LogWarn("[AUTO-WALK] 到达收集点但未拾取：%s", d.collectibles[m_collectIdx].id.c_str());
+                } else {
+                    si::LogInfo("[AUTO-WALK] 收集完成：%s（%u / %zu）", d.collectibles[m_collectIdx].id.c_str(),
+                                world.CollectedCount(), world.CollectibleCount());
+                }
+                ++m_collectIdx;
+                m_collectInit = false;
+                m_timer = 0.0f;
+            }
+            if (m_timer > 45.0f) Fail("收集物行走超时");
+            break;
+        }
+
         case Phase::MoveToSummit:
             if (stage == si::FlowStage::Cleared) {
                 m_phase = Phase::Done;
@@ -462,7 +575,7 @@ private:
 
     enum class Phase {
         WaitIntro = 0, MoveToInteract, DoInteract, MoveToBridge, BridgeStage, BridgeAirA, BridgeOnA,
-        BridgeAirB, MoveToSummit, Done, Failed,
+        BridgeAirB, PadApproach, PadJump, PadExit, CollectAll, MoveToSummit, Done, Failed,
     };
 
     static const char* PhaseName(Phase p) {
@@ -475,6 +588,10 @@ private:
         case Phase::BridgeAirA: return "BridgeAirA";
         case Phase::BridgeOnA: return "BridgeOnA";
         case Phase::BridgeAirB: return "BridgeAirB";
+        case Phase::PadApproach: return "PadApproach";
+        case Phase::PadJump: return "PadJump";
+        case Phase::PadExit: return "PadExit";
+        case Phase::CollectAll: return "CollectAll";
         case Phase::MoveToSummit: return "MoveToSummit";
         case Phase::Done: return "Done";
         default: return "Failed";
@@ -514,7 +631,9 @@ private:
             const float x = ax + dx * t, z = az + dz * t;
             const si::SurfaceInfo s = w.QuerySurface(x, z);
             if (!s.walkable || s.depth > 0.0f || s.height < 0.2f) return false;
-            if (std::fabs(s.height - prev.height) > si::kStepHeight) return false;
+            // 批次9：上台阶 ≤0.45 m；允许从石台/矮台缘向下迈出 ≤0.75 m（走下连跳石台继续赶路；不跨悬崖）
+            if (s.height - prev.height > si::kStepHeight) return false;
+            if (prev.height - s.height > 0.75f) return false;
             if (w.CollidesInteractable(x, z, 0.40f)) return false;
             // 跳台侧壁（地面口径：高差 > 台阶高度才算墙，脚点用它进入本采样点之前的高度）
             if (w.CollidesJumpPad(x, z, prev.height, si::kStepHeight)) return false;
@@ -725,6 +844,32 @@ private:
         SetPhase(Phase::MoveToBridge);
     }
 
+    // 批次9：主线连跳石台脚本（"1_trial_a" 石阶试炼 / "1_trial_b" 风见台）——按 z 由北向南顺序 3 连跳
+    void StartPadChain(si::Renderer& renderer, const char* idPrefix, bool thenCollect) {
+        const si::IslandDesc& d = renderer.WorldRef().Desc();
+        m_padChain.clear();
+        for (const si::JumpPadDesc& p : d.jumpPads) {
+            if (p.kind == "step" && p.id.rfind(idPrefix, 0) == 0) m_padChain.push_back(p);
+        }
+        std::sort(m_padChain.begin(), m_padChain.end(),
+                  [](const si::JumpPadDesc& a, const si::JumpPadDesc& b) { return a.pos.z > b.pos.z; });
+        if (m_padChain.empty()) { Fail("岛数据缺连跳石台（step）"); return; }
+        m_chainThenCollect = thenCollect;
+        const si::JumpPadDesc& first = m_padChain.front();
+        const float gx = first.pos.x;
+        const float gz = first.pos.z + first.halfZ + 2.0f;
+        if (!BeginMoveTo(renderer, gx, gz, thenCollect ? "风见台连跳集结位" : "石阶试炼连跳集结位")) return;
+        SetPhase(Phase::PadApproach);
+    }
+
+    void StartCollectAll(si::Renderer& renderer) {
+        si::LogInfo("[AUTO-WALK] 连跳完成 → 核对收集物（当前 %u / %zu）", renderer.WorldRef().CollectedCount(),
+                    renderer.WorldRef().CollectibleCount());
+        m_collectIdx = 0;
+        m_collectInit = false;
+        SetPhase(Phase::CollectAll);
+    }
+
     void StartMoveToSummit(const si::Renderer& renderer) {
         const si::IslandDesc& d = renderer.WorldRef().Desc();
         if (!BeginMoveTo(renderer, d.summit.x, d.summit.z, "山顶鸟居")) return;
@@ -826,6 +971,12 @@ private:
     size_t m_pathIdx = 0;
     float m_padATop = 0.0f;
     float m_padBTop = 0.0f;
+    std::vector<si::JumpPadDesc> m_padChain;
+    size_t m_padIdx = 0;
+    bool m_padAir = false;
+    bool m_chainThenCollect = false;
+    size_t m_collectIdx = 0;
+    bool m_collectInit = false;
     float m_goalX = 0.0f;
     float m_goalZ = 0.0f;
     std::string m_goalName;
@@ -1038,14 +1189,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         for (size_t i = 0; i + 1 < route.size(); ++i) {
             const bool startPad = onPad(route[i].first, route[i].second);
             const bool endPad = onPad(route[i + 1].first, route[i + 1].second);
-            if (startPad && endPad) {
-                // 批次7：主线必过跳（断桥跨地裂）——行走必摔沟底，不是踩空隐患；由下面 C 的桥跳断言覆盖
+            if (startPad) {
+                // 批次7/9：主线必过跳段（断桥跨地裂 / 石台连跳跨断沟）——行走必摔沟或从台缘走落，
+                //   不是踩空隐患；由下面 C 的断桥断言与支线(连跳)包线断言覆盖
                 ++jumpSegments;
-                si::LogInfo("  [跳跃段] #%zu (%.1f, %.1f)→(%.1f, %.1f) 两端为跳台：交给 C 桥跳断言验证",
+                si::LogInfo("  [跳跃段] #%zu (%.1f, %.1f)→(%.1f, %.1f) 起点为跳台：交给 C 跳台断言验证",
                             i, route[i].first, route[i].second, route[i + 1].first, route[i + 1].second);
                 continue;
             }
-            // 终点在跳台上：只审计到台前 2.4 m（台缘 0.45 m 台阶必挡步行，属跳跃段）
+            // 终点在跳台上：只审计到台前 2.4 m（台缘台阶必挡步行，属跳跃段）
             const float breakDist = endPad ? 2.4f : 1.2f;
             pc.TeleportTo(route[i].first, route[i].second, terrain);
             const float tx = route[i + 1].first, tz = route[i + 1].second;

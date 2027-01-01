@@ -380,9 +380,19 @@ bool RunFlowSim(const WorldRuntime& world) {
         flow.Objective(ox, oz);
         check(match(ox, oz, d.summit.x, d.summit.z), "登顶阶段目标点 = 山顶鸟居");
     }
+    // 批次9：登顶还要求收集物全部拾取——先模拟沿主线拾取 8/8，再进山顶判定
+    for (size_t i = 0; i < sim.CollectibleCount(); ++i) {
+        const CollectibleDesc& c = sim.Collectible(static_cast<uint16_t>(i));
+        sim.TryCollect(c.pos.x, c.pos.z);
+    }
     pp.x = d.summit.x;
     pp.z = d.summit.z;
-    const bool summit = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires);
+    // 先验证「未收齐不结束」：没收齐时山顶判定必须不触发（把已收集数按 0 传入）
+    check(!sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires, 0,
+                           static_cast<uint32_t>(sim.CollectibleCount())),
+          "收集物未收齐时登顶判定不触发（不会提前结束）");
+    const bool summit = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires,
+                                        sim.CollectedCount(), static_cast<uint32_t>(sim.CollectibleCount()));
     check(summit, "门链全部完成后登顶判定触发（SummitReached）");
     flow.Update(dt, true, false);
     check(flow.Stage() == FlowStage::Cleared && flow.Cleared(), "登顶 → CLEARED（第一关通关）");
@@ -503,9 +513,14 @@ bool RunFlowSim(const WorldRuntime& world) {
             check(flow.Stage() == FlowStage::ToSummit, "重开后全部门完成 → TO_SUMMIT");
         }
     }
+    for (size_t i = 0; i < sim.CollectibleCount(); ++i) {
+        const CollectibleDesc& c = sim.Collectible(static_cast<uint16_t>(i));
+        sim.TryCollect(c.pos.x, c.pos.z);
+    }
     pp.x = d.summit.x;
     pp.z = d.summit.z;
-    const bool summit2 = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires);
+    const bool summit2 = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires,
+                                         sim.CollectedCount(), static_cast<uint32_t>(sim.CollectibleCount()));
     flow.Update(dt, true, false);
     check(summit2 && flow.Stage() == FlowStage::Cleared, "重开后登顶 → CLEARED（第二遍通关）");
     flow.Update(dt, true, true);

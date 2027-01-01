@@ -407,7 +407,8 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     if (m_world && m_world->IslandLoaded() && m_mode == GameMode::OnFoot && !m_mapOpen) {
         const IslandDesc& desc = m_world->Desc();
         if (m_world->Interactables().CheckSummit(m_player.Pose(), desc.summit.x, desc.summit.z, desc.summitRadius,
-                                                 desc.summitRequires)) {
+                                                 desc.summitRequires, m_world->CollectedCount(),
+                                                 static_cast<uint32_t>(m_world->CollectibleCount()))) {
             LogInfo("[B-11] 登顶：岛 %u 山顶判定通过（半径 %.1f m，必经 %zu 个）", desc.id, desc.summitRadius,
                     desc.summitRequires.size());
         }

@@ -117,8 +117,15 @@ void ShadowPass::Destroy() {
 
 void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, float cameraNear, float cameraFar,
                         float cameraDistance, const XMFLOAT3& sunDir, PerFrameConstants& pfc) {
-    // 级联距离随视距自适应：近看时更细，远景全景也能覆盖整岛
-    // V-21：级联数（kMaxCascades）与阴影图边长（kSize）都是编译期配置，两张表与 kCascadeCount 一一对应
+    // 批次9：太阳阴影改为「世界锚定」——整座岛一块固定正交盒，**不再跟随相机/玩家**：
+    //   之前的级联随视锥每帧移动（阴影覆盖块/明暗边界总贴在玩家周围一块并随人移动，走哪跟哪）；
+    //   现在阴影投在世界固定位置（世界原点纹素对齐、矩阵恒定），玩家怎么移动阴影都不动，
+    //   只随慢速昼夜循环的太阳方位/高度自然变化。三级联共用同一世界盒（着色器按级取用结果一致）。
+    (void)invViewProj;
+    (void)cameraPos;
+    (void)cameraNear;
+    (void)cameraFar;
+    (void)cameraDistance;
     static constexpr float kSplitRatios[kCascadeCount] = {0.35f, 0.85f, 2.20f};
     static constexpr float kSplitFarLimit[kCascadeCount] = {0.50f, 0.75f, 0.95f};
     float splits[kCascadeCount]{};
@@ -128,53 +135,22 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
                                cameraFar * kSplitFarLimit[c]);
     }
 
-    const XMVECTOR eye = XMVectorSet(cameraPos.x, cameraPos.y, cameraPos.z, 1.0f);
-    const XMMATRIX invVP = invViewProj;
-
-    // 四条视锥角射线（远平面 z=1）
-    XMVECTOR rays[4];
-    {
-        const float xs[4] = {-1.0f, 1.0f, -1.0f, 1.0f};
-        const float ys[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
-        for (int i = 0; i < 4; ++i) {
-            const XMVECTOR farP = XMVector3TransformCoord(XMVectorSet(xs[i], ys[i], 1.0f, 1.0f), invVP);
-            rays[i] = XMVector3Normalize(farP - eye);
-        }
-    }
-
     const XMVECTOR sun = XMVector3Normalize(XMVectorSet(sunDir.x, sunDir.y, sunDir.z, 0.0f));
     const float sunY = XMVectorGetY(sun);
     const XMVECTOR up = (std::fabs(sunY) > 0.95f) ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f) : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
 
+    const XMVECTOR center = XMVectorSet(0.0f, 25.0f, 0.0f, 1.0f);   // 岛域中心（世界米，地形高度 0..60）
+    constexpr float kRadius = 178.0f;                                // 覆盖整座可玩岛（主岛半径 ~160 m + 余量）
+
     for (uint32_t c = 0; c < kCascadeCount; ++c) {
-        const float nearD = (c == 0) ? cameraNear : splits[c - 1];
-        const float farD = splits[c];
-
-        // 8 个角点 → 包围球
-        XMVECTOR corners[8];
-        for (int i = 0; i < 4; ++i) {
-            corners[i] = eye + rays[i] * nearD;
-            corners[i + 4] = eye + rays[i] * farD;
-        }
-        XMVECTOR center = XMVectorZero();
-        for (int i = 0; i < 8; ++i) center += corners[i];
-        center *= (1.0f / 8.0f);
-
-        float radius = 0.0f;
-        for (int i = 0; i < 8; ++i) {
-            const float d = XMVectorGetX(XMVector3Length(corners[i] - center));
-            radius = std::max(radius, d);
-        }
-        // 量化包围半径，减少相机移动时的阴影抖动
-        radius = std::ceil(radius * 8.0f) / 8.0f + 1.0f;
-
-        const XMVECTOR lightEye = center - sun * (radius * 2.0f + 50.0f);
+        const XMVECTOR lightEye = center - sun * (kRadius * 2.0f + 50.0f);
         const XMMATRIX lightView = XMMatrixLookAtLH(lightEye, center, up);
-        const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-radius, radius, -radius, radius, 0.0f,
-                                                                   radius * 4.0f + 200.0f);
+        const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-kRadius, kRadius, -kRadius, kRadius, 0.0f,
+                                                                   kRadius * 4.0f + 200.0f);
         XMMATRIX lightVP = lightView * lightProj;
 
-        // 纹素对齐：把世界原点投影到阴影 NDC，按纹素尺寸取整后平移矩阵
+        // 纹素对齐：把世界原点投影到阴影 NDC，按纹素尺寸取整后平移矩阵（世界锚定 → 矩阵随太阳方位变，
+        //   但不再随相机/玩家位置变）
         const XMVECTOR originNdc = XMVector3TransformCoord(XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f), lightVP);
         const float texelNdc = 2.0f / static_cast<float>(kSize);
         const float dx = std::round(XMVectorGetX(originNdc) / texelNdc) * texelNdc - XMVectorGetX(originNdc);
@@ -184,8 +160,7 @@ void ShadowPass::Update(const XMMATRIX& invViewProj, const XMFLOAT3& cameraPos, 
 
         XMStoreFloat4x4(&m_matrices[c], lightVP);
         pfc.lightViewProj[c] = m_matrices[c];
-        // V-27：一个纹素在该级联覆盖范围内的世界尺寸（正交投影：整级宽度 = 2 * radius）
-        texelWorld[c] = 2.0f * radius / static_cast<float>(kSize);
+        texelWorld[c] = 2.0f * kRadius / static_cast<float>(kSize);
     }
 
     // V-27：xyz = 各级纹素世界尺寸，供接收端按「纹素 × tanθ」推导法线偏移与深度 bias

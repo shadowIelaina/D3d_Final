@@ -279,13 +279,17 @@ InteractState InteractableSystem::State(uint16_t idx) const {
 }
 
 bool InteractableSystem::CheckSummit(const PlayerPose& player, float summitX, float summitZ,
-                                     float summitRadius, const std::vector<std::string>& requiredIds) {
+                                     float summitRadius, const std::vector<std::string>& requiredIds,
+                                     uint32_t collectedCount, uint32_t collectibleTotal) {
     if (m_summitReached) return false;   // 只触发一次
 
     // 位置判定
     const float dx = player.x - summitX;
     const float dz = player.z - summitZ;
     if (dx * dx + dz * dz > summitRadius * summitRadius) return false;
+
+    // 批次9：收集物未收齐不触发登顶结束（避免玩家走到山顶就提前结束、漏收物品）
+    if (collectedCount < collectibleTotal) return false;
 
     // 必经交互完成判定
     for (const std::string& req : requiredIds) {

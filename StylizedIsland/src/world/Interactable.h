@@ -99,10 +99,10 @@ public:
     const InteractableDesc& Desc(uint16_t idx) const { return m_items[idx]; }
     size_t Count() const { return m_items.size(); }
 
-    // 登顶判定：玩家进入山顶半径 + 所有"必经交互"已 Done
+    // 登顶判定：玩家进入山顶半径 + 所有"必经交互"已 Done + 收集物全部拾取（批次9：未收齐不结束）
     // requiredIds 由关卡数据指定（空 = 只看位置）；summitPos/summitRadius 来自 IslandDesc
     bool CheckSummit(const PlayerPose& player, float summitX, float summitZ, float summitRadius,
-                     const std::vector<std::string>& requiredIds);
+                     const std::vector<std::string>& requiredIds, uint32_t collectedCount, uint32_t collectibleTotal);
 
     // B-11：登顶是否已触发（用于日志/自检；CheckSummit 内置「只触发一次」）
     bool SummitReached() const { return m_summitReached; }
