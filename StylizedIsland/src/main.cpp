@@ -1048,6 +1048,66 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             }
         }
         si::LogInfo("--audit-falls B 完成：%d 个落水隐患点", waterHazards);
+
+        // C. 批次2 修复⑤：跳跃冲坡回归——主线 1 m 采样里「上一米可走 → 本米不可走」的陡坡边界，
+        //    从边界前一个可走采样点起跳并持续按前进（步行 / 冲刺两档），断言不会穿进地形
+        //    （y 不跌破该点地表 0.25 m 以上）；修复前冲刺跳冲向 41° 陡坡会穿入山体。
+        struct SteepSpot {
+            float x, z, dx, dz;
+        };
+        std::vector<SteepSpot> steepSpots;
+        for (size_t i = 0; i + 1 < route.size(); ++i) {
+            const float ax = route[i].first, az = route[i].second;
+            const float bx = route[i + 1].first, bz = route[i + 1].second;
+            const float vx = bx - ax, vz = bz - az;
+            const float len = std::sqrt(vx * vx + vz * vz);
+            if (len < 1e-3f) continue;
+            const float ux = vx / len, uz = vz / len;
+            bool prevWalk = false;
+            float px = ax, pz = az;
+            prevWalk = (world.QuerySurface(ax, az).walkable && world.QuerySurface(ax, az).height > 0.2f);
+            for (float t = 1.0f; t < len; t += 1.0f) {
+                const float x = ax + ux * t, z = az + uz * t;
+                const si::SurfaceInfo s = world.QuerySurface(x, z);
+                const bool walk = (s.walkable && s.height > 0.2f);
+                if (prevWalk && !walk) {
+                    steepSpots.push_back({px, pz, ux, uz});
+                }
+                prevWalk = walk;
+                px = x;
+                pz = z;
+            }
+        }
+        int jumpRuns = 0, jumpSinks = 0, jumpLanded = 0;
+        si::LogInfo("--audit-falls C：跳跃冲坡（步行/冲刺 两档 × %zu 个主线陡坡边界）", steepSpots.size());
+        for (const SteepSpot& sp : steepSpots) {
+            for (int variant = 0; variant < 2; ++variant) {
+                const bool sprint = (variant == 1);
+                pc.TeleportTo(sp.x, sp.z, terrain);
+                pc.SetViewYaw(std::atan2(sp.dx, sp.dz));
+                ++jumpRuns;
+                bool sank = false, landed = false;
+                for (int f = 0; f < 240; ++f) {
+                    act.moveX = 0.0f;
+                    act.moveZ = 1.0f;
+                    act.sprint = sprint;
+                    act.jumpPressed = (f % 30 == 0);   // 每 0.5 s 按一次跳；仅在着地时生效
+                    pc.Update(dt, act, terrain);
+                    const si::PlayerPose& q = pc.Pose();
+                    const si::SurfaceInfo s = world.QuerySurface(q.x, q.z);
+                    if (q.y < s.height - 0.25f) {
+                        ++jumpSinks;
+                        sank = true;
+                        si::LogInfo("  [跳坡穿地] 起点 (%.2f, %.2f) %s → 第 %d 帧穿入地形 @(%.2f, %.2f) y=%.2f 地表 %.2f",
+                                    sp.x, sp.z, sprint ? "冲刺" : "步行", f, q.x, q.z, q.y, s.height);
+                        break;
+                    }
+                    if (q.onGround) landed = true;
+                }
+                if (!sank && landed) ++jumpLanded;
+            }
+        }
+        si::LogInfo("--audit-falls C 完成：%d 次试跳，%d 次穿入地形，%d 次正常落地", jumpRuns, jumpSinks, jumpLanded);
         si::LogInfo("--audit-falls 结束（岛 %u）", islandId);
         si::LogShutdown();
         return 0;

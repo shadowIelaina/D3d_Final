@@ -95,7 +95,11 @@ void PlayerController::AirMove(float deltaSeconds, const GameActions& actions, c
         // 批次2 修复：空中同样不可穿入跳台侧壁（脚点低于台顶 −5 cm 时）——跳跃失败只会落在台旁，
         //   不会漂进台底卡进桥面网格；脚点高过台顶 −5 cm 后才放行（衔接落地穿越判定）
         const bool hitPadSide = m_world && m_world->CollidesJumpPad(nextX, nextZ, m_pose.y, 0.05f);
-        if (!(hitPadSide || (m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius)))) {
+        // 批次2 修复⑤：空中不可横向钻入「表面高于脚 +6 cm」的地形——陡坡/山体当墙挡住。
+        //   原先冲刺跳冲向 >40° 陡坡时地面抬升快过起跳上升，双脚落进坡面下，落地穿越判定永远不成立
+        //   → 穿进山体无限下落。6 cm 与落地穿越容差同口径：≤40° 的坡照常可跳着上，更陡的当墙。
+        const bool hitTerrain = m_world && m_world->QuerySurface(nextX, nextZ).height > m_pose.y + 0.06f;
+        if (!(hitPadSide || hitTerrain || (m_world && m_world->CollidesInteractable(nextX, nextZ, kPlayerRadius)))) {
             m_pose.x = nextX;
             m_pose.z = nextZ;
             m_pose.speed = targetSpeed;
@@ -135,7 +139,15 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
         //   不能「吸附」到台顶；继续下落，落到下方真实地形。水面以下 = 落水（FallGuard 送回存档点）。
         //   6 cm 容差：空中进入跳台 footprint 的下限是「台顶 − 5 cm」（CollidesJumpPad 空中阈值），
         //   恰在台顶下 0~5 cm 进入后下落时，prevY 可能只略低于台顶——不留容差会穿过台顶落到虚空。
-        if (m_vy <= 0.0f && prevY >= groundH - 0.06f && m_pose.y <= groundH) {
+        // 批次2 修复⑤：地形（非跳台）不设「从上方穿越」门槛——下降穿过地表就贴上去落地，
+        //   避免陡坡上 prevY 追不上坡面时穿进山体；跳台顶保留 6 cm 穿越容差防台底吸附。
+        bool onPadTop = false;
+        if (m_world) {
+            const SurfaceKind k = m_world->QuerySurface(m_pose.x, m_pose.z).kind;
+            onPadTop = (k == SurfaceKind::Stair || k == SurfaceKind::Bridge);
+        }
+        const bool crossOk = !onPadTop || prevY >= groundH - 0.06f;
+        if (m_vy <= 0.0f && crossOk && m_pose.y <= groundH) {
             const bool landInWater = groundH < kSeaLevel;
             m_pose.y = groundH;
             m_vy = 0.0f;

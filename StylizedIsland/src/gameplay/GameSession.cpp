@@ -415,15 +415,19 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     //   驾船在深水是正常玩法，开图/漫游/过渡冻结玩法 → 不判定；表现期间由上面的 Cine 分支接管。
     //   批次1跳跃：滞空（onGround=false）时不判定——跳过水面不算落水；落进深水落地时
     //   PlayerController 不置 onGround，下一帧这里照常触发送回存档点。
+    //   批次2 修复⑤：「掉出世界」不受 onGround 门控——滞空（含穿地形）掉到世界底面以下同样必须重生，
+    //   否则 onGround 永为 false → FallGuard 永不触发 → 无限下落。
+    const PlayerPose& ppNow = m_player.Pose();
+    const bool fellOut = !std::isfinite(ppNow.y) || ppNow.y < kFallVoidY;
     if (m_mode == GameMode::OnFoot && !m_mapOpen && m_world && m_world->IslandLoaded() &&
-        m_player.Pose().onGround) {
-        const PlayerPose& pp = m_player.Pose();
+        (ppNow.onGround || fellOut)) {
+        const PlayerPose& pp = ppNow;
         const SurfaceInfo surface = m_world->QuerySurface(pp.x, pp.z);
         const IslandDesc& desc = m_world->Desc();
         const float half = desc.worldSize * 0.5f;
         const bool outside = std::fabs(pp.x - desc.center.x) > half - kFallBoundsMargin ||
                              std::fabs(pp.z - desc.center.z) > half - kFallBoundsMargin;
-        const bool below = !std::isfinite(pp.y) || pp.y < kFallVoidY;
+        const bool below = fellOut;
         const FallReason reason = m_fall.Update(deltaSeconds, surface.depth, outside, below);
         if (reason != FallReason::None) {
             BeginFallRespawn(reason);
