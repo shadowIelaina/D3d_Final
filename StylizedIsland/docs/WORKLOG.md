@@ -2656,3 +2656,32 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `--audit-falls`：A **0 踩空**（前跳 6、跳过跳跃段 1）/ B **0 落水隐患** / C 4 跳 0 穿地、断桥断言 2/2 PASS、支线连跳 6 对 0 越界。
 - `--auto-walk` 实机：**36.1 s 登顶 CLEARED；踩空候选 0 / FallGuard 重生 0 / 卡住 0**，断桥两跳与四档推块全部通过。
 - run 副本 exe/pdb 与 island_01.ini 已同步（清理旧 save.ini）。
+
+### [A] 关卡重构批次8：推块机关门（石头推入凹槽→解锁前方参道）（2027-01-01，分支 `feat/a-player-jump`）
+
+**用户反馈**：推块门「石头作用不明显、没有太大意义」；思路 = **只有把石头移动到特定位置，才能解锁前方的道路**。
+
+**改动**：
+- **数据 `IslandDesc`/`island_01.ini` 新增 `[barrier.01]`（参道石门 `approach_gate_01`）**：
+  横挡主线 (-28,6)→(-26,-4) 段中点 (-27.0, 1.0)、垂直于线路（`a=-23.96,1.61` `b=-30.04,0.39`，门宽 6.2 m、高 2.6 m），
+  `unlock_by = 1_block_01`；门心位于推块槽位 (-27.4,5.1) 之后弧长 +4.1 m。
+  新增 `BarrierDesc`（a/b/height/unlock_by）与解析、`BuildIslandCpu` 解析 unlockIdx（找不到交互物则 WARN 常闭）。
+- **碰撞（`WorldRuntime`）**：`BarrierOpen(desc)` = unlock_by 交互物进入 `Done`；`CollidesInteractable` 对未解锁门体
+  做「点到门宽线段距离 < 0.30+radius」阻挡（玩家控制器 / AutoWalk / 空中移动共用同一入口）。解锁后碰撞即刻解除。
+- **视觉（`Props`）**：
+  - 新网格 `gate_barrier`（参道石门）：双石柱（柱础/柱头/埋深 0.6 m）+ 石梁/木枋双层横梁 + 双扇石板门（铁箍、门环）+
+    石门槛 + 正反两面金色封印符（R>1.2 的金饰件顶点 `extra.y=0.55` 自发光吃 Bloom）。
+  - 新网格 `push_socket`（机关凹槽）：内口 2.0×2.0 m 的石框凹位（框宽 0.45 m、四角石墩+金帽、框顶内口一圈自发光金线），
+    摆在推块槽位 target 上——「把大石推到这里」的明确靶位；石块入槽后正好嵌在框内。
+  - `Props::SetupBarriers`（建于 SetupJumpPads 之后 / CreateGpu 之前；底高取门宽 5 点最低地形 -0.15 贴坡；
+    局部 +X 对齐门宽 `yaw=atan2(-uz,ux)`）；`Props::SyncBarriers(world, dt, ...)` 每帧驱动：解锁后 0.9 s smoothstep
+    整体下沉 `sinkDepth=height·scale+1.3` m 入地让路；R 场景重置时升回原位。Renderer Init 调 SetupBarriers、
+    每帧 SyncInteractables 后调 SyncBarriers。
+- **自检**：`--verify-route` 新增 3d 机关门断言（unlock_by 必须是带槽位的 Push、门宽 ≥4 m、门心距主线 ≤1.5 m、
+  门心弧长在推块槽位 +1 m 之后）并输出「入槽前挡路 / 入槽后沉下让路」。
+
+**回归验证（Release，exit 0，0 warning）**：
+- `--dump-world --verify-route`：**PASS**（`推块机关门 approach_gate_01：横挡主线 (-27.0, 1.0) 弧长 145.3 m（槽位 141.2 m 之后 +4.1 m），门宽 6.2 m 高 2.6 m，由 1_block_01 入槽解锁`；可达性/五门弧长/地裂/推块均通过）。
+- `--flow-sim`：**PASS**（两轮全流程）。`--audit-falls`：A 0 踩空 / B 0 落水隐患 / 断桥断言 2/2、支线连跳 6 对 0 越界。
+- `--auto-walk` 实机：**36.1 s 登顶 CLEARED；0 踩空 / 0 重生 / 0 卡住**（四档推块入槽→石门开启后顺利穿过 (-27,1) 门位登顶）。
+- run 副本 exe/pdb 与 island_01.ini 已同步并重启。

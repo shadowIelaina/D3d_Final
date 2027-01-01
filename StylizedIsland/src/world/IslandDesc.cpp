@@ -378,6 +378,33 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
         gullies.push_back(g);
     }
 
+    // ── 批次8：推块机关门 [barrier.01] … [barrier.NN]（a/b 横跨路面两端点 + 门高 + unlock_by 交互物）──
+    barriers.clear();
+    for (const std::string& section : ini.Sections()) {
+        if (!StartsWith(section, "barrier.")) continue;
+        BarrierDesc bd;
+        bd.id = ini.GetString(section.c_str(), "id", "");
+        if (bd.id.empty()) bd.id = section;
+        if (!ini.GetFloat2(section.c_str(), "a", bd.a.x, bd.a.z) ||
+            !ini.GetFloat2(section.c_str(), "b", bd.b.x, bd.b.z)) {
+            LogWarn("INI [%s] 缺少合法的 a / b 端点，机关门已跳过", section.c_str());
+            continue;
+        }
+        ini.GetFloat(section.c_str(), "height", bd.height);
+        bd.unlockBy = ini.GetString(section.c_str(), "unlock_by", "");
+        WarnUnknownKeys(ini, section.c_str(), {"id", "a", "b", "height", "unlock_by"});
+        const float dx = bd.b.x - bd.a.x, dz = bd.b.z - bd.a.z;
+        if (dx * dx + dz * dz < 4.0f || bd.height < 1.0f || bd.height > 6.0f) {
+            LogWarn("INI [%s] 机关门参数非法（门宽须 ≥2 m、门高 1~6 m），已跳过", section.c_str());
+            continue;
+        }
+        if (bd.unlockBy.empty()) {
+            LogWarn("INI [%s] 机关门缺少 unlock_by（没有解锁条件），已跳过", section.c_str());
+            continue;
+        }
+        barriers.push_back(bd);
+    }
+
     return ok;
 }
 
@@ -398,8 +425,8 @@ void IslandDesc::LogSummary() const {
         LogInfo("  地标 %s [%s] (%.1f, %.1f) r=%.1f  pinKind=%u", lm.id.c_str(), lm.kind.c_str(), lm.pos.x, lm.pos.z,
                 lm.radius, static_cast<unsigned>(LandmarkKindToPinKind(lm.kind)));
     }
-    LogInfo("  收集物 %zu 个（B-09）；奖励支线 %zu 条；断崖地裂 %zu 条", collectibles.size(), sideTrails.size(),
-            gullies.size());
+    LogInfo("  收集物 %zu 个（B-09）；奖励支线 %zu 条；断崖地裂 %zu 条；机关门 %zu 道", collectibles.size(),
+            sideTrails.size(), gullies.size(), barriers.size());
 }
 
 }  // namespace si

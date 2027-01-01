@@ -73,6 +73,19 @@ struct GullyDesc {
     float taperB = 0.8f;
 };
 
+// 批次8：推块机关门（[barrier.01] … [barrier.NN]）——横挡主线的「参道石门」：
+//   a/b 为横跨路面的门体两端点（门宽 = |b-a|，门高 height）；unlock_by 指向的交互物（推块）进入槽位
+//   （Done）之前，门体挡路（WorldRuntime::CollidesInteractable）；入槽后石门沉入地下 → 前方道路解锁。
+struct BarrierDesc {
+    std::string id;
+    IslandPoint a;
+    IslandPoint b;
+    float height = 2.6f;
+    std::string unlockBy;    // 解锁所需交互物 id（须为 Push/Break）
+    uint16_t unlockIdx = 0;  // 运行时解析（交互物下标）
+    bool unlockIdxValid = false;
+};
+
 // 批次2：参道灯笼线（[guide]）——沿折线每 spacing 米摆一对装饰石灯笼（小号 + 常亮发光罩，
 //   与唯一可交互的大石灯外观区分）；距任一跳跃平台 12 m 内自动加密为 jumpSpacing（间距变密 = 跳跃提示）。
 struct GuideDesc {
@@ -102,6 +115,7 @@ struct IslandDesc {
     GuideDesc guide;                               // 批次2：参道灯笼线（path = 主线折线：雕刻/灯笼/主线审计共用）
     std::vector<SideTrailDesc> sideTrails;         // 批次7：奖励支线（可选，难跳/收集）
     std::vector<GullyDesc> gullies;                // 批次7：断崖地裂（主线必过跳的地形缺口）
+    std::vector<BarrierDesc> barriers;             // 批次8：推块机关门（入槽后开启的路障）
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);

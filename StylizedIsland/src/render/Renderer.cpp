@@ -239,6 +239,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
             // 批次2：跳跃平台（断桥桥面/跳台石台）+ 参道灯笼线实体化（同为静态实例，CreateGpu 之前）
             m_props.SetupJumpPads(m_world, m_terrain);
             m_props.SetupGuideLanterns(m_world, m_terrain);
+            // 批次8：推块机关门（参道石门 + 推块机关凹槽）
+            m_props.SetupBarriers(m_world, m_terrain);
         }
         LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
                 m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
@@ -862,6 +864,8 @@ void Renderer::Frame(const FrameContext& ctx) {
     // P1 V-08：交互物状态变化同步到道具实例（石灯点亮发光 / 岩石击碎消失 / 石块推走）
     if (m_worldReady) {
         m_props.SyncInteractables(m_world, m_terrain, m_uploader);
+        // 批次8：推块机关门——解锁推块入槽后，参道石门沉入地下让出前方道路（R 重置时升回）
+        m_props.SyncBarriers(m_world, ctx.deltaSeconds, m_terrain, m_uploader);
         // P1 V-08 收尾：岩石击碎 → 原位置播碎石 + 尘土（岩石实例的隐藏逻辑不变；粒子播完自清）
         for (const Props::BreakBurst& b : m_props.PendingBreaks()) {
             m_debrisPass.SpawnBurst(b.x, b.y, b.z);

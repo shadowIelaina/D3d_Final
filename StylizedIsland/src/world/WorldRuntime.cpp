@@ -128,6 +128,25 @@ bool WorldRuntime::BuildIslandCpu(Terrain* terrain) {
     }
     LogInfo("B-06 交互系统已初始化：%zu 个交互物", m_interact.Count());
 
+    // 批次8：机关门解锁绑定（unlock_by → 交互物下标）
+    for (BarrierDesc& bd : m_desc.barriers) {
+        bd.unlockIdxValid = false;
+        for (size_t i = 0; i < m_interact.Count(); ++i) {
+            if (m_interact.Desc(static_cast<uint16_t>(i)).id == bd.unlockBy) {
+                bd.unlockIdx = static_cast<uint16_t>(i);
+                bd.unlockIdxValid = true;
+                break;
+            }
+        }
+        if (!bd.unlockIdxValid) {
+            LogWarn("机关门 %s 的 unlock_by=%s 找不到对应交互物（门将保持常闭）", bd.id.c_str(),
+                    bd.unlockBy.c_str());
+        } else {
+            LogInfo("机关门 %s：宽 %.1f m / 高 %.1f m，由 %s 入槽解锁", bd.id.c_str(),
+                    Dist2D(bd.a.x, bd.a.z, bd.b.x, bd.b.z), bd.height, bd.unlockBy.c_str());
+        }
+    }
+
     // B-09：收集物拾取状态归零（重建岛 = 重新收集）
     m_collected.assign(m_desc.collectibles.size(), 0);
     m_collectedCount = 0;
@@ -383,7 +402,24 @@ void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) 
     }
 }
 
+bool WorldRuntime::BarrierOpen(const BarrierDesc& b) const {
+    if (!b.unlockIdxValid || b.unlockIdx >= m_interact.Count()) return false;
+    return m_interact.State(b.unlockIdx) == InteractState::Done;
+}
+
 bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
+    // 批次8：未解锁的机关门横挡路面（点到线段距离 < 门厚半宽 0.30 + 玩家半径）
+    for (const BarrierDesc& bd : m_desc.barriers) {
+        if (BarrierOpen(bd)) continue;
+        const float ex = bd.b.x - bd.a.x, ez = bd.b.z - bd.a.z;
+        const float l2 = ex * ex + ez * ez;
+        float t = 0.0f;
+        if (l2 > 1e-6f) t = ((x - bd.a.x) * ex + (z - bd.a.z) * ez) / l2;
+        t = std::min(1.0f, std::max(0.0f, t));
+        const float dx = x - (bd.a.x + ex * t), dz = z - (bd.a.z + ez * t);
+        const float rr = 0.30f + radius;
+        if (dx * dx + dz * dz < rr * rr) return true;
+    }
     for (size_t i = 0; i < m_interact.Count(); ++i) {
         const uint16_t idx = static_cast<uint16_t>(i);
         const InteractableDesc& d = m_interact.Desc(idx);
@@ -966,6 +1002,63 @@ void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
                     pass = false;
                 }
                 lastArc = arc;
+            }
+
+            // 3d) 批次8：推块机关门（参道石门）——unlock_by 必须是 Push 交互物、带槽位；
+            //     门心贴主线（≤1.5 m）、门宽 ≥4 m（能横挡踏面）；门心弧长必须落在推块槽位之后且在山顶之前
+            //     （推块入槽前挡路、入槽后沉下让路）。
+            auto distGuide = [&](float x, float z) {
+                float best = 1e9f;
+                for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                    const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+                    const float vx = d.guide.path[i + 1].x - ax, vz = d.guide.path[i + 1].z - az;
+                    const float l2 = vx * vx + vz * vz;
+                    float t = 0.0f;
+                    if (l2 > 1e-6f) t = ((x - ax) * vx + (z - az) * vz) / l2;
+                    t = std::min(1.0f, std::max(0.0f, t));
+                    best = std::min(best, Dist2D(x, z, ax + vx * t, az + vz * t));
+                }
+                return best;
+            };
+            for (const BarrierDesc& bd : d.barriers) {
+                const float mx = (bd.a.x + bd.b.x) * 0.5f, mz = (bd.a.z + bd.b.z) * 0.5f;
+                const float width = Dist2D(bd.a.x, bd.a.z, bd.b.x, bd.b.z);
+                const float arc = arcOf(mx, mz);
+                const InteractableDesc* unlock = nullptr;
+                for (const InteractableDesc& item : d.interactables) {
+                    if (item.id == bd.unlockBy) {
+                        unlock = &item;
+                        break;
+                    }
+                }
+                bool bdOk = true;
+                if (unlock == nullptr || unlock->kind != InteractKind::Push || !unlock->hasTarget) {
+                    LogError("  FAIL: 机关门 %s 的 unlock_by=%s 不是带槽位的推块（解锁条件无效）", bd.id.c_str(),
+                             bd.unlockBy.c_str());
+                    bdOk = false;
+                }
+                if (width < 4.0f) {
+                    LogError("  FAIL: 机关门 %s 门宽 %.1f m < 4 m（挡不住主线踏面）", bd.id.c_str(), width);
+                    bdOk = false;
+                }
+                if (distGuide(mx, mz) > 1.5f) {
+                    LogError("  FAIL: 机关门 %s 门心 (%.1f, %.1f) 距主线 %.1f m > 1.5 m（没有横挡在主线上）", bd.id.c_str(),
+                             mx, mz, distGuide(mx, mz));
+                    bdOk = false;
+                }
+                if (unlock && unlock->hasTarget) {
+                    const float slotArc = arcOf(unlock->targetX, unlock->targetZ);
+                    if (arc <= slotArc + 1.0f) {
+                        LogError("  FAIL: 机关门 %s 弧长 %.1f m 不在推块槽位弧长 %.1f m 之后（石块还没推到槽位门就开了）",
+                                 bd.id.c_str(), arc, slotArc);
+                        bdOk = false;
+                    } else if (bdOk) {
+                        LogInfo("  推块机关门 %s：横挡主线 (%.1f, %.1f) 弧长 %.1f m（槽位 %.1f m 之后 +%.1f m），"
+                                "门宽 %.1f m 高 %.1f m，由 %s 入槽解锁 → 入槽前挡路 / 入槽后沉下让路",
+                                bd.id.c_str(), mx, mz, arc, slotArc, arc - slotArc, width, bd.height, bd.unlockBy.c_str());
+                    }
+                }
+                if (!bdOk) pass = false;
             }
         }
 

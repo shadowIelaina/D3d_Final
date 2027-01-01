@@ -599,6 +599,108 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
+    // ── push_socket：推块「机关凹槽」（批次8）——路面上明显的石框凹位（内口 2.0×2.0 m 刚好容纳石块），
+    //   框面嵌金线 + 四角金帽自发光：告诉玩家「把大石推到这儿」；石块入槽即触发参道石门开启 ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stone  = {0.64f, 0.62f, 0.56f, 0.0f};
+        const XMFLOAT4 stoneD = {0.42f, 0.41f, 0.37f, 0.0f};
+        const XMFLOAT4 stoneL = {0.76f, 0.74f, 0.67f, 0.0f};
+        const XMFLOAT4 gold   = {1.45f, 1.12f, 0.42f, 0.0f};
+        // 凹槽底板（比地面略低，被石框围住）
+        b.AddBox(0.0f, 0.03f, 0.0f, 1.00f, 0.05f, 1.00f, stoneD);
+        // 四条石框（内口半宽 1.00、框宽 0.45、顶面 +0.24）
+        b.AddBox(0.0f, 0.10f, 1.225f, 1.45f, 0.14f, 0.225f, stone);
+        b.AddBox(0.0f, 0.10f, -1.225f, 1.45f, 0.14f, 0.225f, stone);
+        b.AddBox(1.225f, 0.10f, 0.0f, 0.225f, 0.14f, 1.00f, stone);
+        b.AddBox(-1.225f, 0.10f, 0.0f, 0.225f, 0.14f, 1.00f, stone);
+        // 框顶压边（略亮，强调方口轮廓）
+        b.AddBox(0.0f, 0.25f, 1.225f, 1.40f, 0.025f, 0.19f, stoneL);
+        b.AddBox(0.0f, 0.25f, -1.225f, 1.40f, 0.025f, 0.19f, stoneL);
+        b.AddBox(1.225f, 0.25f, 0.0f, 0.19f, 0.025f, 0.86f, stoneL);
+        b.AddBox(-1.225f, 0.25f, 0.0f, 0.19f, 0.025f, 0.86f, stoneL);
+        // 内口金线（自发光：路面上远远能看到一圈金框）
+        b.AddBox(0.0f, 0.28f, 1.04f, 0.92f, 0.015f, 0.035f, gold);
+        b.AddBox(0.0f, 0.28f, -1.04f, 0.92f, 0.015f, 0.035f, gold);
+        b.AddBox(1.04f, 0.28f, 0.0f, 0.035f, 0.015f, 0.92f, gold);
+        b.AddBox(-1.04f, 0.28f, 0.0f, 0.035f, 0.015f, 0.92f, gold);
+        // 四角石墩 + 金帽
+        for (int ix = 0; ix < 2; ++ix) {
+            for (int iz = 0; iz < 2; ++iz) {
+                const float sx = ix == 0 ? -1.38f : 1.38f;
+                const float sz = iz == 0 ? -1.38f : 1.38f;
+                b.AddBox(sx, 0.34f, sz, 0.15f, 0.34f, 0.15f, stone);
+                b.AddBox(sx, 0.72f, sz, 0.17f, 0.045f, 0.17f, gold);
+            }
+        }
+        for (PropVertex& v : b.verts) {
+            // 只有金色件发光（R 通道 >1.2 的顶点色只有金饰件，石材/木材都不发光）
+            if (v.color.x > 1.2f) v.extra = XMFLOAT2(0.7f, 0.55f);
+        }
+
+        MeshData m{};
+        m.info.name = "push_socket";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-1.55f, -0.10f, -1.55f);
+        m.info.bboxMax = XMFLOAT3(1.55f, 0.78f, 1.55f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── gate_barrier：推块机关门「参道石门」（批次8）——两根石柱 + 双层横梁 + 双扇石板门 + 门环 +
+    //   封印金符；横挡主线（宽 6.4 m 模板，实例按门宽缩放）；解锁前碰撞挡路，解锁后整体沉入地下让出通道。
+    //   局部：X 沿门宽、Z 为厚度、柱脚埋到 y=-0.60（贴坡不悬空）、门顶 y≈2.90 ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stone  = {0.58f, 0.57f, 0.53f, 0.0f};
+        const XMFLOAT4 stoneL = {0.72f, 0.70f, 0.64f, 0.0f};
+        const XMFLOAT4 stoneD = {0.38f, 0.37f, 0.34f, 0.0f};
+        const XMFLOAT4 wood   = {0.42f, 0.29f, 0.19f, 0.0f};
+        const XMFLOAT4 woodD  = {0.30f, 0.20f, 0.13f, 0.0f};
+        const XMFLOAT4 iron   = {0.28f, 0.27f, 0.26f, 0.0f};
+        const XMFLOAT4 gold   = {1.45f, 1.12f, 0.42f, 0.0f};
+        // 两根石柱（含柱础/柱头，埋深 0.60）
+        for (int side = -1; side <= 1; side += 2) {
+            const float px = 3.02f * static_cast<float>(side);
+            b.AddBox(px, 1.10f, 0.0f, 0.30f, 1.75f, 0.32f, stone);      // 柱身 -0.65..2.85
+            b.AddBox(px, 0.06f, 0.0f, 0.40f, 0.34f, 0.42f, stoneD);     // 柱础 -0.28..0.40（贴坡）
+            b.AddBox(px, 2.74f, 0.0f, 0.38f, 0.12f, 0.40f, stoneL);     // 柱头 2.62..2.86
+            b.AddBox(px, 2.93f, 0.0f, 0.16f, 0.07f, 0.16f, stoneD);     // 柱顶小石
+        }
+        // 双层横梁（上层石梁、下层木枋，略出挑）
+        b.AddBox(0.0f, 2.55f, 0.0f, 3.38f, 0.16f, 0.27f, stone);
+        b.AddBox(0.0f, 2.55f, 0.0f, 3.46f, 0.055f, 0.295f, stoneL);
+        b.AddBox(0.0f, 2.30f, 0.0f, 3.18f, 0.085f, 0.21f, wood);
+        // 双扇石板门（缝 0.07 m；门高 0.42..2.22）
+        for (int side = -1; side <= 1; side += 2) {
+            const float cx = 0.71f * static_cast<float>(side);
+            b.AddBox(cx, 1.32f, 0.0f, 0.64f, 0.90f, 0.115f, stone);
+            // 门面铁箍（上下两道）与边框
+            b.AddBox(cx, 0.62f, 0.125f, 0.64f, 0.055f, 0.025f, iron);
+            b.AddBox(cx, 2.02f, 0.125f, 0.64f, 0.055f, 0.025f, iron);
+            b.AddBox(cx, 1.32f, 0.125f, 0.035f, 0.90f, 0.025f, stoneD);
+            // 门环（金，自发光件）
+            b.AddBox(0.26f * static_cast<float>(side), 1.34f, 0.145f, 0.065f, 0.065f, 0.03f, gold);
+        }
+        // 门缝压条 + 石门槛
+        b.AddBox(0.0f, 1.32f, 0.0f, 0.04f, 0.90f, 0.13f, stoneD);
+        b.AddBox(0.0f, 0.34f, 0.0f, 1.42f, 0.09f, 0.26f, stoneD);
+        // 封印金符（挂在横梁中段正反两面，自发光）
+        b.AddBox(0.0f, 2.46f, 0.29f, 0.42f, 0.14f, 0.02f, gold);
+        b.AddBox(0.0f, 2.46f, -0.29f, 0.42f, 0.14f, 0.02f, gold);
+        for (PropVertex& v : b.verts) {
+            if (v.color.x > 1.2f) v.extra = XMFLOAT2(0.7f, 0.55f);
+        }
+
+        MeshData m{};
+        m.info.name = "gate_barrier";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-3.50f, -0.70f, -0.45f);
+        m.info.bboxMax = XMFLOAT3(3.50f, 3.02f, 0.45f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
     // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
     //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
     {
@@ -637,7 +739,8 @@ bool Props::AppendJumpMeshes() {
         m_beaconColorValid = false;
         m_meshes.push_back(std::move(m));
     }
-    LogInfo("跳跃平台/光柱网格就绪：jump_step / bridge_deck / beacon_beam（程序化，批次2）");
+    LogInfo("跳跃平台/光柱/机关网格就绪：jump_step / bridge_deck / lock_seal / push_socket / gate_barrier / "
+            "beacon_beam（程序化）");
     return true;
 }
 
@@ -666,6 +769,94 @@ void Props::SetupJumpPads(const WorldRuntime& world, const Terrain& terrain) {
         LogInfo("跳跃平台实例 %s [%s] mesh=%s scale=%.2f top=%.2f", pad.id.c_str(), pad.kind.c_str(), meshName,
                 scale, pad.topY);
     }
+}
+
+// 批次8：推块机关门实体化（SetupJumpPads 之后调用；CreateGpu 之前）
+void Props::SetupBarriers(const WorldRuntime& world, const Terrain& terrain) {
+    m_barrierBindings.clear();
+    const IslandDesc& d = world.Desc();
+    const int gateMesh = FindMesh("gate_barrier");
+    const int socketMesh = FindMesh("push_socket");
+    for (size_t i = 0; i < d.barriers.size(); ++i) {
+        const BarrierDesc& bd = d.barriers[i];
+        // 机关凹槽：摆在解锁推块的槽位（target）上——「把大石推到这里」的视觉靶位
+        if (socketMesh >= 0 && bd.unlockIdxValid) {
+            const InteractableDesc& it = world.Interactables().Desc(bd.unlockIdx);
+            if (it.kind == InteractKind::Push && it.hasTarget) {
+                const float sh = terrain.HeightAt(it.targetX, it.targetZ);
+                PropInstance s{};
+                s.position = XMFLOAT3(it.targetX, sh - 0.02f, it.targetZ);
+                s.yaw = 0.0f;
+                s.scale = 1.0f;
+                s.tint = 0.5f;
+                s.outline = 1.0f;
+                AddInstance(static_cast<uint32_t>(socketMesh), s);
+                m_meshes[socketMesh].info.outlineUsed = true;
+                LogInfo("推块机关凹槽 push_socket @(%.1f, %.1f) h=%.2f（%s 的槽位）", it.targetX, it.targetZ, sh,
+                        it.id.c_str());
+            }
+        }
+        if (gateMesh < 0) continue;
+        const float dx = bd.b.x - bd.a.x, dz = bd.b.z - bd.a.z;
+        const float len = std::sqrt(dx * dx + dz * dz);
+        if (len < 1.0f) continue;
+        const float ux = dx / len, uz = dz / len;
+        // 门底高度取沿门宽 5 点最低地形 - 0.15（贴坡不悬空；柱脚还有 0.6 m 埋深）
+        float minH = 1e9f;
+        for (int k = 0; k < 5; ++k) {
+            const float t = 0.25f * static_cast<float>(k);
+            minH = std::min(minH, terrain.HeightAt(bd.a.x + dx * t, bd.a.z + dz * t));
+        }
+        const float baseY = minH - 0.15f;
+        PropInstance inst{};
+        inst.position = XMFLOAT3(bd.a.x + dx * 0.5f, baseY, bd.a.z + dz * 0.5f);
+        inst.yaw = std::atan2(-uz, ux);   // 局部 +X 对齐门宽方向 (ux, uz)
+        inst.scale = len / 6.4f;
+        inst.tint = 0.5f;
+        inst.outline = 1.0f;
+        BarrierBinding bb{};
+        bb.descIndex = static_cast<uint16_t>(i);
+        bb.mesh = gateMesh;
+        bb.inst = static_cast<uint32_t>(m_meshes[gateMesh].instances.size());
+        bb.baseY = baseY;
+        bb.sinkDepth = bd.height * inst.scale + 1.3f;   // 沉到门顶低于地面 ≥0.4 m
+        bb.openT = world.BarrierOpen(bd) ? 1.0f : 0.0f;
+        bb.lastApplied = bb.openT;
+        AddInstance(static_cast<uint32_t>(gateMesh), inst);
+        m_meshes[gateMesh].info.outlineUsed = true;
+        // 门体落地的接触暗斑（横跨路面：左右各铺一块）
+        BuildContactMesh(terrain, bd.a.x + dx * 0.25f, bd.a.z + dz * 0.25f, 1.5f, 0.34f);
+        BuildContactMesh(terrain, bd.a.x + dx * 0.75f, bd.a.z + dz * 0.75f, 1.5f, 0.34f);
+        m_barrierBindings.push_back(bb);
+        LogInfo("机关门实体 %s：宽 %.1f m 高 %.1f m 落点 (%.1f, %.1f) baseY=%.2f sink=%.2f 解锁=%s", bd.id.c_str(),
+                len, bd.height, inst.position.x, inst.position.z, baseY, bb.sinkDepth, bd.unlockBy.c_str());
+    }
+}
+
+bool Props::SyncBarriers(const WorldRuntime& world, float dt, const Terrain& /*terrain*/, Uploader& uploader) {
+    if (!m_gpuReady || m_barrierBindings.empty()) return false;
+    const IslandDesc& d = world.Desc();
+    bool changed = false;
+    for (BarrierBinding& bb : m_barrierBindings) {
+        if (bb.descIndex >= d.barriers.size() || bb.mesh < 0) continue;
+        const bool open = world.BarrierOpen(d.barriers[bb.descIndex]);
+        const float target = open ? 1.0f : 0.0f;
+        if (std::fabs(bb.openT - target) < 1e-4f && std::fabs(bb.lastApplied - bb.openT) < 1e-4f) continue;
+        // 解锁 → 0.9 s 沉入地下；R 场景重置 → 升回原位
+        if (open) {
+            bb.openT = std::min(1.0f, bb.openT + dt / 0.9f);
+        } else {
+            bb.openT = std::max(0.0f, bb.openT - dt / 0.9f);
+        }
+        const float e = bb.openT * bb.openT * (3.0f - 2.0f * bb.openT);
+        if (std::fabs(e - bb.lastApplied) < 1e-4f) continue;
+        MeshData& m = m_meshes[static_cast<size_t>(bb.mesh)];
+        if (bb.inst >= m.instances.size()) continue;
+        m.instances[bb.inst].position.y = bb.baseY - bb.sinkDepth * e;
+        bb.lastApplied = e;
+        changed |= UploadInstances(static_cast<uint32_t>(bb.mesh), uploader);
+    }
+    return changed;
 }
 
 // 批次2：参道灯笼线（[guide] 折线驱动；SetupInteractables 之后调用——glow 实例序号不与交互石灯冲突）

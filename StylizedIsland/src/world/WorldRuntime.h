@@ -65,6 +65,9 @@ public:
     // P1 V-08：玩家 XZ 碰撞（未碎岩石圆 / 石灯小圆 / 石块圆），true = 该点不可站立
     bool CollidesInteractable(float x, float z, float radius) const;
 
+    // 批次8：推块机关门——unlock_by 交互物进入槽位（Done）后开门（门体沉入地下、碰撞解除）
+    bool BarrierOpen(const BarrierDesc& b) const;
+
     // 批次2 修复：跳台侧壁碰撞——脚点比台顶低超过 stepAllow 时，footprint 内视为不可穿入的墙
     //   （地面行走传 kStepHeight：台缘台阶 ≤0.45 m 可直接走上去；空中传 0.05：低于台顶 5 cm 以上不可进，
     //     防止跳跃失败从台侧下方漂进台底）；碰撞按点判定不扩玩家半径（扩边会在台缘外留一圈卡死带）。
