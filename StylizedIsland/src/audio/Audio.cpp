@@ -494,6 +494,9 @@ void Audio::PlayEvent(const WorldEvent& e) {
         case EventType::Collected: Play(Sfx::Collected); break;
         case EventType::SavePoint: Play(Sfx::SavePoint); break;
         case EventType::ObjectiveChanged: Play(Sfx::Objective); break;
+        case EventType::SlimeDefeated: Play(Sfx::Collected); break;   // 批次32：灵珠奖励音
+        case EventType::SlimeOutfitUnlocked: Play(Sfx::Collected); break;   // 批次33：新外观解锁
+        case EventType::AltarRefused: Play(Sfx::Interact); break;           // 批次33：神祠装置未响应
         default: break;
     }
 }

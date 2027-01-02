@@ -65,41 +65,37 @@ XMFLOAT3 Lerp3(const XMFLOAT3& a, const XMFLOAT3& b, float t) {
     return XMFLOAT3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
 }
 
-// P2 V-13：GameFlow 阶段 → 顶部目标引导行文案（界面文案唯一来源仍是 UiText.h）
-const char* ObjectiveTextForStage(FlowStage stage) {
-    switch (stage) {
+// P2 V-13 / 环岛全环：GameFlow 阶段 + 当前门 → 顶部目标引导行文案（界面文案唯一来源仍是 UiText.h）
+const char* ObjectiveTextForFlow(const GameFlow& flow) {
+    switch (flow.Stage()) {
         case FlowStage::Intro: return UiText::ObjectiveIntro;
-        case FlowStage::ToLantern: return UiText::ObjectiveLantern;
-        case FlowStage::ToRock: return UiText::ObjectiveRock;
-        case FlowStage::ToBlock: return UiText::ObjectiveBlock;
-        case FlowStage::ToSummit: return UiText::ObjectiveSummit;
+        case FlowStage::Gates:
+            switch (flow.GateKind()) {
+                case InteractKind::Light: return UiText::ObjectiveLantern;
+                case InteractKind::Break: return UiText::ObjectiveRock;
+                case InteractKind::Push: return UiText::ObjectiveBlock;
+                default: return UiText::ObjectiveSummit;
+            }
+        case FlowStage::ToSummit: return UiText::ObjectiveAltar;   // 批次33：山顶神祠装置交互后才会结束游戏
         case FlowStage::Cleared: return UiText::ObjectiveClear;
         case FlowStage::Epilogue: return UiText::ObjectiveLeave;
         default: return nullptr;
     }
 }
 
-// P4 V-29：流程阶段 → 太阳时段（开场上午 → 逐段缓降 → 登顶结算黄金时刻）
+// 批次7（用户拍板 ③B）：光影改为**慢速昼夜循环**——时间独立于玩家进度（不再随门链/阶段变化）。
+//   一个完整循环 12 分钟（720 s）：太阳仰角 0.28~1.20 rad 缓慢起伏（正午高白 → 黄昏低暖金 → 回升），
+//   方位每循环转一周；起始相位 (elev 0.74, az 0.72) 与旧「默认上午」逐位一致 → 首帧画面不变。
 //   高度同时决定色温 / 天空色板 / 雾色（RecomputeSun 里一套推导），所以只改这两个角就够。
-//   方位也随流程微移：太阳更偏西 → 结算环绕时是斜逆光、影子拉长。
-struct SunStageTime {
-    float elevation;
-    float azimuth;
-};
-SunStageTime SunTimeForStage(FlowStage stage) {
-    switch (stage) {
-        case FlowStage::ToRock: return {0.66f, 0.80f};
-        case FlowStage::ToBlock: return {0.58f, 0.88f};
-        case FlowStage::ToSummit: return {0.50f, 0.96f};
-        case FlowStage::Cleared:
-        case FlowStage::Epilogue: return {0.40f, 1.06f};   // 黄金时刻：低角度暖金 + 斜逆光
-        default: return {0.74f, 0.72f};                    // Intro / ToLantern：默认上午（原值）
-    }
-}
-constexpr float kSunStageTau = 1.15f;   // 缓动时间常数（秒）：≈3 s 收敛 95%，阶段切换不跳变
+constexpr float kDayCycleSeconds = 720.0f;
+// 批次12：按用户提供的参考截图，恢复旧默认太阳（上午：仰角 0.74 rad ≈42°、方位 0.72）——
+//   全新主线在西侧背光发暗，改为恢复原东南日照后与参考图一致（昼夜循环仍 720 s 慢速，独立于玩家进度）。
+constexpr float kSunElevBase = 0.84f;    // 起始仰角（≈48°：阴影范围收敛、受光面更多 → 明暗对比清晰）
+constexpr float kSunElevAmp = 0.46f;     // 仰角振幅：0.38（黄昏 ≈22° 暖金）~ 1.30（正午 ≈74°）
+constexpr float kSunAzimBase = 0.72f;    // 起始方位（东南上午光，与参考截图一致）
 
 // P4 V-28：石灯点光参数（克制——1 盏、低强度、暖色，只做环境染色）
-constexpr float kLanternLightHeight = 1.75f;   // 灯室中心相对灯座落点的高度（stone_lantern 灯室 y1.12..1.46 × 1.45）
+constexpr float kLanternLightHeight = 2.30f;   // 灯室中心相对灯座落点的高度（save_lantern 灯室 y1.84..2.74，中心 2.29）
 constexpr float kLanternLightRadius = 6.0f;    // 影响半径（米）：只染亮灯周围一小圈，远处无溢出
 constexpr float kLanternLightIntensity = 1.0f;
 
@@ -122,6 +118,22 @@ void LoadDebrisParams(const std::wstring& iniPath, DebrisPass::Params& p) {
     if (ini.GetFloat("fx.debris", "gravity", f) && f >= 0.0f) p.gravity = f;
     if (ini.GetFloat("fx.debris", "dust_life", f) && f > 0.0f) p.dustLife = f;
     if (ini.GetFloat("fx.debris", "dust_rise", f) && f >= 0.0f) p.dustRise = f;
+}
+
+// 批次2 / 环岛全环：神导光柱的位置色（HDR 显示色，写进 beacon_beam 顶点色 + extra.y 自发光吃 Bloom，
+//   与 lantern_glow 同口径：过阈值才起辉）：
+//   当前门按交互类型着色：Light 金（石灯）/ Break 青（击石）/ Push 紫（推块）/ ToSummit 红（登顶）/ 其余金
+XMFLOAT4 BeaconColorForFlow(const GameFlow& flow) {
+    if (flow.Stage() == FlowStage::Gates) {
+        switch (flow.GateKind()) {
+            case InteractKind::Light: return XMFLOAT4(1.80f, 1.48f, 0.76f, 0.0f);
+            case InteractKind::Break: return XMFLOAT4(0.81f, 1.58f, 1.66f, 0.0f);
+            case InteractKind::Push: return XMFLOAT4(1.30f, 0.86f, 1.71f, 0.0f);
+            default: break;
+        }
+    }
+    if (flow.Stage() == FlowStage::ToSummit) return XMFLOAT4(1.71f, 0.72f, 0.65f, 0.0f);
+    return XMFLOAT4(1.80f, 1.53f, 0.90f, 0.0f);
 }
 }  // namespace
 
@@ -166,18 +178,82 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
     // 地形 CPU 生成只做一次（设备丢失后直接复用）
     if (!m_terrainGenerated) {
-        m_terrain.Generate(worldSeed);
+        // 关卡地形雕刻（与 main.cpp BuildTerrainCarveInputs 同一口径）：
+        //   主线台地+土路 / 物理阻门窄槽（Break+Push）/ 奖励支线 / 断崖地裂（断桥下挖）
+        std::vector<XMFLOAT2> trail;
+        std::vector<XMFLOAT2> keepNarrow;
+        std::vector<std::vector<XMFLOAT2>> sideTrails;
+        std::vector<Terrain::Gully> gullies;
+        std::vector<Terrain::PavilionPad> pavilionPads;
+        if (islandLoaded) {
+            const IslandDesc& d = m_world.Desc();
+            for (const IslandPoint& p : d.guide.path) trail.emplace_back(p.x, p.z);
+            for (const InteractableDesc& it : d.interactables) {
+                if (it.kind == InteractKind::Break || it.kind == InteractKind::Push) {
+                    keepNarrow.emplace_back(it.x, it.z);
+                }
+            }
+            for (const SideTrailDesc& st : d.sideTrails) {
+                std::vector<XMFLOAT2> path;
+                for (const IslandPoint& p : st.path) path.emplace_back(p.x, p.z);
+                if (path.size() >= 2) sideTrails.push_back(std::move(path));
+            }
+            for (const GullyDesc& g : d.gullies) {
+                Terrain::Gully out{};
+                out.a = XMFLOAT2(g.a.x, g.a.z);
+                out.b = XMFLOAT2(g.b.x, g.b.z);
+                out.halfWidth = g.halfWidth;
+                out.blend = g.blend;
+                out.depth = g.depth;
+                out.taperA = g.taperA;
+                out.taperB = g.taperB;
+                gullies.push_back(out);
+            }
+            for (const PavilionDesc& pv : d.pavilions) {
+                Terrain::PavilionPad out{};
+                out.center = XMFLOAT2(pv.pos.x, pv.pos.z);
+                out.halfW = pv.halfW;
+                out.halfD = pv.halfD;
+                out.yaw = pv.yaw;
+                out.stairLen = pv.stairLen;
+                pavilionPads.push_back(out);
+            }
+        }
+        m_terrain.Generate(worldSeed, trail, keepNarrow, sideTrails, gullies, pavilionPads);
         m_terrainGenerated = true;
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
     if (!m_vegetationGenerated) {
-        m_vegetation.Generate(m_terrain, worldSeed);
+        // 存档石灯周围保持通透（不长树/灌木/大石），保证拾光存档点亮眼可见
+        std::vector<XMFLOAT2> clearings;
+        if (islandLoaded) {
+            for (const InteractableDesc& it : m_world.Desc().interactables) {
+                if (it.kind == InteractKind::Light) clearings.emplace_back(it.x, it.z);
+            }
+            // 批次31：凉亭占地清植被（中心+四角+楼梯口多点清空树/灌木/岩石/草，避免穿模）
+            for (const PavilionDesc& pv : m_world.Desc().pavilions) {
+                const float fx = std::sin(pv.yaw), fz = std::cos(pv.yaw);
+                const float rx = std::cos(pv.yaw), rz = -std::sin(pv.yaw);
+                clearings.emplace_back(pv.pos.x, pv.pos.z);
+                for (int sx = -1; sx <= 1; sx += 2) {
+                    for (int sz = -1; sz <= 1; sz += 2) {
+                        clearings.emplace_back(pv.pos.x + rx * pv.halfW * 0.85f * sx + fx * pv.halfD * 0.85f * sz,
+                                               pv.pos.z + rz * pv.halfW * 0.85f * sx + fz * pv.halfD * 0.85f * sz);
+                    }
+                }
+                clearings.emplace_back(pv.pos.x + fx * (pv.halfD + pv.stairLen * 0.5f),
+                                       pv.pos.z + fz * (pv.halfD + pv.stairLen * 0.5f));
+            }
+        }
+        m_vegetation.Generate(m_terrain, worldSeed, clearings);
         m_vegetationGenerated = true;
     }
     // 道具：读 assets/props.siprop（离线烘焙）并按地形/植被摆放，只做一次
     if (!m_propsGenerated) {
         if (m_props.Load(ResolveAssetRoot() + L"/props.siprop")) {
-            m_props.Place(m_terrain, m_vegetation, worldSeed);
+            // 批次19：恢复小船实例（excludeBoat=false）——该实例即玩家可见的小船（由驾船系统同步到码头位置），
+            //   批次11 误传 true 把船整个隐藏掉了（用户反馈「我的船去哪里了」）
+            m_props.Place(m_terrain, m_vegetation, worldSeed, false);
             // P1.5 H-04：主角换成正版 KayKit Knight 逐帧烘焙网格（缺文件时保留程序化 Q 版兜底）
             m_props.LoadHero(ResolveAssetRoot() + L"/hero.sihero");
         }
@@ -186,7 +262,18 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
     // P1 V-07：建岛（尺寸校验 + 烘焙海图 + 初始化交互系统）→ 交互物实体挂到道具实例（须在 CreateGpu 之前）
     if (islandLoaded) {
         m_worldReady = m_world.BuildIslandCpu(&m_terrain);
-        if (m_props.Loaded()) m_props.SetupInteractables(m_world, m_terrain);
+        if (m_props.Loaded()) {
+            m_props.SetupInteractables(m_world, m_terrain);
+            // 批次2：跳跃平台（断桥桥面/跳台石台）+ 参道灯笼线实体化（同为静态实例，CreateGpu 之前）
+            m_props.SetupJumpPads(m_world, m_terrain);
+            m_props.SetupGuideLanterns(m_world, m_terrain);
+            // 批次8：推块机关门（参道石门 + 推块机关凹槽）
+            m_props.SetupBarriers(m_world, m_terrain);
+            // 批次32：支线蓝色史莱姆 + 灵珠掉落物（动态实例，SyncSlimes 每帧同步）
+            m_props.SetupSlimes(m_world, m_terrain);
+            // 批次33：集齐四灵珠外观奖励——头顶灵珠光环（动态实例，UpdateHeroAura 每帧同步）
+            m_props.SetupHeroAura();
+        }
         LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
                 m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
                 m_world.Map() ? "已烘焙" : "未烘焙");
@@ -461,7 +548,7 @@ void Renderer::RecomputeSun() {
     const float se = std::sin(m_sunElevation);
     m_sunDir = XMFLOAT3(ce * std::sin(m_sunAzimuth), se, ce * std::cos(m_sunAzimuth));
 
-    // 高度决定色温：低角度暖金，高角度亮白
+    // 高度决定色温：低角度暖金，高角度亮白（恢复旧参数，与参考截图一致）
     const float t = Smooth01((m_sunElevation - 0.10f) / 1.05f);
 
     m_sunColor = XMFLOAT4(1.0f, 0.70f + 0.26f * t, 0.42f + 0.44f * t, 0.30f + 0.20f * t);
@@ -474,20 +561,17 @@ void Renderer::RecomputeSun() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// P4 V-29：太阳时段随流程推进
-//   开场上午（elev 0.74）→ ToRock/ToBlock/ToSummit 逐段缓降 → 登顶结算黄金时刻（elev 0.40）
-//   每段用指数缓动（kSunStageTau），到位的阶段不再重算；V-19 重开后阶段回 Intro，太阳随开场自动回清晨。
+// 批次7：慢速昼夜循环（时间独立于玩家进度）
+//   每帧按真实经过秒数推进 m_daySeconds（与门链/阶段/位置完全无关）；风车/水面等世界动画也不影响它。
+//   首帧仍在 (elev 0.74, az 0.72) 默认上午，此后缓慢变化，重开（R）不重置天时。
 // ─────────────────────────────────────────────────────────────
 void Renderer::UpdateSunStage(float deltaSeconds) {
     if (deltaSeconds <= 0.0f) return;
-    const FlowStage stage = m_gameSession.Flow().Inited() ? m_gameSession.Flow().Stage() : FlowStage::Intro;
-    const SunStageTime target = SunTimeForStage(stage);
-    const float de = target.elevation - m_sunElevation;
-    const float da = target.azimuth - m_sunAzimuth;
-    if (std::fabs(de) < 1e-4f && std::fabs(da) < 1e-4f) return;   // 已到位：不动天空色板
-    const float k = 1.0f - std::exp(-deltaSeconds / kSunStageTau);
-    m_sunElevation += de * k;
-    m_sunAzimuth += da * k;
+    m_daySeconds += deltaSeconds;
+    if (m_daySeconds >= kDayCycleSeconds) m_daySeconds = std::fmod(m_daySeconds, kDayCycleSeconds);
+    const float phase = 6.2831853f * (m_daySeconds / kDayCycleSeconds);
+    m_sunElevation = kSunElevBase + kSunElevAmp * std::sin(phase);
+    m_sunAzimuth = kSunAzimBase + phase;
     RecomputeSun();
 }
 
@@ -502,29 +586,33 @@ Renderer::CineCamPose Renderer::ComputeCinePose() const {
     XMFLOAT3 followTarget{};
     m_camera.FollowPose(followEye, followTarget);
 
-    // ── V-14 开场：从海面/码头一侧的高处推进到角色落位（3 s，smoothstep 缓动） ──
+    // ── V-14 开场（批次2 出生构图）：先亮相「山顶鸟居 + 神导光柱」（前 30% 盯住山顶上空），
+    //     再收束到角色背后 Follow 机位——一开场就把「沿着光柱往山顶走」的线性目标印进玩家视野 ──
     if (m_gameSession.IntroActive()) {
         const PlayerPose& pp = m_gameSession.Player().Pose();
-        float cx = 0.0f, cz = 0.0f;
+        float sx = -2.0f, sz = -14.0f;
         if (m_worldReady) {
-            cx = m_world.Desc().center.x;
-            cz = m_world.Desc().center.z;
+            sx = m_world.Desc().summit.x;
+            sz = m_world.Desc().summit.z;
         }
-        // 朝外海方向（角色/船相对岛心的朝向）：起点悬在近海海面上空，正对出生点与岛
-        float ox = pp.x - cx, oz = pp.z - cz;
-        const float len = std::sqrt(ox * ox + oz * oz);
+        const float sh = m_terrain.HeightAt(sx, sz);
+        const XMFLOAT3 summitLook(sx, sh + 14.0f, sz);   // 山顶上空（光柱中段，柱高 34 m）
+        // 机位：出生点后上方、背对山顶方向——视线越过角色头顶直指山顶鸟居与光柱
+        float dirX = pp.x - sx, dirZ = pp.z - sz;
+        const float len = std::sqrt(dirX * dirX + dirZ * dirZ);
         if (len > 1e-3f) {
-            ox /= len;
-            oz /= len;
+            dirX /= len;
+            dirZ /= len;
         } else {
-            ox = 0.0f;
-            oz = 1.0f;
+            dirX = 0.0f;
+            dirZ = 1.0f;
         }
-        const XMFLOAT3 startTarget(pp.x, pp.y + 5.0f, pp.z);
-        const XMFLOAT3 startEye(pp.x + ox * 46.0f, pp.y + 30.0f, pp.z + oz * 82.0f);
+        const XMFLOAT3 startEye(pp.x + dirX * 7.0f, pp.y + 6.5f, pp.z + dirZ * 7.0f);
         const float t = m_gameSession.IntroProgress();
-        pose.eye = Lerp3(startEye, followEye, Smooth01(t));
-        pose.target = Lerp3(startTarget, followTarget, Smooth01(t * 1.25f));   // 视线先到位，镜头再收
+        const float lookT = Smooth01(Saturate((t - 0.30f) / 0.70f));   // 前 30% 盯山顶，之后视线收到角色
+        const float eyeT = Smooth01(Saturate((t - 0.45f) / 0.55f));    // 机位稍慢半拍收束（视线先到）
+        pose.eye = Lerp3(startEye, followEye, eyeT);
+        pose.target = Lerp3(summitLook, followTarget, lookT);
         return pose;
     }
 
@@ -808,6 +896,10 @@ void Renderer::Frame(const FrameContext& ctx) {
     // P1 V-08：交互物状态变化同步到道具实例（石灯点亮发光 / 岩石击碎消失 / 石块推走）
     if (m_worldReady) {
         m_props.SyncInteractables(m_world, m_terrain, m_uploader);
+        // 批次8：推块机关门——解锁推块入槽后，参道石门沉入地下让出前方道路（R 重置时升回）
+        m_props.SyncBarriers(m_world, ctx.deltaSeconds, m_terrain, m_uploader);
+        // 批次32：支线蓝色史莱姆（跳跃/受击鼓胀/死亡缩没）+ 灵珠（漂浮/自转/拾取隐藏）
+        m_props.SyncSlimes(m_gameSession.Slimes(), m_terrain, m_uploader);
         // P1 V-08 收尾：岩石击碎 → 原位置播碎石 + 尘土（岩石实例的隐藏逻辑不变；粒子播完自清）
         for (const Props::BreakBurst& b : m_props.PendingBreaks()) {
             m_debrisPass.SpawnBurst(b.x, b.y, b.z);
@@ -815,6 +907,15 @@ void Renderer::Frame(const FrameContext& ctx) {
                     m_debrisPass.GetParams().chunkCount, m_debrisPass.GetParams().dustCount);
         }
         m_props.ClearPendingBreaks();
+        // 批次2：神导光柱——跟随流程目标点贴地 + 阶段变色（金/青/紫/红），自发光吃现有 Bloom；
+        //   未加载流程 / Epilogue（乘船离岛）时隐藏。位置与颜色不变时 CPU/GPU 均零开销。
+        {
+            float ox = 0.0f, oz = 0.0f;
+            m_gameSession.Flow().Objective(ox, oz);
+            const bool hide = !m_gameSession.Flow().Inited() ||
+                              m_gameSession.Flow().Stage() == FlowStage::Epilogue;
+            m_props.UpdateBeacon(ox, oz, BeaconColorForFlow(m_gameSession.Flow()), hide, m_uploader, m_terrain);
+        }
         // P1 V-16：收集物外观——悬浮 / 缓慢自转 / 拾取缩没；拾取那一帧复用碎石池放一小簇金色闪屑
         m_collectibles.Update(ctx.deltaSeconds, static_cast<float>(ctx.totalSeconds), m_world, m_terrain);
         for (const CollectiblePass::Burst& b : m_collectibles.PendingBursts()) {
@@ -999,6 +1100,7 @@ void Renderer::Frame(const FrameContext& ctx) {
         }
         // V-20：z = Poisson 核半径统一缩放（1.0 = 用 StylizedLighting.hlsl 里的近/远核常量），
         //       w = 1 / 阴影图边长（纹素尺寸，替掉着色器里写死的 2048）
+        // 批次12：恢复旧阴影强度 0.92（与参考截图一致）
         pfc.shadowParams = XMFLOAT4(static_cast<float>(ShadowPass::kCascadeCount), 0.92f, 1.0f,
                                     1.0f / static_cast<float>(ShadowPass::kSize));
         pfc.fogParams = XMFLOAT4(260.0f, 1200.0f, 0.9f, 0.0f);
@@ -1037,6 +1139,13 @@ void Renderer::Frame(const FrameContext& ctx) {
             // P2 V-17：落水/越界短表现期间角色加速下沉；其余时刻偏移为 0
             m_props.UpdateHeroInstance(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z, hp.yaw,
                                        heroVisible ? heroScale : 0.0f, m_uploader);
+
+            // 批次33：集齐四颗灵珠解锁的新外观奖励——灵珠神装（金白配色）+ 头顶旋转灵珠光环
+            const bool outfitUnlocked = m_gameSession.Slimes().AppearanceUnlocked();
+            m_props.SetHeroRewardAppearance(outfitUnlocked, m_uploader);
+            m_props.UpdateHeroAura(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z,
+                                   hp.yaw + static_cast<float>(ctx.totalSeconds) * 1.6f,
+                                   (heroVisible && outfitUnlocked) ? heroScale : 0.0f, m_uploader);
 
             // P4 V-31：脚下柔边接触暗斑——跟随 PlayerPose；隐藏/落水下沉时强度归零（不在地面留斑）
             const bool heroContactOn = heroVisible && m_gameSession.RespawnSink() <= 0.0f;
@@ -1233,7 +1342,7 @@ void Renderer::Frame(const FrameContext& ctx) {
             }
             m_navOverlay.SetTopInsetPx(topInset);
             // P2 V-13：顶部目标引导行文案随 GameFlow 阶段切换（--demo-ui 假数据源不参与流程）
-            const char* objectiveText = m_demoUi ? nullptr : ObjectiveTextForStage(m_gameSession.Flow().Stage());
+            const char* objectiveText = m_demoUi ? nullptr : ObjectiveTextForFlow(m_gameSession.Flow());
             // P2 V-14/V-15：流程演出叠层（开场字幕 + 淡入黑场 / 登顶金色横幅 + 结算面板）
             FlowUi flowUi{};
             flowUi.introActive = m_gameSession.IntroActive();
@@ -1246,6 +1355,8 @@ void Renderer::Frame(const FrameContext& ctx) {
                 flowUi.elapsedSeconds = m_gameSession.Flow().Elapsed();   // V-15：用时取 GameFlow::Elapsed()
                 flowUi.collected = m_gameSession.CollectedCount();        // 收集 x / 8 取世界运行时当前计数
                 flowUi.collectedTotal = m_gameSession.CollectibleTotal();
+                flowUi.slimePearls = m_gameSession.Slimes().RewardCount();        // 批次33：支线灵珠 x / 4
+                flowUi.slimePearlTotal = static_cast<uint32_t>(m_gameSession.Slimes().Total());
                 flowUi.lanternLit = m_gameSession.LanternLit();
             }
             m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()), roam,
@@ -1379,6 +1490,14 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
         char animBuf[128] = {};
         std::snprintf(buf, sizeof(buf), UiText::HudHero,
                       m_gameSession.Hero().DebugLine(animBuf, static_cast<int>(sizeof(animBuf))));
+        m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+    }
+
+    // 批次32：战斗读数（灵珠奖励计数 / 剩余蓝色史莱姆）
+    {
+        const SlimeSystem& sl = m_gameSession.Slimes();
+        std::snprintf(buf, sizeof(buf), UiText::HudBattle, sl.RewardCount(), static_cast<unsigned>(sl.Total()),
+                      static_cast<unsigned>(sl.AliveCount()), sl.MoveSpeedMultiplier());
         m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
     }
 

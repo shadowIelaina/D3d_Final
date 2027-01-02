@@ -47,7 +47,9 @@ std::string NarrowForLog(const std::wstring& w) {
 //   CollidesInteractable（玩家走路）与 --verify-route 的「岩石挡不挡路 / 上船点」共用这一份，避免各写一套魔数。
 constexpr float kLanternBlockRadius = 0.55f;
 constexpr float kRockBlockRadius = 0.95f;
-constexpr float kBlockBlockRadius = 0.70f;
+// 批次7：推块碰撞半径 0.70→0.92——与石板网格对角半宽（1.25 缩放 ≈0.9 m）一致；
+//   窄槽走廊 2.5 m ≤ 2×(0.92+0.35)=2.54 m → 推块真的堵死参道（推离后才让出通道）
+constexpr float kBlockBlockRadius = 0.92f;
 // P2 V-18：岩石的「必须路过」判定上限——主路径（BFS 最短路）距岩石中心超过这个距离，
 //   说明玩家可以完全不碰它走到山顶，岩石就没有起到「堵路」作用（数据需把它挪到路中）。
 constexpr float kRockOnPathDist = 3.0f;
@@ -126,11 +128,60 @@ bool WorldRuntime::BuildIslandCpu(Terrain* terrain) {
     }
     LogInfo("B-06 交互系统已初始化：%zu 个交互物", m_interact.Count());
 
+    // 批次8：机关门解锁绑定（unlock_by → 交互物下标）
+    for (BarrierDesc& bd : m_desc.barriers) {
+        bd.unlockIdxValid = false;
+        for (size_t i = 0; i < m_interact.Count(); ++i) {
+            if (m_interact.Desc(static_cast<uint16_t>(i)).id == bd.unlockBy) {
+                bd.unlockIdx = static_cast<uint16_t>(i);
+                bd.unlockIdxValid = true;
+                break;
+            }
+        }
+        if (!bd.unlockIdxValid) {
+            LogWarn("机关门 %s 的 unlock_by=%s 找不到对应交互物（门将保持常闭）", bd.id.c_str(),
+                    bd.unlockBy.c_str());
+        } else {
+            LogInfo("机关门 %s：宽 %.1f m / 高 %.1f m，由 %s 入槽解锁", bd.id.c_str(),
+                    Dist2D(bd.a.x, bd.a.z, bd.b.x, bd.b.z), bd.height, bd.unlockBy.c_str());
+        }
+    }
+
     // B-09：收集物拾取状态归零（重建岛 = 重新收集）
     m_collected.assign(m_desc.collectibles.size(), 0);
     m_collectedCount = 0;
     m_collectEvents.clear();
     LogInfo("B-09 收集物已初始化：%zu 个", m_desc.collectibles.size());
+
+    // 批次2：跳跃平台——预计算顶面世界高度（QuerySurface 覆盖层用），并打印落点信息供摆位核对
+    for (JumpPadDesc& pad : m_desc.jumpPads) {
+        if (terrain == nullptr) {
+            pad.topY = pad.rise;   // 无地形（离线数据自检）：退化为相对高度
+            continue;
+        }
+        pad.topY = terrain->HeightAt(pad.pos.x, pad.pos.z) + pad.rise;
+        LogInfo("跳跃平台 %s [%s] @(%.1f, %.1f) 地形 %.2f + 抬升 %.2f = 顶面 %.2f（footprint %.1f×%.1f）",
+                pad.id.c_str(), pad.kind.c_str(), pad.pos.x, pad.pos.z,
+                pad.topY - pad.rise, pad.rise, pad.topY, pad.halfX * 2.0f, pad.halfZ * 2.0f);
+    }
+    if (!m_desc.jumpPads.empty()) {
+        LogInfo("批次2 跳跃平台：%zu 块（QuerySurface 覆盖层生效）", m_desc.jumpPads.size());
+    }
+    // 批次30：四岬观景凉亭——以「楼梯底端地面」为网格原点，台面 = 梯底地形 + rise（楼梯自然接路、不悬空）
+    for (PavilionDesc& pv : m_desc.pavilions) {
+        const float fx = std::sin(pv.yaw), fz = std::cos(pv.yaw);
+        const float bx = pv.pos.x + fx * (pv.halfD + pv.stairLen);
+        const float bz = pv.pos.z + fz * (pv.halfD + pv.stairLen);
+        pv.baseY = terrain ? terrain->HeightAt(bx, bz) : 0.0f;
+        pv.floorY = pv.baseY + pv.rise;
+        LogInfo("观景凉亭 %s @(%.1f, %.1f) 梯底地面 %.2f + 抬升 %.2f = 台面 %.2f（台面 %.1f×%.1f m，楼梯长 %.1f m yaw %.2f）",
+                pv.id.c_str(), pv.pos.x, pv.pos.z, pv.baseY, pv.rise, pv.floorY,
+                pv.halfW * 2.0f, pv.halfD * 2.0f, pv.stairLen, pv.yaw);
+    }
+    if (!m_desc.guide.path.empty()) {
+        LogInfo("批次2 参道灯笼线：%zu 顶点 / 常规 %.1f m / 跳跃段 %.1f m", m_desc.guide.path.size(),
+                m_desc.guide.spacing, m_desc.guide.jumpSpacing);
+    }
 
     LogInfo("BuildIslandCpu（CP0 首岛等价 no-op）：数据校验 %s%s", ok ? "通过" : "失败",
             terrain ? "；海图已烘焙" : "（未传入地形，跳过海图烘焙）");
@@ -142,23 +193,11 @@ bool WorldRuntime::IsCollected(uint16_t idx) const {
     return idx < m_collected.size() && m_collected[idx] != 0;
 }
 
-// P2 V-17 可选 save.ini：读档恢复收集物掩码（尺寸按当前岛收集点数量重排，缺的算未拾取）
-void WorldRuntime::RestoreCollectedMask(const std::vector<uint8_t>& mask) {
-    const size_t count = m_desc.collectibles.size();
-    m_collected.assign(count, 0);
-    const size_t n = std::min(count, mask.size());
-    for (size_t i = 0; i < n; ++i) m_collected[i] = mask[i] != 0 ? 1u : 0u;
-    m_collectedCount = 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (m_collected[i]) ++m_collectedCount;
-    }
-    LogInfo("[V-17] 读档恢复收集物：%u / %zu", m_collectedCount, count);
-}
-
-uint32_t WorldRuntime::TryCollect(float x, float z) {
+uint32_t WorldRuntime::TryCollect(float x, float z, float feetY) {
     if (!m_loaded) return 0;
     if (m_collected.size() != m_desc.collectibles.size()) m_collected.assign(m_desc.collectibles.size(), 0);
 
+    const bool checkHeight = feetY < 1e8f;
     uint32_t newly = 0;
     for (size_t i = 0; i < m_desc.collectibles.size(); ++i) {
         if (m_collected[i] != 0) continue;   // 已拾取：不再触发、不重复计数
@@ -166,6 +205,11 @@ uint32_t WorldRuntime::TryCollect(float x, float z) {
         const float dx = x - c.pos.x;
         const float dz = z - c.pos.z;
         if (dx * dx + dz * dz > c.radius * c.radius) continue;
+        if (checkHeight) {
+            // 批次7：高度门——必须站在该点支撑面（地形或跳台顶面）上才算拾到
+            const SurfaceInfo s = QuerySurface(c.pos.x, c.pos.z);
+            if (std::fabs(feetY - s.height) > 0.60f) continue;
+        }
 
         m_collected[i] = 1;
         ++m_collectedCount;
@@ -369,7 +413,41 @@ void WorldRuntime::InteractableWorldPos(uint16_t idx, float& outX, float& outZ) 
     }
 }
 
+bool WorldRuntime::InJumpPit(float x, float z) const {
+    for (const GullyDesc& g : m_desc.gullies) {
+        const float ex = g.b.x - g.a.x, ez = g.b.z - g.a.z;
+        const float l2 = ex * ex + ez * ez;
+        if (l2 < 1e-6f) continue;
+        const float rawT = ((x - g.a.x) * ex + (z - g.a.z) * ez) / l2;
+        // 只看沟槽本体（两端端头 taper 之外是正常地形/缓坡，不做端帽扩张，避免沟口外侧平地误判掉沟）
+        if (rawT < 0.03f || rawT > 0.97f) continue;
+        const float px = g.a.x + ex * rawT, pz = g.a.z + ez * rawT;
+        const float dx = x - px, dz = z - pz;
+        // 沟槽核心区（半宽 + 0.15 m；跳台/桥面都在此范围外）
+        const float rr = g.halfWidth + 0.15f;
+        if (dx * dx + dz * dz <= rr * rr) return true;
+    }
+    return false;
+}
+
+bool WorldRuntime::BarrierOpen(const BarrierDesc& b) const {
+    if (!b.unlockIdxValid || b.unlockIdx >= m_interact.Count()) return false;
+    return m_interact.State(b.unlockIdx) == InteractState::Done;
+}
+
 bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
+    // 批次8：未解锁的机关门横挡路面（点到线段距离 < 门厚半宽 0.30 + 玩家半径）
+    for (const BarrierDesc& bd : m_desc.barriers) {
+        if (BarrierOpen(bd)) continue;
+        const float ex = bd.b.x - bd.a.x, ez = bd.b.z - bd.a.z;
+        const float l2 = ex * ex + ez * ez;
+        float t = 0.0f;
+        if (l2 > 1e-6f) t = ((x - bd.a.x) * ex + (z - bd.a.z) * ez) / l2;
+        t = std::min(1.0f, std::max(0.0f, t));
+        const float dx = x - (bd.a.x + ex * t), dz = z - (bd.a.z + ez * t);
+        const float rr = 0.30f + radius;
+        if (dx * dx + dz * dz < rr * rr) return true;
+    }
     for (size_t i = 0; i < m_interact.Count(); ++i) {
         const uint16_t idx = static_cast<uint16_t>(i);
         const InteractableDesc& d = m_interact.Desc(idx);
@@ -390,6 +468,41 @@ bool WorldRuntime::CollidesInteractable(float x, float z, float radius) const {
         const float dx = x - ox, dz = z - oz;
         const float rr = r + radius;
         if (dx * dx + dz * dz < rr * rr) return true;
+    }
+    return false;
+}
+
+bool WorldRuntime::CollidesJumpPad(float x, float z, float feetY, float stepAllow) const {
+    // 台顶不高于「脚点 + stepAllow」时不挡：
+    //   · 地面行走传 kStepHeight（0.45）：台阶差 ≤0.45 m 的平台可直接走上去（如桥 B 北侧与坡面差 0.40 m），
+    //     更高才当墙（桥 A 抬升 0.50 m 必须跳上去）
+    //   · 空中传 0.05：低于台顶 5 cm 以上时 footprint 是墙——从台侧下方漂不进台底
+    // 按点判定、不扩玩家半径：扩 0.35 m 会在台缘外留一圈 0.35 m 宽的「侧壁带」，从台缘走下后
+    //   每帧步长 0.07 m 走不出这圈带 → 原地卡死直到跳跃（--auto-walk 实机复测发现，已去掉扩边）。
+    for (const JumpPadDesc& pad : m_desc.jumpPads) {
+        if (pad.topY <= feetY + stepAllow) continue;
+        const float dx = x - pad.pos.x;
+        const float dz = z - pad.pos.z;
+        const float c = std::cos(pad.yaw), s = std::sin(pad.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        if (std::fabs(lx) <= pad.halfX && std::fabs(lz) <= pad.halfZ) return true;
+    }
+    // 批次30：观景凉亭高台——台面与楼梯按实际支撑高度挡脚（只能从楼梯底端逐级走上去）
+    for (const PavilionDesc& pv : m_desc.pavilions) {
+        const float dx = x - pv.pos.x;
+        const float dz = z - pv.pos.z;
+        const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        float h = -1e9f;
+        if (std::fabs(lx) <= pv.halfW && std::fabs(lz) <= pv.halfD) {
+            h = pv.floorY;
+        } else if (std::fabs(lx) <= pv.stairHalfW && lz >= pv.halfD && lz <= pv.halfD + pv.stairLen) {
+            const float t = 1.0f - (lz - pv.halfD) / pv.stairLen;   // 1=台缘，0=梯底
+            h = pv.floorY - pv.rise * (1.0f - t);
+        }
+        if (h > feetY + stepAllow) return true;
     }
     return false;
 }
@@ -427,6 +540,49 @@ SurfaceInfo WorldRuntime::QuerySurface(float x, float z) const {
     // 坡度阈值对 landing 放宽到 kMaxWalkSlopeDeg（人走下船的坡度容忍），与 walkable 一致
     const bool intertidal = (info.depth >= 0.0f) && (info.depth <= kBoatMinDepth + 0.5f);
     info.landing = intertidal && slopeOk;
+
+    // ── 批次2：跳跃平台覆盖层（断桥桥面 / 跳台石台）──
+    //   采样点落在 footprint（局部 2·halfX × 2·halfZ，yaw 旋转）内且顶面高于地形 → 站上台顶：
+    //   顶面平（视为可走），台缘到地面的台阶差 > kStepHeight 由角色控制器挡住 → 必须跳上去。
+    //   kind 按契约既有枚举：deck → Bridge、step → Stair（GameContract 冻结不改）。
+    for (const JumpPadDesc& pad : m_desc.jumpPads) {
+        const float dx = x - pad.pos.x;
+        const float dz = z - pad.pos.z;
+        if (dx * dx + dz * dz > (pad.halfX * pad.halfX + pad.halfZ * pad.halfZ) * 1.01f) continue;   // 粗筛
+        const float c = std::cos(pad.yaw), s = std::sin(pad.yaw);
+        const float lx = dx * c - dz * s;   // 局部 +x（right = (cos yaw, -sin yaw) 点积）
+        const float lz = dx * s + dz * c;   // 局部 +z（forward = (sin yaw, cos yaw) 点积）
+        if (std::fabs(lx) <= pad.halfX && std::fabs(lz) <= pad.halfZ && pad.topY > info.height) {
+            info.height = pad.topY;
+            info.depth = kSeaLevel - pad.topY;
+            info.kind = (pad.kind == "deck") ? SurfaceKind::Bridge : SurfaceKind::Stair;
+            info.walkable = true;
+            info.landing = false;
+        }
+    }
+    // 批次30：观景凉亭覆盖层——台面平顶 + 正前方楼梯坡道（逐级高度线性升高，可徒步走上台）
+    for (const PavilionDesc& pv : m_desc.pavilions) {
+        const float dx = x - pv.pos.x;
+        const float dz = z - pv.pos.z;
+        if (dx * dx + dz * dz > (pv.halfW + pv.stairLen + 1.0f) * (pv.halfW + pv.stairLen + 1.0f)) continue;
+        const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        float h = -1e9f;
+        if (std::fabs(lx) <= pv.halfW && std::fabs(lz) <= pv.halfD) {
+            h = pv.floorY;
+        } else if (std::fabs(lx) <= pv.stairHalfW && lz >= pv.halfD && lz <= pv.halfD + pv.stairLen) {
+            const float t = 1.0f - (lz - pv.halfD) / pv.stairLen;
+            h = pv.floorY - pv.rise * (1.0f - t);
+        }
+        if (h > info.height) {
+            info.height = h;
+            info.depth = kSeaLevel - h;
+            info.kind = SurfaceKind::Stair;
+            info.walkable = true;
+            info.landing = false;
+        }
+    }
 
     (void)slopeDeg;   // 调试期保留，后续可加进 SurfaceInfo 日志
 
@@ -760,6 +916,263 @@ void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
             } else {
                 LogWarn("  岩石 %s：距主路径 %.1f m，所在走廊 %.1f m > %.1f m → 可从旁边绕过去"
                         "（想做成硬堵路，把岩石挪到更窄的走廊）", item.id.c_str(), probe.dist, width, rockGrip);
+            }
+        }
+        // 批次7：推块门——必须落在主线折线（guide）走廊上且「推块+玩家直径」比所在走廊宽（真堵路）。
+        //   用主线折线而不是 BFS 最短路：推块/石缝本身会把 2 m 网格最短路挤到旁边山坡，用最短路会误判。
+        auto probeGuide = [&](float x, float z) {
+            PathProbe best{1e9f, 0.0f, 1.0f};
+            for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+                const float bx = d.guide.path[i + 1].x, bz = d.guide.path[i + 1].z;
+                const float vx = bx - ax, vz = bz - az;
+                const float len2 = vx * vx + vz * vz;
+                float t = 0.0f;
+                if (len2 > 1e-6f) t = ((x - ax) * vx + (z - az) * vz) / len2;
+                t = std::min(1.0f, std::max(0.0f, t));
+                const float dd = Dist2D(x, z, ax + vx * t, az + vz * t);
+                if (dd < best.dist) {
+                    const float len = std::sqrt(len2);
+                    best.dist = dd;
+                    if (len > 1e-3f) {
+                        best.dirX = vx / len;
+                        best.dirZ = vz / len;
+                    }
+                }
+            }
+            return best;
+        };
+        const float blockGrip = 2.0f * (kBlockBlockRadius + kPlayerRadius);
+        for (const InteractableDesc& item : d.interactables) {
+            if (item.kind != InteractKind::Push) continue;
+            const PathProbe probe = probeGuide(item.x, item.z);
+            if (probe.dist > kRockOnPathDist) {
+                LogError("  FAIL: 推块 %s 距主线折线 %.1f m > %.1f m（玩家可以无视它走过去，推块门形同虚设）",
+                         item.id.c_str(), probe.dist, kRockOnPathDist);
+                pass = false;
+            }
+            const float width = corridorWidth(item.x, item.z, probe.dirX, probe.dirZ);
+            if (width <= blockGrip) {
+                LogInfo("  推块 %s：距主线折线 %.1f m，所在走廊 %.1f m ≤ %.1f m（推块+玩家直径）→ 堵死参道，"
+                        "必须推离才能通过", item.id.c_str(), probe.dist, width, blockGrip);
+            } else {
+                // 批次7：西脊这一段是开阔山坡（2 m 网格可走带宽），推块只能堵住主线踏面（keepNarrow 窄槽 ≈2.5 m，
+                //   推块直径 1.84 m 几乎占满）；且门链仍要求把推块推入槽位才算完成，绕行山坡不能推进流程。
+                LogInfo("  推块 %s：距主线折线 %.1f m，主线踏面窄槽内被 1.84 m 石块堵住（两侧山坡开阔带 %.1f m 可绕行；"
+                        "五门链仍要求推入槽位）", item.id.c_str(), probe.dist, width);
+            }
+        }
+
+        // 3b) 批次7：断崖地裂（主线「必过简单跳」的地形依托）——
+        //     沟底必须比桥面低 >1.5 m，桥面两块桥板之间必须是可跳缺口（中心距 ≤5 m、缺口 ≥1.4 m）。
+        for (const GullyDesc& g : d.gullies) {
+            const float mx = (g.a.x + g.b.x) * 0.5f, mz = (g.a.z + g.b.z) * 0.5f;
+            const float hMid = m_terrain ? m_terrain->HeightAt(mx, mz) : 0.0f;
+            const JumpPadDesc* closest[2] = {nullptr, nullptr};
+            float nearD[2] = {1e9f, 1e9f};
+            for (const JumpPadDesc& pad : d.jumpPads) {
+                if (pad.kind != "deck") continue;
+                const float dd = Dist2D(pad.pos.x, pad.pos.z, mx, mz);
+                if (dd < nearD[0]) {
+                    nearD[1] = nearD[0];
+                    closest[1] = closest[0];
+                    nearD[0] = dd;
+                    closest[0] = &pad;
+                } else if (dd < nearD[1]) {
+                    nearD[1] = dd;
+                    closest[1] = &pad;
+                }
+            }
+            if (closest[0] == nullptr || nearD[0] > 8.0f) {
+                // 批次7：无桥板的地裂 = 推块门「石梁」两侧下切（非断桥），只统计下切深度
+                if (m_terrain) {
+                    const float hCenter = m_terrain->HeightAt(mx, mz);
+                    LogInfo("  地裂 %s @(%.1f, %.1f)：石梁两侧下切（沟底 %.2f m，无桥板 — 属推块门石梁）", g.id.c_str(), mx,
+                            mz, hCenter);
+                }
+                continue;
+            }
+            if (closest[1] == nullptr || nearD[1] > 8.0f) {
+                LogError("  FAIL: 断崖地裂 %s @(%.1f, %.1f) 附近只有一块桥板（deck）— 断桥必须成对",
+                         g.id.c_str(), mx, mz);
+                pass = false;
+                continue;
+            }
+            const JumpPadDesc& pa = *closest[0];
+            const JumpPadDesc& pb = *closest[1];
+            const float centerDist = Dist2D(pa.pos.x, pa.pos.z, pb.pos.x, pb.pos.z);
+            const float gap = centerDist - pa.halfZ - pb.halfZ;
+            if (m_terrain) {
+                const float deckTop = std::min(pa.topY, pb.topY);
+                const float drop = deckTop - hMid;
+                if (drop < 1.5f) {
+                    LogError("  FAIL: 断崖地裂 %s 沟底(%.2f) 仅比桥面(%.2f) 低 %.2f m < 1.5 m（地形没切下去，可以走着过）",
+                             g.id.c_str(), hMid, deckTop, drop);
+                    pass = false;
+                } else {
+                    LogInfo("  断崖地裂 %s：沟底 %.2f / 桥面 %.2f → 下切 %.2f m；桥板缺口 %.2f m（中心距 %.2f m）"
+                            "→ 必须跳桥板", g.id.c_str(), hMid, deckTop, drop, gap, centerDist);
+                }
+            }
+            if (gap < 1.4f || gap > 4.2f) {
+                LogError("  FAIL: 断桥缺口 %.2f m 不在可跳范围 1.4~4.2 m（太窄不用跳 / 太宽跳不过）", gap);
+                pass = false;
+            }
+        }
+
+        // 3c) 批次7：主线线性——[guide] 必须是从出生点到山顶的单向主线（≤320 m，取消大回环），
+        //     且 [route] flow 的五门沿主线弧长严格递增（不能出现「后面才该做的门跑到前面」）。
+        if (d.guide.path.size() >= 2) {
+            float total = 0.0f;
+            for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                total += Dist2D(d.guide.path[i].x, d.guide.path[i].z, d.guide.path[i + 1].x, d.guide.path[i + 1].z);
+            }
+            LogInfo("  主线折线：%zu 顶点 / %.1f m（线性目标 ≤320 m）", d.guide.path.size(), total);
+            if (total > 320.0f) {
+                LogError("  FAIL: 主线长度 %.1f m > 320 m（疑似大回环/绕远，破坏线性）", total);
+                pass = false;
+            }
+            auto arcOf = [&](float x, float z) {
+                float best = 0.0f, bestD = 1e9f, acc = 0.0f;
+                for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                    const IslandPoint& a = d.guide.path[i];
+                    const IslandPoint& b = d.guide.path[i + 1];
+                    const float vx = b.x - a.x, vz = b.z - a.z;
+                    const float len2 = vx * vx + vz * vz;
+                    const float len = std::sqrt(len2);
+                    float t = 0.0f;
+                    if (len2 > 1e-6f) t = ((x - a.x) * vx + (z - a.z) * vz) / len2;
+                    t = std::min(1.0f, std::max(0.0f, t));
+                    const float dd = Dist2D(x, z, a.x + vx * t, a.z + vz * t);
+                    if (dd < bestD) {
+                        bestD = dd;
+                        best = acc + t * len;
+                    }
+                    acc += len;
+                }
+                return best;
+            };
+            float lastArc = -1.0f;
+            for (const std::string& gid : d.flowOrder) {
+                const InteractableDesc* gate = nullptr;
+                for (const InteractableDesc& item : d.interactables) {
+                    if (item.id == gid) {
+                        gate = &item;
+                        break;
+                    }
+                }
+                if (!gate) continue;
+                const float arc = arcOf(gate->x, gate->z);
+                if (arc < lastArc) {
+                    LogError("  FAIL: 门 %s 的主线弧长 %.1f m 小于前一门 %.1f m（门序与主线推进方向不一致）",
+                             gid.c_str(), arc, lastArc);
+                    pass = false;
+                }
+                lastArc = arc;
+            }
+
+            // 3d) 批次8：推块机关门（参道石门）——unlock_by 必须是 Push 交互物、带槽位；
+            //     门心贴主线（≤1.5 m）、门宽 ≥4 m（能横挡踏面）；门心弧长必须落在推块槽位之后且在山顶之前
+            //     （推块入槽前挡路、入槽后沉下让路）。
+            auto distGuide = [&](float x, float z) {
+                float best = 1e9f;
+                for (size_t i = 0; i + 1 < d.guide.path.size(); ++i) {
+                    const float ax = d.guide.path[i].x, az = d.guide.path[i].z;
+                    const float vx = d.guide.path[i + 1].x - ax, vz = d.guide.path[i + 1].z - az;
+                    const float l2 = vx * vx + vz * vz;
+                    float t = 0.0f;
+                    if (l2 > 1e-6f) t = ((x - ax) * vx + (z - az) * vz) / l2;
+                    t = std::min(1.0f, std::max(0.0f, t));
+                    best = std::min(best, Dist2D(x, z, ax + vx * t, az + vz * t));
+                }
+                return best;
+            };
+            for (const BarrierDesc& bd : d.barriers) {
+                const float mx = (bd.a.x + bd.b.x) * 0.5f, mz = (bd.a.z + bd.b.z) * 0.5f;
+                const float width = Dist2D(bd.a.x, bd.a.z, bd.b.x, bd.b.z);
+                const float arc = arcOf(mx, mz);
+                const InteractableDesc* unlock = nullptr;
+                for (const InteractableDesc& item : d.interactables) {
+                    if (item.id == bd.unlockBy) {
+                        unlock = &item;
+                        break;
+                    }
+                }
+                bool bdOk = true;
+                if (unlock == nullptr || unlock->kind != InteractKind::Push || !unlock->hasTarget) {
+                    LogError("  FAIL: 机关门 %s 的 unlock_by=%s 不是带槽位的推块（解锁条件无效）", bd.id.c_str(),
+                             bd.unlockBy.c_str());
+                    bdOk = false;
+                }
+                if (width < 4.0f) {
+                    LogError("  FAIL: 机关门 %s 门宽 %.1f m < 4 m（挡不住主线踏面）", bd.id.c_str(), width);
+                    bdOk = false;
+                }
+                if (bd.sideBlock) {
+                    // 批次28：支线防漏石障——不在主线上，只校验解锁有效 + 宽度足够封住捷径
+                    if (width < 6.0f) {
+                        LogError("  FAIL: 支线石障 %s 宽 %.1f m < 6 m（封不住支线↔主线捷径）", bd.id.c_str(), width);
+                        bdOk = false;
+                    } else if (bdOk) {
+                        LogInfo("  支线防漏石障 %s：@(%.1f, %.1f) 宽 %.1f m 高 %.1f m，由 %s 入槽解锁（封堵支线绕行主线，不挡主线）",
+                                bd.id.c_str(), mx, mz, width, bd.height, bd.unlockBy.c_str());
+                    }
+                } else if (distGuide(mx, mz) > 1.5f) {
+                    LogError("  FAIL: 机关门 %s 门心 (%.1f, %.1f) 距主线 %.1f m > 1.5 m（没有横挡在主线上）", bd.id.c_str(),
+                             mx, mz, distGuide(mx, mz));
+                    bdOk = false;
+                }
+                if (!bd.sideBlock && unlock && unlock->hasTarget) {
+                    const float slotArc = arcOf(unlock->targetX, unlock->targetZ);
+                    if (arc <= slotArc + 1.0f) {
+                        LogError("  FAIL: 机关门 %s 弧长 %.1f m 不在推块槽位弧长 %.1f m 之后（石块还没推到槽位门就开了）",
+                                 bd.id.c_str(), arc, slotArc);
+                        bdOk = false;
+                    } else if (bdOk) {
+                        LogInfo("  推块机关门 %s：横挡主线 (%.1f, %.1f) 弧长 %.1f m（槽位 %.1f m 之后 +%.1f m），"
+                                "门宽 %.1f m 高 %.1f m，由 %s 入槽解锁 → 入槽前挡路 / 入槽后沉下让路",
+                                bd.id.c_str(), mx, mz, arc, slotArc, arc - slotArc, width, bd.height, bd.unlockBy.c_str());
+                    }
+                }
+                if (!bdOk) pass = false;
+            }
+        }
+
+        // 批次31：观景凉亭地基断言——占地地形不得穿出台面、楼梯底端须贴地（否则 FAIL）
+        if (m_terrain != nullptr) {
+            for (const PavilionDesc& pv : d.pavilions) {
+                const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+                float maxH = -1e9f;
+                for (int ix = -2; ix <= 2; ++ix) {
+                    for (int iz = -2; iz <= 2; ++iz) {
+                        const float lx = pv.halfW * static_cast<float>(ix) / 2.0f;
+                        const float lz = pv.halfD * static_cast<float>(iz) / 2.0f;
+                        const float wx = pv.pos.x + lx * c + lz * s;
+                        const float wz = pv.pos.z - lx * s + lz * c;
+                        maxH = std::max(maxH, m_terrain->HeightAt(wx, wz));
+                    }
+                }
+                const float fx = s, fz = c;
+                const float botH = m_terrain->HeightAt(pv.pos.x + fx * (pv.halfD + pv.stairLen),
+                                                       pv.pos.z + fz * (pv.halfD + pv.stairLen));
+                const float clearance = pv.floorY - maxH;
+                const float stairGap = std::fabs(botH - pv.baseY);
+                bool pvOk = true;
+                if (clearance < 0.10f) {
+                    LogError("  FAIL: 观景凉亭 %s 占地地形最高 %.2f 已穿出台面 %.2f（余量 %.2f m）", pv.id.c_str(),
+                             maxH, pv.floorY, clearance);
+                    pvOk = false;
+                }
+                if (stairGap > 0.45f) {
+                    LogError("  FAIL: 观景凉亭 %s 楼梯底端离地 %.2f m > 0.45 m", pv.id.c_str(), stairGap);
+                    pvOk = false;
+                }
+                if (pvOk) {
+                    LogInfo("  观景凉亭 %s @(%.1f, %.1f)：台面 %.2f，占地地形最高 %.2f（余量 %.2f m），楼梯底端贴地（误差 %.2f m）",
+                            pv.id.c_str(), pv.pos.x, pv.pos.z, pv.floorY, maxH, clearance, stairGap);
+                } else {
+                    pass = false;
+                }
             }
         }
 

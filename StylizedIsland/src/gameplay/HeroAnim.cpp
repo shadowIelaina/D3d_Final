@@ -29,6 +29,8 @@ void HeroAnim::Reset() {
     m_prevTime = 0.0f;
     m_baseMix = 1.0f;
     m_action = Action{};
+    m_jumpPhase = JumpPhase::None;
+    m_jumpTime = 0.0f;
     m_hidden = false;
     m_started = false;
     m_speed = 0.0f;
@@ -143,6 +145,8 @@ void HeroAnim::Update(float deltaSeconds, const PlayerPose& pose, bool onFoot) {
         m_prevClip = HeroClip::Idle;
         m_prevTime = 0.0f;
         m_baseMix = 1.0f;
+        m_jumpPhase = JumpPhase::None;
+        m_jumpTime = 0.0f;
         m_started = false;
         Compose();
         return;
@@ -156,15 +160,48 @@ void HeroAnim::Update(float deltaSeconds, const PlayerPose& pose, bool onFoot) {
         m_prevClip = HeroClip::Idle;
         m_prevTime = 0.0f;
         m_baseMix = 1.0f;
+        m_jumpPhase = JumpPhase::None;
+        m_jumpTime = 0.0f;
         m_started = true;
     }
 
-    // ── 基础循环段（Idle / Walk / Run）──
+    // ── 跳跃子状态机（批次1）：pose.onGround 边沿驱动 ──
+    //   空中 = 离地且不在水中；落进深水（离地且 inWater）不播跳跃，直接收尾交给 FallGuard。
+    const bool air = !pose.onGround && !pose.inWater;
+    if (air && m_jumpPhase == JumpPhase::None) {
+        m_jumpPhase = JumpPhase::Rise;   // 离地边沿（起跳或走落边缘）
+        m_jumpTime = 0.0f;
+    } else if (!pose.onGround && pose.inWater && m_jumpPhase != JumpPhase::None) {
+        m_jumpPhase = JumpPhase::None;   // 落水：FallGuard 表现接管
+        m_jumpTime = 0.0f;
+    } else if (!air && m_jumpPhase != JumpPhase::None && m_jumpPhase != JumpPhase::Land) {
+        m_jumpPhase = JumpPhase::Land;   // 落地边沿
+        m_jumpTime = 0.0f;
+    }
+    // Rise 播完转滞空循环；Land 播完回基础循环（时长按剪辑帧数折算，帧号钳末帧）
+    if (m_jumpPhase == JumpPhase::Rise) {
+        m_jumpTime += dt;
+        const float dur = static_cast<float>(kHeroClips[static_cast<size_t>(HeroClip::JumpStart)].frameCount - 1) / kFps;
+        if (m_jumpTime >= dur) { m_jumpPhase = JumpPhase::Air; m_jumpTime = 0.0f; }
+    } else if (m_jumpPhase == JumpPhase::Land) {
+        m_jumpTime += dt;
+        const float dur = static_cast<float>(kHeroClips[static_cast<size_t>(HeroClip::JumpLand)].frameCount - 1) / kFps;
+        if (m_jumpTime >= dur) { m_jumpPhase = JumpPhase::None; m_jumpTime = 0.0f; }
+    }
+
+    // ── 基础循环段（跳跃段优先，否则按速度 Idle / Walk / Run）──
     HeroClip want = HeroClip::Idle;
-    if (pose.speed >= kWalkMax) {
-        want = HeroClip::Run;
-    } else if (pose.speed >= kIdleEps) {
-        want = HeroClip::Walk;
+    switch (m_jumpPhase) {
+        case JumpPhase::Rise: want = HeroClip::JumpStart; break;
+        case JumpPhase::Air:  want = HeroClip::JumpAir; break;
+        case JumpPhase::Land: want = HeroClip::JumpLand; break;
+        case JumpPhase::None:
+            if (pose.speed >= kWalkMax) {
+                want = HeroClip::Run;
+            } else if (pose.speed >= kIdleEps) {
+                want = HeroClip::Walk;
+            }
+            break;
     }
 
     if (want != m_baseClip) {
@@ -219,6 +256,10 @@ void HeroAnim::NotifyInteract(const char* promptKey) {
     } else {
         StartAction(HeroClip::Interact, false);
     }
+}
+
+void HeroAnim::NotifyAttack() {
+    StartAction(HeroClip::Chop, false);
 }
 
 void HeroAnim::NotifyCleared() {

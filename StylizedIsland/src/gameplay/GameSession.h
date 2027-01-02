@@ -14,6 +14,7 @@
 #include "gameplay/HeroAnim.h"
 #include "gameplay/PlayerController.h"
 #include "gameplay/BoatController.h"
+#include "gameplay/Slime.h"
 
 #include <vector>
 
@@ -114,6 +115,9 @@ public:
     // P1.5 H-06/H-07：主角逐帧顶点动画状态（Renderer 每帧取 Pose() 写进帧常量与道具 pass）
     const HeroAnim& Hero() const { return m_heroAnim; }
 
+    // 批次32：支线蓝色史莱姆系统（Renderer 每帧读 Units()/Pearls() 同步道具实例；F1 面板/结算读奖励数）
+    const SlimeSystem& Slimes() const { return m_slimes; }
+
     // A-05：船位姿（Follow 相机与 NavState 都读这个）
     const BoatController& Boat() const { return m_boat; }
     BoatController& Boat() { return m_boat; }
@@ -143,15 +147,6 @@ public:
     //   演出状态全部回到刚启动；Renderer 消费 ConsumeLevelRestart 后用 Reset() 复位收集物可视。
     void RestartLevel(const Terrain& terrain);
 
-    // ── P2 V-17 可选：save.ini 落盘存档 ──────────────────────────────────
-    //   路径固定为 %LOCALAPPDATA%\StylizedIsland\save.ini（启动器会把 bin 镜像到别的目录再跑，
-    //   写在 exe 同级会随镜像丢失）。写的是**可推导的进度状态**，不是画面/相机：
-    //     island / 流程阶段 / 用时 / 每个交互物状态与推块行程 / 收集物掩码 / 存档点坐标
-    //   读取时机：Update 的第一帧（此时世界、交互物、存档点都已初始化完）；
-    //   读档后角色站回存档点（灯位或出生点），玩法状态与横幅都按存档那一刻还原。
-    //   坏档/版本不符/岛不匹配 → 直接忽略并从头开始（只打一条日志，不中断启动）。
-    bool TryLoadSave(const Terrain& terrain);
-
     // P2 V-19：关卡重开边沿（Renderer 消费后清零 → 复位收集物视觉 / 作废 TAA）
     bool ConsumeLevelRestart() {
         const bool v = m_levelRestart;
@@ -174,17 +169,6 @@ public:
     }
 
 private:
-    // P2 V-17 可选：save.ini 的内部状态与节流
-    //   · 进度变化（交互/收集）只置脏，Update 里最多每 kSaveFlushInterval 秒落盘一次，
-    //     避免连按 E 推块时每帧写文件
-    //   · m_saveLoaded 保证读档只做一次（第一帧世界就绪后）
-    static constexpr float kSaveFlushInterval = 0.8f;
-    bool m_saveLoaded = false;
-    bool m_saveDirty = false;
-    float m_saveFlushTimer = 0.0f;
-    void MarkSaveDirty() { m_saveDirty = true; }
-    void WriteSave() const;   // 落盘（内部用；无存档点/未加载岛时也能写，只是内容偏空）
-
     GameMode m_mode = GameMode::OnFoot;
     NavState m_nav{};
     GameActions m_actions{};
@@ -222,6 +206,7 @@ private:
     void BeginFallRespawn(FallReason reason);
     FallGuard m_fall{};
     FallReason m_respawnReason = FallReason::None;
+    float m_pitFailSeconds = 0.0f;   // 批次10：落在断沟/地裂沟底持续计时间（≥0.2 s 判跳跃失败回存档点）
 
     bool m_demoNav = false;
     bool m_demoUi = false;
@@ -245,6 +230,12 @@ private:
 
     // P1.5：主角动画状态机（Idle/Walk/Run 循环 + 交互/劈砍/欢呼一次性动作）
     HeroAnim m_heroAnim;
+
+    // 批次32：主角近战攻击冷却 + 支线蓝色史莱姆
+    static constexpr float kAttackCooldown = 0.5f;        // 两次挥砍最短间隔（s）
+    static constexpr float kAttackAutoFaceRadius = 3.2f;  // 攻击时自动面向此半径内最近史莱姆
+    float m_attackCooldown = 0.0f;
+    SlimeSystem m_slimes;
 
     // P2 V-14/V-15：流程演出（登顶结算的环绕运镜与面板；开场由 m_flow 的 Intro 阶段承载）
     CineKind m_cine = CineKind::None;

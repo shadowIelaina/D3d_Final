@@ -44,16 +44,17 @@ public:
     // ── B-09：收集物 ──
     // 玩家每帧调用：进入某未拾取点半径即拾取，推 EventType::Collected（param = 拾取后的总数）；
     // 已拾取的点不再触发，计数不重复。返回本次新拾取的数量。
-    uint32_t TryCollect(float x, float z);
+    // 批次7：feetY —— 传入玩家脚底高度时做「高度门」：必须与该点支撑面（地形/跳台顶面）齐平
+    //   （|feetY − surface| ≤ 0.60 m）才算拾到 → 台顶奖励必须跳上跳台，站台下/旁边捡不到；
+    //   省略（默认 1e9）时不做高度判定（离线 flow-sim / verify-route 的 2D 模拟用）。
+    uint32_t TryCollect(float x, float z, float feetY = 1e9f);
     size_t CollectibleCount() const { return m_desc.collectibles.size(); }
     const CollectibleDesc& Collectible(uint16_t idx) const { return m_desc.collectibles[idx]; }
     bool IsCollected(uint16_t idx) const;
     uint32_t CollectedCount() const { return m_collectedCount; }
 
-    // P2 V-17 可选 save.ini：收集物掩码读写（与 desc.collectibles 同下标，1 = 已拾取）
+    // P2 V-19：收集物掩码（与 desc.collectibles 同下标，1 = 已拾取；Renderer 复位收集物视觉用）
     const std::vector<uint8_t>& CollectedMask() const { return m_collected; }
-    // 读档恢复：掩码长度不足按「未拾取」补齐，超出部分忽略；顺带重算 m_collectedCount
-    void RestoreCollectedMask(const std::vector<uint8_t>& mask);
 
     // P1 V-10：探索迷雾揭示 + 附近地标标记已发现；返回新探明迷雾像素数
     uint32_t RevealFog(float wx, float wz, float radius);
@@ -63,6 +64,17 @@ public:
 
     // P1 V-08：玩家 XZ 碰撞（未碎岩石圆 / 石灯小圆 / 石块圆），true = 该点不可站立
     bool CollidesInteractable(float x, float z, float radius) const;
+
+    // 批次8：推块机关门——unlock_by 交互物进入槽位（Done）后开门（门体沉入地下、碰撞解除）
+    bool BarrierOpen(const BarrierDesc& b) const;
+
+    // 批次10：平台跳跃失败区——点 (x,z) 落在任一地裂/断沟（[gully.NN]）沟槽范围内（掉沟 = 跳跃失败）
+    bool InJumpPit(float x, float z) const;
+
+    // 批次2 修复：跳台侧壁碰撞——脚点比台顶低超过 stepAllow 时，footprint 内视为不可穿入的墙
+    //   （地面行走传 kStepHeight：台缘台阶 ≤0.45 m 可直接走上去；空中传 0.05：低于台顶 5 cm 以上不可进，
+    //     防止跳跃失败从台侧下方漂进台底）；碰撞按点判定不扩玩家半径（扩边会在台缘外留一圈卡死带）。
+    bool CollidesJumpPad(float x, float z, float feetY, float stepAllow) const;
 
     // P2 V-19：关卡重开——交互物回初始状态、收集清零、海图迷雾/地标发现回初始（地形与海图底图不重建）
     void ResetLevel();

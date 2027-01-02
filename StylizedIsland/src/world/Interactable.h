@@ -19,6 +19,7 @@ enum class InteractKind : uint8_t {
     Light,     // 石灯：点燃 + 存档
     Break,     // 可击碎岩石：击碎开路
     Push,      // 可推动石块：推到凹槽
+    Altar,     // 批次33：山顶神祠祈愿装置（主角交互启动后才会触发登顶通关结算）
 };
 
 // 交互物状态
@@ -28,7 +29,7 @@ enum class InteractState : uint8_t {
     Done,           // 已完成（不重复触发）
 };
 
-const char* InteractKindToPrompt(InteractKind k);   // "LIGHT"/"BREAK"/"PUSH"
+const char* InteractKindToPrompt(InteractKind k);   // "LIGHT"/"BREAK"/"PUSH"/"ALTAR"
 
 // B-10：推块每档推进距离（米）缺省值；ini [interact.xx] step 可覆盖
 inline constexpr float kPushStepDefault = 1.6f;
@@ -99,16 +100,10 @@ public:
     const InteractableDesc& Desc(uint16_t idx) const { return m_items[idx]; }
     size_t Count() const { return m_items.size(); }
 
-    // P2 V-17 可选 save.ini：读档恢复——直接把某个交互物的状态与推块行程落到存档那一刻：
-    //   · 不产生任何事件（读档不该刷横幅/音效），也不重走前置链（Done 的就直接 Done）
-    //   · 推块把逻辑进度与视觉进度一起对齐到 pushDist（无缓动），槽位到位就按 Done 处理
-    //   · pushDist 超出「起点→槽位总长」时按总长截断；无槽位的推块忽略 push
-    void RestoreState(uint16_t idx, InteractState state, float pushDist);
-
-    // 登顶判定：玩家进入山顶半径 + 所有"必经交互"已 Done
+    // 登顶判定：玩家进入山顶半径 + 所有"必经交互"已 Done + 收集物全部拾取（批次9：未收齐不结束）
     // requiredIds 由关卡数据指定（空 = 只看位置）；summitPos/summitRadius 来自 IslandDesc
     bool CheckSummit(const PlayerPose& player, float summitX, float summitZ, float summitRadius,
-                     const std::vector<std::string>& requiredIds);
+                     const std::vector<std::string>& requiredIds, uint32_t collectedCount, uint32_t collectibleTotal);
 
     // B-11：登顶是否已触发（用于日志/自检；CheckSummit 内置「只触发一次」）
     bool SummitReached() const { return m_summitReached; }

@@ -12,6 +12,7 @@ const char* InteractKindToPrompt(InteractKind k) {
         case InteractKind::Light: return "LIGHT";
         case InteractKind::Break: return "BREAK";
         case InteractKind::Push: return "PUSH";
+        case InteractKind::Altar: return "ALTAR";
         default: return nullptr;
     }
 }
@@ -227,7 +228,7 @@ void InteractableSystem::CompleteInteraction(uint16_t idx) {
     if (item.kind == InteractKind::Push && item.hasTarget) PushWorldPos(idx, evX, evZ);
 
     // 触发对应事件（P1 V-09：Break/Push 不再发 Collected——Collected 只留给真实收集物；
-    //   InteractableChanged 的 param 约定与 C 的横幅映射一致：0=石灯 / 1=岩石 / 2=石块 / 3=解锁/其他）
+    //   InteractableChanged 的 param 约定与 C 的横幅映射一致：0=石灯 / 1=岩石 / 2=石块 / 3=解锁/其他 / 4=神祠装置）
     float changedParam = 3.0f;
     switch (item.kind) {
         case InteractKind::Light:
@@ -244,6 +245,9 @@ void InteractableSystem::CompleteInteraction(uint16_t idx) {
             break;
         case InteractKind::Push:
             changedParam = 2.0f;
+            break;
+        case InteractKind::Altar:
+            changedParam = 4.0f;   // 批次33：神祠装置启动（登顶结算由下一帧 CheckSummit 触发）
             break;
         default:
             break;
@@ -278,40 +282,18 @@ InteractState InteractableSystem::State(uint16_t idx) const {
     return m_states[idx];
 }
 
-// P2 V-17 可选 save.ini：读档恢复单个交互物的状态与推块行程（无事件、无缓动、不重走前置链）
-void InteractableSystem::RestoreState(uint16_t idx, InteractState state, float pushDist) {
-    if (idx >= m_items.size() || idx >= m_states.size()) return;
-    m_states[idx] = state;
-
-    if (m_items[idx].kind != InteractKind::Push) return;
-    const float total = PushTotalDist(idx);
-    float dist = 0.0f;
-    if (total > 0.0f) {
-        dist = std::clamp(pushDist, 0.0f, total);
-        if (dist >= total - 1e-3f) {
-            dist = total;
-            m_states[idx] = InteractState::Done;   // 已到槽位 → 状态必须是 Done
-        }
-    } else {
-        // 无槽位的推块：行程只是观感，按档位截断即可
-        dist = std::max(pushDist, 0.0f);
-    }
-    m_pushDist[idx] = dist;
-    m_pushVis[idx] = dist;      // 视觉进度直接对齐，不做缓动
-    m_pushFrom[idx] = dist;
-    m_pushSegEnd[idx] = dist;
-    m_pushAnimT[idx] = 0.0f;
-    m_pushAnim[idx] = 0;
-}
-
 bool InteractableSystem::CheckSummit(const PlayerPose& player, float summitX, float summitZ,
-                                     float summitRadius, const std::vector<std::string>& requiredIds) {
+                                     float summitRadius, const std::vector<std::string>& requiredIds,
+                                     uint32_t collectedCount, uint32_t collectibleTotal) {
     if (m_summitReached) return false;   // 只触发一次
 
     // 位置判定
     const float dx = player.x - summitX;
     const float dz = player.z - summitZ;
     if (dx * dx + dz * dz > summitRadius * summitRadius) return false;
+
+    // 批次9：收集物未收齐不触发登顶结束（避免玩家走到山顶就提前结束、漏收物品）
+    if (collectedCount < collectibleTotal) return false;
 
     // 必经交互完成判定
     for (const std::string& req : requiredIds) {

@@ -135,6 +135,7 @@
     <ClCompile Include="src\gameplay\GameInput.cpp" />
     <ClCompile Include="src\gameplay\PlayerController.cpp" />
     <ClCompile Include="src\gameplay\BoatController.cpp" />
+    <ClCompile Include="src\gameplay\Slime.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\D3D12Common.h" />
@@ -189,6 +190,7 @@
     <ClInclude Include="src\gameplay\GameInput.h" />
     <ClInclude Include="src\gameplay\PlayerController.h" />
     <ClInclude Include="src\gameplay\BoatController.h" />
+    <ClInclude Include="src\gameplay\Slime.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\Hud.hlsl" />

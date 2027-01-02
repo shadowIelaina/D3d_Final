@@ -24,6 +24,7 @@ enum class FallReason : uint8_t {
     Water = 1,    // 落水：脚下水深超过可涉水安全线且持续
     Bounds = 2,   // 走出岛域边界
     Void = 3,     // 掉出世界（y 低于世界底面 / 非有限值）
+    JumpFail = 4, // 批次10：平台跳跃失败（掉进断桥地裂 / 连跳断沟）→ 回最新已点亮存档点
 };
 
 inline const char* FallReasonName(FallReason reason) {
@@ -31,6 +32,7 @@ inline const char* FallReasonName(FallReason reason) {
         case FallReason::Water: return "WATER";
         case FallReason::Bounds: return "BOUNDS";
         case FallReason::Void: return "VOID";
+        case FallReason::JumpFail: return "JUMPFAIL";
         default: return "NONE";
     }
 }

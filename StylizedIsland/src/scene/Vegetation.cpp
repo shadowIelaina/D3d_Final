@@ -401,7 +401,8 @@ void ThinTo(std::vector<VegetationInstance>& v, size_t cap, Rng& rng) {
 // ─────────────────────────────────────────────────────────────
 // CPU 生成：网格 + 散布
 // ─────────────────────────────────────────────────────────────
-void Vegetation::Generate(const Terrain& terrain, uint32_t seed) {
+void Vegetation::Generate(const Terrain& terrain, uint32_t seed,
+                          const std::vector<XMFLOAT2>& clearings) {
     const auto begin = std::chrono::high_resolution_clock::now();
 
     for (uint32_t k = 0; k < kKindCount; ++k) {
@@ -415,7 +416,7 @@ void Vegetation::Generate(const Terrain& terrain, uint32_t seed) {
     BuildGrass(m_meshVerts[2], m_meshIndices[2], seed + 307u);
     BuildRock(m_meshVerts[3], m_meshIndices[3], seed + 401u);
 
-    Scatter(terrain, seed);
+    Scatter(terrain, seed, clearings);
 
     m_triangleCount = 0;
     for (uint32_t k = 0; k < kKindCount; ++k) {
@@ -433,9 +434,17 @@ void Vegetation::Generate(const Terrain& terrain, uint32_t seed) {
             static_cast<unsigned>(m_meshIndices[2].size() / 3), static_cast<unsigned>(m_meshIndices[3].size() / 3));
 }
 
-void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
+void Vegetation::Scatter(const Terrain& terrain, uint32_t seed, const std::vector<XMFLOAT2>& clearings) {
     Rng rng(seed * 2654435761u + 0x9e3779b9u);
     const float half = 182.0f;
+    // 存档灯等关键点周围保持通透（树冠 6 m 内清空，避免灯被树挡住）
+    auto inClearing = [&](float x, float z, float r) {
+        for (const XMFLOAT2& c : clearings) {
+            const float dx = x - c.x, dz = z - c.y;
+            if (dx * dx + dz * dz < r * r) return true;
+        }
+        return false;
+    };
 
     // ── 阔叶树：中海拔草地、缓坡、成片聚集 ──
     {
@@ -447,6 +456,8 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 3.4f || h > 33.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路面中间不长树
+                if (inClearing(x, z, 6.0f)) continue;                // 存档灯周围 6 m 清空树冠，保证看得见
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 if (n.y < 0.86f) continue;
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
@@ -482,6 +493,8 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 2.6f || h > 36.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路面中间不长灌木
+                if (inClearing(x, z, 2.8f)) continue;                // 存档灯旁不留灌木
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 if (n.y < 0.80f) continue;
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
@@ -513,6 +526,8 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < -2.2f || h > 44.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路中间不摆碎石
+                if (inClearing(x, z, 2.6f)) continue;                // 存档灯旁不摆大石
                 const XMFLOAT3 n = terrain.NormalAt(x, z);
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
                 float prob = 0.025f;
@@ -548,6 +563,8 @@ void Vegetation::Scatter(const Terrain& terrain, uint32_t seed) {
                 const float r = rng.Unit();
                 const float h = terrain.HeightAt(x, z);
                 if (h < 2.9f || h > 30.0f) continue;
+                if (terrain.TrailWeightAt(x, z) > 0.05f) continue;   // 路中间不长草簇
+                if (inClearing(x, z, 1.8f)) continue;                // 存档灯脚边留空，轮廓清晰
                 const XMFLOAT4 sp = terrain.SplatAt(x, z);
                 if (sp.z < 0.50f) continue;
                 const XMFLOAT3 n = terrain.NormalAt(x, z);

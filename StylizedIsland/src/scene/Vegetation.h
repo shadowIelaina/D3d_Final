@@ -55,7 +55,10 @@ public:
     static constexpr uint32_t kKindCount = static_cast<uint32_t>(VegKind::Count);
 
     // 一次性 CPU 生成：网格 + 散布（依赖地形高度/法线/splat 权重）
-    void Generate(const Terrain& terrain, uint32_t seed);
+    //   clearings：需保持通透的点（存档石灯等），半径 6 m 内不长树、3 m 内无灌木/岩石、2 m 内无草簇，
+    //   避免存档点被树冠/灌木挡住看不见
+    void Generate(const Terrain& terrain, uint32_t seed,
+                  const std::vector<DirectX::XMFLOAT2>& clearings = {});
 
     // GPU 资源（设备丢失后可单独重建，CPU 数据保留）
     void CreateGpu(ID3D12Device* device, Uploader& uploader);
@@ -77,7 +80,7 @@ private:
     void BuildBushMesh();
     void BuildGrassMesh();
     void BuildRockMesh();
-    void Scatter(const Terrain& terrain, uint32_t seed);
+    void Scatter(const Terrain& terrain, uint32_t seed, const std::vector<DirectX::XMFLOAT2>& clearings);
     void CreateBuffer(ID3D12Device* device, Uploader& uploader, const void* data, uint64_t bytes,
                       D3D12_RESOURCE_STATES finalState, ComPtr<ID3D12Resource>& out);
 
