@@ -184,6 +184,7 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
         std::vector<XMFLOAT2> keepNarrow;
         std::vector<std::vector<XMFLOAT2>> sideTrails;
         std::vector<Terrain::Gully> gullies;
+        std::vector<Terrain::PavilionPad> pavilionPads;
         if (islandLoaded) {
             const IslandDesc& d = m_world.Desc();
             for (const IslandPoint& p : d.guide.path) trail.emplace_back(p.x, p.z);
@@ -208,8 +209,17 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
                 out.taperB = g.taperB;
                 gullies.push_back(out);
             }
+            for (const PavilionDesc& pv : d.pavilions) {
+                Terrain::PavilionPad out{};
+                out.center = XMFLOAT2(pv.pos.x, pv.pos.z);
+                out.halfW = pv.halfW;
+                out.halfD = pv.halfD;
+                out.yaw = pv.yaw;
+                out.stairLen = pv.stairLen;
+                pavilionPads.push_back(out);
+            }
         }
-        m_terrain.Generate(worldSeed, trail, keepNarrow, sideTrails, gullies);
+        m_terrain.Generate(worldSeed, trail, keepNarrow, sideTrails, gullies, pavilionPads);
         m_terrainGenerated = true;
     }
     // 植被网格 + 散布依赖地形数据，同样只生成一次
@@ -219,6 +229,20 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
         if (islandLoaded) {
             for (const InteractableDesc& it : m_world.Desc().interactables) {
                 if (it.kind == InteractKind::Light) clearings.emplace_back(it.x, it.z);
+            }
+            // 批次31：凉亭占地清植被（中心+四角+楼梯口多点清空树/灌木/岩石/草，避免穿模）
+            for (const PavilionDesc& pv : m_world.Desc().pavilions) {
+                const float fx = std::sin(pv.yaw), fz = std::cos(pv.yaw);
+                const float rx = std::cos(pv.yaw), rz = -std::sin(pv.yaw);
+                clearings.emplace_back(pv.pos.x, pv.pos.z);
+                for (int sx = -1; sx <= 1; sx += 2) {
+                    for (int sz = -1; sz <= 1; sz += 2) {
+                        clearings.emplace_back(pv.pos.x + rx * pv.halfW * 0.85f * sx + fx * pv.halfD * 0.85f * sz,
+                                               pv.pos.z + rz * pv.halfW * 0.85f * sx + fz * pv.halfD * 0.85f * sz);
+                    }
+                }
+                clearings.emplace_back(pv.pos.x + fx * (pv.halfD + pv.stairLen * 0.5f),
+                                       pv.pos.z + fz * (pv.halfD + pv.stairLen * 0.5f));
             }
         }
         m_vegetation.Generate(m_terrain, worldSeed, clearings);

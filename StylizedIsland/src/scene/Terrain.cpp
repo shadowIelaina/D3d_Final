@@ -91,7 +91,8 @@ float SmoothStep(float a, float b, float x) {
 void Terrain::Generate(uint32_t seed, const std::vector<XMFLOAT2>& trail,
                        const std::vector<XMFLOAT2>& keepNarrow,
                        const std::vector<std::vector<XMFLOAT2>>& sideTrails,
-                       const std::vector<Gully>& gullies) {
+                       const std::vector<Gully>& gullies,
+                       const std::vector<PavilionPad>& pads) {
     const auto begin = std::chrono::high_resolution_clock::now();
 
     GenerateHeightfield(seed);
@@ -102,6 +103,7 @@ void Terrain::Generate(uint32_t seed, const std::vector<XMFLOAT2>& trail,
     for (const auto& side : sideTrails) trails.push_back(side);
     ApplyTrailShaping(trails, keepNarrow, seed);
     ApplyGullyCarving(gullies);
+    ApplyPavilionPads(pads);
     BakeSplat(seed);
     BuildMesh();
 
@@ -484,6 +486,51 @@ void Terrain::ApplyGullyCarving(const std::vector<Gully>& gullies) {
         }
     }
     LogInfo("断崖地裂雕刻：%zu 条沟槽（陡壁+两端缓坡），下挖 %zu 采样点", gullies.size(), carved);
+}
+
+// 批次31：观景凉亭地基压台——把「台基 8×8 + 正面楼梯走廊」整块削/垫到同一水平面（梯底地面高度），
+//   外圈 2.6 m 平滑放坡回自然地形；台面/立柱不再被山坡穿模，楼梯也落地不悬空。
+void Terrain::ApplyPavilionPads(const std::vector<PavilionPad>& pads) {
+    if (pads.empty()) return;
+    const int N = static_cast<int>(kHeightRes);
+    size_t moved = 0;
+    for (const PavilionPad& p : pads) {
+        const float c = std::cos(p.yaw), s = std::sin(p.yaw);
+        const float fwdX = s, fwdZ = c;
+        const float bx = p.center.x + fwdX * (p.halfD + p.stairLen);
+        const float bz = p.center.y + fwdZ * (p.halfD + p.stairLen);
+        const float level = HeightAt(bx, bz);   // 梯底现有地形高度（整形基准）
+        const float zExt = p.halfD + p.stairLen * 0.5f;   // 矩形局部 z 范围 [-halfD, halfD+stairLen] 之半长（中心偏移 +stairLen/2）
+        const float zShift = p.stairLen * 0.5f;
+        const float reach = 2.6f;
+        const float rad = std::sqrt(p.halfW * p.halfW + zExt * zExt) + reach + 1.0f;
+        const float ccx = p.center.x + fwdX * zShift, ccz = p.center.y + fwdZ * zShift;
+        const int i0 = std::clamp(static_cast<int>(std::floor((ccx - rad + kHalf) / kHeightCell)), 0, N - 1);
+        const int i1 = std::clamp(static_cast<int>(std::ceil((ccx + rad + kHalf) / kHeightCell)), 0, N - 1);
+        const int j0 = std::clamp(static_cast<int>(std::floor((ccz - rad + kHalf) / kHeightCell)), 0, N - 1);
+        const int j1 = std::clamp(static_cast<int>(std::ceil((ccz + rad + kHalf) / kHeightCell)), 0, N - 1);
+        for (int j = j0; j <= j1; ++j) {
+            const float z = -kHalf + static_cast<float>(j) * kHeightCell;
+            for (int i = i0; i <= i1; ++i) {
+                const float x = -kHalf + static_cast<float>(i) * kHeightCell;
+                const float dx = x - p.center.x, dz = z - p.center.y;
+                const float lx = dx * c - dz * s;
+                const float lz = dx * s + dz * c - zShift;
+                const float ox = std::max(0.0f, std::fabs(lx) - p.halfW);
+                const float oz = std::max(0.0f, std::fabs(lz) - zExt);
+                const float outD = std::sqrt(ox * ox + oz * oz);
+                if (outD >= reach) continue;
+                const float w = 1.0f - Smooth01(outD / reach);
+                if (w <= 0.001f) continue;
+                const size_t idx = static_cast<size_t>(j) * N + i;
+                const float h = m_heights[idx];
+                if (h < 1.1f) continue;   // 近水不动
+                m_heights[idx] = h + (level - h) * w;
+                ++moved;
+            }
+        }
+    }
+    LogInfo("观景凉亭地基压台：%zu 座凉亭削/垫至梯底水平（外圈 2.6 m 放坡），整形 %zu 采样点", pads.size(), moved);
 }
 
 void Terrain::BakeSplat(uint32_t seed) {

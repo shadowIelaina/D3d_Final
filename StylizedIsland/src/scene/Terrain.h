@@ -49,6 +49,16 @@ public:
         float taperB = 0.8f;
     };
 
+    // 批次31：观景凉亭地基压台（[pavilion.NN]）——把台基+楼梯占地区域削/垫到统一水平面，
+    //   外圈按 blend 平滑放坡回自然地形，避免山坡从台面/立柱/楼梯中穿出。
+    struct PavilionPad {
+        DirectX::XMFLOAT2 center{};
+        float halfW = 4.0f;
+        float halfD = 4.0f;
+        float yaw = 0.0f;
+        float stairLen = 3.6f;
+    };
+
     // 一次性 CPU 生成（高度场 / 侵蚀 / 关卡地形雕刻 / splat / 网格）
     //   trail：关卡主线折线（世界 XZ 米）——非空时沿折线雕刻山腰台地走廊（上坡削壁/下坡填肩/踩实土路）
     //   keepNarrow：隘口保护点（岩石门/推块门）——3 m 内窄槽雕刻（走廊 2.5 m 仍堵死、坡面平顺）
@@ -57,7 +67,8 @@ public:
     void Generate(uint32_t seed, const std::vector<DirectX::XMFLOAT2>& trail = {},
                   const std::vector<DirectX::XMFLOAT2>& keepNarrow = {},
                   const std::vector<std::vector<DirectX::XMFLOAT2>>& sideTrails = {},
-                  const std::vector<Gully>& gullies = {});
+                  const std::vector<Gully>& gullies = {},
+                  const std::vector<PavilionPad>& pads = {});
 
     void CreateGpu(ID3D12Device* device, DescriptorHeap& srvHeap, Uploader& uploader, uint32_t splatSrvIndex);
     void DestroyGpu();
@@ -93,6 +104,7 @@ private:
     void ApplyOneTrail(const std::vector<DirectX::XMFLOAT2>& trail, const std::vector<DirectX::XMFLOAT2>& keepNarrow,
                        uint32_t seed, bool logSummary);
     void ApplyGullyCarving(const std::vector<Gully>& gullies);
+    void ApplyPavilionPads(const std::vector<PavilionPad>& pads);
     void BakeSplat(uint32_t seed);
     void BuildMesh();
     DirectX::XMFLOAT3 SampleNormal(float x, float z, float spacing) const;

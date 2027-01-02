@@ -2935,3 +2935,13 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `island_01.ini`：新增 `[pavilion.01..04]` 四岬凉亭（南岬 36.4,91.1 / 东岬 72.4,5.3 / 北岬 24.1,-116.6 / 西岬 -35.4,-3.2），中心均离环线土路 9.6 m，楼梯底端接路肩外缘、台面近缘距路心 5.6 m → 不堵路；
   新增 `[interact.06..09]` 四岬印记石灯 `1_seal_s/e/n/w`（kind=light，可选，不在 flow / summit_requires 内，不影响主线与 8/8 结算）。
 **验证**：Release exit 0 / 0 warning；`--probe` 南岬凉亭剖线：台面 29.76 → 楼梯逐级降至 27.40 → 土路 27.36（全程 walkable=1、高度平滑衔接）；`--dump-world --verify-route` PASS（交互物 9 个（含 4 印记）全部可达、可行事件链通、主线 211.4 m 不变）；`--flow-sim` PASS。
+
+### [A] 关卡重构批次31：凉亭地基压台 + 占植被清理 + 铁律断言（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户反馈**：几乎每个凉亭穿模，和地面模型叠在一起；按优化方案修改。
+**改动**：
+- `Terrain` 新增 `PavilionPad` 与 `ApplyPavilionPads`（在断崖地裂之后、splat 之前）：把台基 8×8 + 正面楼梯走廊整块削/垫到梯底地面同一水平，外圈 2.6 m 平滑放坡回自然地形；`Generate` 增加 pads 参数，`Renderer::Init` 与 `main.cpp` 全部 CLI 路径（`BuildTerrainCarveInputs`）同步传入 `[pavilion.NN]`。
+- `Renderer::Init` 植被 clearings 增加每座凉亭的中心、四角、楼梯口中点共 6 个清空点 → 占地范围内不再长树/灌木/岩石/草。
+- `Props.cpp` pavilion 网格基座加深（-2.0 m 埋深）+ 加宽石裙边 4.38 m 遮坡缘。
+- `WorldRuntime::VerifyRoute` 新增凉亭断言：占地 5×5 采样地形最高点须低于台面 ≥0.10 m、楼梯底端离地 ≤0.45 m，否则 FAIL。
+**验证**：Release exit 0 / 0 warning；观景凉亭地基压台：4 座、整形 6055 采样点；四座台面余量 2.32~2.38 m、楼梯底端贴地误差 0.00 m；`--verify-route` PASS；`--flow-sim` PASS。

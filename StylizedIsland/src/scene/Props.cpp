@@ -750,8 +750,9 @@ bool Props::AppendJumpMeshes() {
         const XMFLOAT4 roof   = {0.20f, 0.25f, 0.33f, 0.0f};
         const XMFLOAT4 roofL  = {0.27f, 0.33f, 0.43f, 0.0f};
         const XMFLOAT4 gold   = {1.10f, 0.86f, 0.36f, 0.0f};
-        // 台基 + 台面（台面顶 2.40）
-        b.AddBox(0.0f, 0.75f, 0.0f, 4.05f, 1.65f, 4.05f, stoneD);
+        // 台基 + 台面（台面顶 2.40）——基座向下深埋至 -2.0 m 并加宽石裙边，遮住压台后坡缘交接
+        b.AddBox(0.0f, 0.20f, 0.0f, 4.15f, 2.20f, 4.15f, stoneD);
+        b.AddBox(0.0f, 0.28f, 0.0f, 4.38f, 0.32f, 4.38f, stone);
         b.AddBox(0.0f, 2.15f, 0.0f, 4.00f, 0.25f, 4.00f, stone);
         b.AddBox(0.0f, 2.38f, 0.0f, 3.86f, 0.03f, 3.86f, stoneL);
         // 四根朱红立柱 + 石柱础（台面 2.40 到檐下 7.00）

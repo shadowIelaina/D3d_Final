@@ -1012,6 +1012,7 @@ struct TerrainCarveInputs {
     std::vector<DirectX::XMFLOAT2> keepNarrow;
     std::vector<std::vector<DirectX::XMFLOAT2>> sideTrails;
     std::vector<si::Terrain::Gully> gullies;
+    std::vector<si::Terrain::PavilionPad> pavilions;
 };
 
 static void BuildTerrainCarveInputs(const si::WorldRuntime& world, TerrainCarveInputs& in) {
@@ -1042,6 +1043,16 @@ static void BuildTerrainCarveInputs(const si::WorldRuntime& world, TerrainCarveI
         out.taperB = g.taperB;
         in.gullies.push_back(out);
     }
+    in.pavilions.clear();
+    for (const si::PavilionDesc& pv : d.pavilions) {
+        si::Terrain::PavilionPad out{};
+        out.center = DirectX::XMFLOAT2(pv.pos.x, pv.pos.z);
+        out.halfW = pv.halfW;
+        out.halfD = pv.halfD;
+        out.yaw = pv.yaw;
+        out.stairLen = pv.stairLen;
+        in.pavilions.push_back(out);
+    }
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -1062,7 +1073,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::Terrain terrain;
         TerrainCarveInputs carve;
         if (loadedIni) BuildTerrainCarveInputs(world, carve);
-        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies, carve.pavilions);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         bool routeOk = true;
         if (ok) {
@@ -1110,7 +1121,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::Terrain terrain;
         TerrainCarveInputs carve;
         if (loadedIni) BuildTerrainCarveInputs(world, carve);
-        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies, carve.pavilions);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--flow-sim 失败：岛 %u 加载/建岛失败", islandId);
@@ -1138,7 +1149,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::Terrain terrain;
         TerrainCarveInputs carve;
         if (loadedIni) BuildTerrainCarveInputs(world, carve);
-        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies, carve.pavilions);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--audit-falls 失败：岛 %u 加载/建岛失败", islandId);
@@ -1469,7 +1480,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::Terrain terrain;
         TerrainCarveInputs carve;
         if (loadedIni) BuildTerrainCarveInputs(world, carve);
-        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies, carve.pavilions);
         const bool ok = loadedIni && world.BuildIslandCpu(&terrain);
         if (!ok) {
             si::LogError("--probe 失败：岛 %u 加载/建岛失败", islandId);

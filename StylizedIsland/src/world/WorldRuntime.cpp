@@ -1138,6 +1138,44 @@ void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
             }
         }
 
+        // 批次31：观景凉亭地基断言——占地地形不得穿出台面、楼梯底端须贴地（否则 FAIL）
+        if (m_terrain != nullptr) {
+            for (const PavilionDesc& pv : d.pavilions) {
+                const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+                float maxH = -1e9f;
+                for (int ix = -2; ix <= 2; ++ix) {
+                    for (int iz = -2; iz <= 2; ++iz) {
+                        const float lx = pv.halfW * static_cast<float>(ix) / 2.0f;
+                        const float lz = pv.halfD * static_cast<float>(iz) / 2.0f;
+                        const float wx = pv.pos.x + lx * c + lz * s;
+                        const float wz = pv.pos.z - lx * s + lz * c;
+                        maxH = std::max(maxH, m_terrain->HeightAt(wx, wz));
+                    }
+                }
+                const float fx = s, fz = c;
+                const float botH = m_terrain->HeightAt(pv.pos.x + fx * (pv.halfD + pv.stairLen),
+                                                       pv.pos.z + fz * (pv.halfD + pv.stairLen));
+                const float clearance = pv.floorY - maxH;
+                const float stairGap = std::fabs(botH - pv.baseY);
+                bool pvOk = true;
+                if (clearance < 0.10f) {
+                    LogError("  FAIL: 观景凉亭 %s 占地地形最高 %.2f 已穿出台面 %.2f（余量 %.2f m）", pv.id.c_str(),
+                             maxH, pv.floorY, clearance);
+                    pvOk = false;
+                }
+                if (stairGap > 0.45f) {
+                    LogError("  FAIL: 观景凉亭 %s 楼梯底端离地 %.2f m > 0.45 m", pv.id.c_str(), stairGap);
+                    pvOk = false;
+                }
+                if (pvOk) {
+                    LogInfo("  观景凉亭 %s @(%.1f, %.1f)：台面 %.2f，占地地形最高 %.2f（余量 %.2f m），楼梯底端贴地（误差 %.2f m）",
+                            pv.id.c_str(), pv.pos.x, pv.pos.z, pv.floorY, maxH, clearance, stairGap);
+                } else {
+                    pass = false;
+                }
+            }
+        }
+
         // 主路径最窄的几处走廊（改数据时的候选「堵路」位置）：沿路径每 4 m 取一点量走廊宽度
         struct Choke { float width, x, z; };
         std::vector<Choke> chokes;
