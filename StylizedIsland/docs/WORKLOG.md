@@ -2945,3 +2945,25 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `Props.cpp` pavilion 网格基座加深（-2.0 m 埋深）+ 加宽石裙边 4.38 m 遮坡缘。
 - `WorldRuntime::VerifyRoute` 新增凉亭断言：占地 5×5 采样地形最高点须低于台面 ≥0.10 m、楼梯底端离地 ≤0.45 m，否则 FAIL。
 **验证**：Release exit 0 / 0 warning；观景凉亭地基压台：4 座、整形 6055 采样点；四座台面余量 2.32~2.38 m、楼梯底端贴地误差 0.00 m；`--verify-route` PASS；`--flow-sim` PASS。
+
+### [A] 关卡重构批次32：主角近战攻击 + 支线蓝色史莱姆（击败掉灵珠奖励）（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户需求**：给主角增加攻击功能，并在支线（605 m 环岛巡礼）放几只蓝色史莱姆，击败可以获得奖励。
+**改动**：
+- **主角攻击**：`GameActions` 新增 `attackPressed`（`GameInput::Poll`：J 键 / 鼠标左键边沿，开图/漫游/过渡冻结不输出）；
+  `GameSession` 新增 0.5 s 攻击冷却，步行态触发时自动面向 3.2 m 内最近存活史莱姆（`PlayerController::FaceToward`），
+  `HeroAnim::NotifyAttack()` 播 `1H_Melee_Attack_Chop` 挥砍动作，再调用 `SlimeSystem::Attack` 做扇形判定（距离 2.6 m + 半径、±75°、高差 ≤2.0 m）。
+- **蓝色史莱姆系统**：新增 `src/gameplay/Slime.h/.cpp`（`SlimeSystem`，纯逻辑可离线自检；`SlimeUnit` / `SlimePearl`）：
+  待机在锚点 1 m 内慢漂 → 玩家进入 8 m 追击（1.7 m/s，停在 1.15 m 外并面向玩家）→ 受击扣血 + 7 m/s 击退 + 受击鼓胀 →
+  血尽 `Dead` 掉落「灵珠」；灵珠 4 m 内被玩家吸附、0.9 m 内拾取 → 奖励计数 +1 并推 `EventType::SlimeDefeated`（`GameContract.h` 末尾追加，`param`=累计灵珠数）。
+  史莱姆不造成伤害、不阻挡行走（不影响主线 / 8 件收集 / flow-sim / auto-walk）。`RestartLevel` 时全体复位回锚点并清空灵珠/奖励。
+- **数据**：`IslandDesc` 新增 `SlimeDesc` 与 `[slime.NN]` 解析（id/pos/hp）；`island_01.ini` 新增 4 只史莱姆，
+  分别守在环线南/东/北/西四段路面中点：`1_slime_s` (32.5,104.5) / `1_slime_e` (69.0,40.0) / `1_slime_n` (15.0,-120.0) / `1_slime_w` (-44.0,22.0)，hp=2。
+- **视觉**：`Props.cpp` 新增程序化网格 `slime`（扁球蓝果冻体 + 亮蓝高光斑 + 深色大眼与眼白高光）与 `slime_pearl`（自发光青蓝灵珠）；
+  `SetupSlimes` 按 `[slime.NN]` 追加隐藏占位实例，`SyncSlimes` 每帧驱动（果冻弹跳/受击鼓胀/死亡 0.32 s 缩没；灵珠漂浮自转）；
+  `Renderer` 初始化时 `SetupSlimes`、每帧 `SyncSlimes`。F1 调试面板新增「战斗 : 灵珠 %u / %u 蓝色史莱姆 剩余 %u」；
+  `UiText` 新增横幅「击败蓝色史莱姆 - 获得灵珠 ×%d」（`NavOverlay` 走青色横幅、`Audio` 复用收集音效），操作提示/开场提示加入「J 攻击」。
+- **自检**：`main.cpp` 新增 `--slime-sim` 离线自检（数据加载/落点可走/背面不命中/两刀击杀/掉落与吸附拾取/事件参数/追击与贴地/重开复位）。
+**验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（史莱姆 4 只）；`--flow-sim` PASS；`--slime-sim` PASS（9/9）；
+`--probe` 4 个落点均 walkable=1（h=26.93 / 24.39 / 11.54 / 34.22，坡度 9.2°/9.0°/18.0°/5.3°）；
+实机窗口截图核对（`docs/screenshots/batch32_slime_combat.png` / `batch32_slime_reward.png`）：挥砍动作播放、史莱姆被击退、击败后出现「击败蓝色史莱姆 - 获得灵珠 ×1」横幅、F1 面板「灵珠 1/4 剩余 3」。

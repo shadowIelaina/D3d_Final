@@ -851,6 +851,12 @@ void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint3
                 text = UiText::BannerObjective;
                 col = kColCream;
                 break;
+            case EventType::SlimeDefeated:
+                // 批次32：击败蓝色史莱姆并拾取灵珠（param = 累计灵珠数）
+                std::snprintf(buf, sizeof(buf), UiText::BannerSlimeReward, static_cast<int>(e.param + 0.5f));
+                text = buf;
+                col = kColCyan;
+                break;
             case EventType::InteractableChanged:
                 // 演示约定：param 0 = 石灯点燃 / 1 = 岩石击碎 / 2 = 石块推动，其余给通用文案
                 if (e.param < 0.5f) {

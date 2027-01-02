@@ -21,6 +21,7 @@
 #include "gameplay/GameInput.h"
 #include "gameplay/HeroAnim.h"
 #include "gameplay/PlayerController.h"
+#include "gameplay/Slime.h"
 #include "render/Renderer.h"
 #include "scene/Props.h"
 #include "scene/Terrain.h"
@@ -1133,6 +1134,93 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         si::LogInfo("--flow-sim 结束（岛 %u），code=%d", islandId, code);
         si::LogShutdown();
         return code;
+    }
+
+    // 批次32：--slime-sim 支线蓝色史莱姆与主角近战/灵珠奖励离线自检（无窗口、无 GPU；与 --flow-sim 同数据路径）
+    if (std::wcsstr(GetCommandLineW(), L"--slime-sim") != nullptr) {
+        const uint32_t islandId = ParseIslandArg();
+        si::WorldRuntime world;
+        const bool loadedIni = world.LoadIsland(islandId);
+        const uint32_t seed = loadedIni ? world.Desc().seed : 20261224u;
+        si::Terrain terrain;
+        TerrainCarveInputs carve;
+        if (loadedIni) BuildTerrainCarveInputs(world, carve);
+        terrain.Generate(seed, carve.trail, carve.keepNarrow, carve.sideTrails, carve.gullies, carve.pavilions);
+        if (!(loadedIni && world.BuildIslandCpu(&terrain))) {
+            si::LogError("--slime-sim 失败：岛 %u 加载/建岛失败", islandId);
+            si::LogShutdown();
+            return 1;
+        }
+        bool pass = true;
+        auto check = [&](bool cond, const char* name) {
+            si::LogInfo("  %s  %s", cond ? "PASS" : "FAIL", name);
+            if (!cond) pass = false;
+        };
+        si::SlimeSystem slimes;
+        slimes.Init(world.Desc(), terrain);
+        check(slimes.Total() == 4 && slimes.AliveCount() == 4, "数据加载：4 只蓝色史莱姆全部存活");
+        bool homesOk = true;
+        for (const si::SlimeUnit& u : slimes.Units()) {
+            const si::SurfaceInfo s = world.QuerySurface(u.x, u.z);
+            if (!s.walkable || s.height < 0.25f) homesOk = false;
+        }
+        check(homesOk, "落点检查：4 只史莱姆全部位于可走陆地（QuerySurface walkable）");
+        check(!slimes.Units().empty() && slimes.Pearls().size() == slimes.Units().size(),
+              "灵珠槽位与史莱姆一一对应");
+
+        // 1) 背对挥砍不命中
+        const si::SlimeUnit u0 = slimes.Units()[0];
+        si::PlayerPose pp{};
+        pp.x = u0.x;
+        pp.z = u0.z + 1.5f;
+        pp.y = terrain.HeightAt(pp.x, pp.z);
+        pp.onGround = true;
+        std::vector<si::WorldEvent> events;
+        const int miss = slimes.Attack(pp.x, pp.y, pp.z, 0.0f, terrain, events);
+        check(miss == 0 && slimes.Units()[0].hp == u0.maxHp, "扇形判定：背对史莱姆挥砍不命中（不扣血）");
+
+        // 2) 面向挥砍两刀击杀（hp=2）→ 掉落灵珠
+        const int hit1 = slimes.Attack(pp.x, pp.y, pp.z, 3.14159265f, terrain, events);
+        check(hit1 == 1 && slimes.Units()[0].hp == 1 && slimes.Units()[0].state == si::SlimeState::Alive,
+              "命中第 1 刀：扣 1 血 + 击退 + 存活");
+        const int hit2 = slimes.Attack(pp.x, pp.y, pp.z, 3.14159265f, terrain, events);
+        check(hit2 == 1 && slimes.Units()[0].state == si::SlimeState::Dead && slimes.AliveCount() == 3,
+              "命中第 2 刀：血尽击败（存活数 4 → 3）");
+        check(slimes.Pearls()[0].active, "击败掉落：灵珠生成并进入漂浮状态");
+        // 灵珠吸附 + 拾取
+        si::PlayerPose nearPearl = pp;
+        nearPearl.x = slimes.Pearls()[0].x;
+        nearPearl.z = slimes.Pearls()[0].z + 2.5f;
+        nearPearl.y = terrain.HeightAt(nearPearl.x, nearPearl.z);
+        for (int i = 0; i < 60; ++i) slimes.Update(0.05f, nearPearl, true, terrain, events);
+        check(!slimes.Pearls()[0].active && slimes.RewardCount() == 1 && events.size() == 1 &&
+                  events[0].type == si::EventType::SlimeDefeated && events[0].param == 1.0f,
+              "灵珠吸附拾取：奖励计数 1 + SlimeDefeated 事件（param=1）");
+
+        // 3) 追击：玩家进入 8 m 内史莱姆靠近；待机/追击移动后仍贴地
+        const si::SlimeUnit u1 = slimes.Units()[1];
+        si::PlayerPose chase{};
+        chase.x = u1.x + 4.0f;
+        chase.z = u1.z;
+        chase.y = terrain.HeightAt(chase.x, chase.z);
+        chase.onGround = true;
+        const float d0 = std::hypot(u1.x - chase.x, u1.z - chase.z);
+        for (int i = 0; i < 40; ++i) slimes.Update(0.05f, chase, true, terrain, events);
+        const si::SlimeUnit& u1b = slimes.Units()[1];
+        const float d1 = std::hypot(u1b.x - chase.x, u1b.z - chase.z);
+        check(d1 < d0 - 0.5f, "追击 AI：玩家进入 8 m 内史莱姆向玩家靠近");
+        check(std::fabs(u1b.y - terrain.HeightAt(u1b.x, u1b.z)) < 0.01f, "贴地：追击后仍贴合地形高度");
+
+        // 4) 重开复位
+        slimes.Reset(terrain);
+        bool pearlsOff = true;
+        for (const si::SlimePearl& p : slimes.Pearls()) pearlsOff = pearlsOff && !p.active;
+        check(slimes.AliveCount() == 4 && slimes.RewardCount() == 0 && pearlsOff,
+              "重开复位：4 只复活回锚点、灵珠清空、奖励计数归零");
+
+        si::LogInfo("── --slime-sim 结果: %s ──", pass ? "PASS" : "FAIL");
+        si::LogShutdown();
+        return pass ? 0 : 1;
     }
 
     // 批次2 修复③：--audit-falls —— 主线路踩空隐患全面排查（无窗口、无 GPU）。

@@ -433,6 +433,29 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
         pavilions.push_back(pv);
     }
 
+    // ── 批次32：蓝色史莱姆 [slime.01] … [slime.NN]（支线环岛巡礼上的可选敌人）──
+    slimes.clear();
+    for (const std::string& section : ini.Sections()) {
+        if (!StartsWith(section, "slime.")) continue;
+        SlimeDesc sd;
+        sd.id = ini.GetString(section.c_str(), "id", "");
+        if (sd.id.empty()) sd.id = section;
+        if (!ini.GetFloat2(section.c_str(), "pos", sd.pos.x, sd.pos.z)) {
+            LogWarn("INI [%s] 缺少合法的 pos，史莱姆已跳过", section.c_str());
+            continue;
+        }
+        if (ini.Has(section.c_str(), "hp")) {
+            float hpVal = static_cast<float>(sd.hp);
+            if (ini.GetFloat(section.c_str(), "hp", hpVal) && hpVal >= 1.0f && hpVal <= 10.0f) {
+                sd.hp = static_cast<int>(hpVal + 0.5f);
+            } else {
+                LogWarn("INI [%s] hp 非法（应为 1~10），沿用 %d", section.c_str(), sd.hp);
+            }
+        }
+        WarnUnknownKeys(ini, section.c_str(), {"id", "pos", "hp"});
+        slimes.push_back(sd);
+    }
+
     return ok;
 }
 
@@ -453,8 +476,9 @@ void IslandDesc::LogSummary() const {
         LogInfo("  地标 %s [%s] (%.1f, %.1f) r=%.1f  pinKind=%u", lm.id.c_str(), lm.kind.c_str(), lm.pos.x, lm.pos.z,
                 lm.radius, static_cast<unsigned>(LandmarkKindToPinKind(lm.kind)));
     }
-    LogInfo("  收集物 %zu 个（B-09）；奖励支线 %zu 条；断崖地裂 %zu 条；机关门 %zu 道", collectibles.size(),
-            sideTrails.size(), gullies.size(), barriers.size());
+    LogInfo("  收集物 %zu 个（B-09）；奖励支线 %zu 条；断崖地裂 %zu 条；机关门 %zu 道；凉亭 %zu 座；史莱姆 %zu 只",
+            collectibles.size(), sideTrails.size(), gullies.size(), barriers.size(), pavilions.size(),
+            slimes.size());
 }
 
 }  // namespace si

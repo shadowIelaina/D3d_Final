@@ -494,6 +494,7 @@ void Audio::PlayEvent(const WorldEvent& e) {
         case EventType::Collected: Play(Sfx::Collected); break;
         case EventType::SavePoint: Play(Sfx::SavePoint); break;
         case EventType::ObjectiveChanged: Play(Sfx::Objective); break;
+        case EventType::SlimeDefeated: Play(Sfx::Collected); break;   // 批次32：灵珠奖励音
         default: break;
     }
 }

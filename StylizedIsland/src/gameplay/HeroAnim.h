@@ -84,6 +84,7 @@ public:
 
     // 一次性动作触发（H-07）：promptKey == "BREAK" → Chop，其余（LIGHT/PUSH/上下船）→ Interact
     void NotifyInteract(const char* promptKey);
+    void NotifyAttack();    // 批次32：主角近战攻击 → Chop（1H_Melee_Attack_Chop）
     void NotifyCleared();   // 登顶通关 → Cheer
 
     HeroAnimPose Pose() const { return m_pose; }

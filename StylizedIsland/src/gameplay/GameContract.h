@@ -57,7 +57,8 @@ struct InteractInfo {
 
 // ── 世界事件（B 产出；A 分发，C 显示） ──
 enum class EventType : uint8_t {
-    InteractableChanged = 1, IslandDiscovered, SummitReached, Collected, SavePoint, ObjectiveChanged
+    InteractableChanged = 1, IslandDiscovered, SummitReached, Collected, SavePoint, ObjectiveChanged,
+    SlimeDefeated   // 批次32（追加）：击败史莱姆并拾取灵珠，param = 累计灵珠数
 };
 struct WorldEvent { EventType type; uint8_t islandId; uint16_t id; float x, y, z; float param; };
 

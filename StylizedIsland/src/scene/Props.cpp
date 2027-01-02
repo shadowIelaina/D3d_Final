@@ -8,6 +8,7 @@
 #include "core/Log.h"
 #include "core/Uploader.h"
 #include "gameplay/HeroAnim.h"   // P1.5：kHeroVertexCount / kHeroFrameCount（与 hero.sihero、HLSL 宏同步）
+#include "gameplay/Slime.h"      // 批次32：支线蓝色史莱姆状态（SyncSlimes 读）
 #include "scene/Terrain.h"
 #include "scene/Vegetation.h"
 #include "world/WorldRuntime.h"
@@ -828,6 +829,69 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
+    // ── slime：支线蓝色史莱姆（批次32）——低模扁球蓝色果冻体 + 亮蓝高光斑 + 两只深色大眼（含眼白高光），
+    //   局部原点在脚下、面向 +Z；整体高 ≈0.95 m、宽 ≈1.4 m；实例由 SyncSlimes 每帧驱动（跳跃/鼓胀/缩没）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 blueTop  = {0.34f, 0.68f, 1.00f, 0.0f};
+        const XMFLOAT4 blueMid  = {0.20f, 0.52f, 0.92f, 0.0f};
+        const XMFLOAT4 blueBot  = {0.10f, 0.30f, 0.66f, 0.0f};
+        const XMFLOAT4 shine    = {0.62f, 0.85f, 1.00f, 0.0f};
+        const XMFLOAT4 eyeDark  = {0.04f, 0.06f, 0.12f, 0.0f};
+        const XMFLOAT4 eyeWhite = {0.93f, 0.98f, 1.00f, 0.0f};
+        constexpr float kCx = 0.0f, kCy = 0.42f, kCz = 0.0f;
+        constexpr float kRx = 0.62f, kRy = 0.46f, kRz = 0.58f;
+        constexpr int kStacks = 5, kSlices = 10;
+        auto ell = [&](float t, float a) {
+            const float nx = std::cos(t) * std::cos(a), ny = std::sin(t), nz = std::cos(t) * std::sin(a);
+            return XMFLOAT3(kCx + nx * kRx, kCy + ny * kRy, kCz + nz * kRz);
+        };
+        for (int i = 0; i < kStacks; ++i) {
+            const float t0 = 3.14159265f * static_cast<float>(i) / kStacks - 1.5707963f;
+            const float t1 = 3.14159265f * static_cast<float>(i + 1) / kStacks - 1.5707963f;
+            const float nyMid = 0.5f * (std::sin(t0) + std::sin(t1));
+            const XMFLOAT4 col = nyMid > 0.35f ? blueTop : (nyMid < -0.25f ? blueBot : blueMid);
+            for (int j = 0; j < kSlices; ++j) {
+                const float a0 = 6.2831853f * static_cast<float>(j) / kSlices;
+                const float a1 = 6.2831853f * static_cast<float>(j + 1) / kSlices;
+                b.PushQuad(ell(t0, a0), ell(t0, a1), ell(t1, a1), ell(t1, a0), col);
+            }
+        }
+        // 顶部亮蓝高光斑（小半埋在头顶偏前）
+        b.AddSphere(0.17f, 0.78f, 0.08f, 0.14f, 3, 6, shine);
+        // 大眼（深色） + 眼白高光
+        for (int side = -1; side <= 1; side += 2) {
+            const float ex = 0.19f * static_cast<float>(side);
+            b.AddBox(ex, 0.52f, 0.53f, 0.070f, 0.105f, 0.050f, eyeDark);
+            b.AddBox(ex - 0.022f * static_cast<float>(side), 0.565f, 0.575f, 0.026f, 0.032f, 0.022f, eyeWhite);
+        }
+
+        MeshData m{};
+        m.info.name = "slime";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.70f, 0.0f, -0.65f);
+        m.info.bboxMax = XMFLOAT3(0.70f, 1.00f, 0.70f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── slime_pearl：史莱姆掉落的「灵珠」（批次32）——自发光青蓝小球（r0.17，吃 Bloom），
+    //   隐藏占位实例由 SyncSlimes 驱动（掉落漂浮/自转/拾取隐藏）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 cyan = {0.55f, 0.95f, 1.00f, 0.0f};
+        b.AddSphere(0.0f, 0.0f, 0.0f, 0.17f, 4, 8, cyan);
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.40f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "slime_pearl";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.17f, -0.17f, -0.17f);
+        m.info.bboxMax = XMFLOAT3(0.17f, 0.17f, 0.17f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
     // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
     //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
     {
@@ -866,8 +930,8 @@ bool Props::AppendJumpMeshes() {
         m_beaconColorValid = false;
         m_meshes.push_back(std::move(m));
     }
-    LogInfo("跳跃平台/光柱/机关/凉亭网格就绪：jump_step / bridge_deck / lock_seal / push_socket / gate_barrier / "
-            "fence_barrier / pavilion / beacon_beam（程序化）");
+    LogInfo("跳跃平台/光柱/机关/凉亭/史莱姆网格就绪：jump_step / bridge_deck / lock_seal / push_socket / "
+            "gate_barrier / fence_barrier / pavilion / slime / slime_pearl / beacon_beam（程序化）");
     return true;
 }
 
@@ -1006,6 +1070,97 @@ bool Props::SyncBarriers(const WorldRuntime& world, float dt, const Terrain& /*t
         changed |= UploadInstances(static_cast<uint32_t>(bb.mesh), uploader);
     }
     return changed;
+}
+
+// 批次32：支线蓝色史莱姆 + 灵珠掉落物实体化（SetupBarriers 之后调用；CreateGpu 之前）
+void Props::SetupSlimes(const WorldRuntime& world, const Terrain& terrain) {
+    const IslandDesc& d = world.Desc();
+    m_slimeMesh = FindMesh("slime");
+    m_slimePearlMesh = FindMesh("slime_pearl");
+    if (m_slimeMesh < 0) return;
+    MeshData& sm = m_meshes[static_cast<size_t>(m_slimeMesh)];
+    sm.instances.clear();
+    sm.info.instanceCount = 0;
+    sm.info.outlineUsed = true;
+    MeshData* pm = (m_slimePearlMesh >= 0) ? &m_meshes[static_cast<size_t>(m_slimePearlMesh)] : nullptr;
+    if (pm) {
+        pm->instances.clear();
+        pm->info.instanceCount = 0;
+    }
+    for (const SlimeDesc& sd : d.slimes) {
+        const float h = terrain.HeightAt(sd.pos.x, sd.pos.z);
+        PropInstance inst{};
+        inst.position = XMFLOAT3(sd.pos.x, h, sd.pos.z);
+        inst.yaw = 0.0f;
+        inst.scale = 0.9f;
+        inst.tint = 0.5f;
+        inst.outline = 1.0f;
+        AddInstance(static_cast<uint32_t>(m_slimeMesh), inst);
+        if (pm) {
+            PropInstance p{};
+            p.position = XMFLOAT3(sd.pos.x, h + 0.62f, sd.pos.z);
+            p.scale = 0.0f;
+            p.tint = 0.5f;
+            p.outline = 0.0f;
+            AddInstance(static_cast<uint32_t>(m_slimePearlMesh), p);
+        }
+    }
+    LogInfo("[战斗] 史莱姆实体就绪：%zu 只（网格 slime%s，掉落物 slime_pearl%s）", d.slimes.size(),
+            m_slimeMesh >= 0 ? "" : "缺失", m_slimePearlMesh >= 0 ? "" : "缺失");
+}
+
+bool Props::SyncSlimes(const SlimeSystem& slimes, const Terrain& terrain, Uploader& uploader) {
+    if (!m_gpuReady || m_slimeMesh < 0 || m_slimeMesh >= static_cast<int>(m_meshes.size())) return false;
+    MeshData& sm = m_meshes[static_cast<size_t>(m_slimeMesh)];
+    const std::vector<SlimeUnit>& units = slimes.Units();
+    const std::vector<SlimePearl>& pearls = slimes.Pearls();
+    if (sm.instances.size() < units.size()) return false;
+
+    constexpr float kBaseScale = 0.9f;
+    for (size_t i = 0; i < units.size(); ++i) {
+        const SlimeUnit& u = units[i];
+        PropInstance& inst = sm.instances[i];
+        const float gh = terrain.HeightAt(u.x, u.z);
+        inst.position = XMFLOAT3(u.x, gh + 0.02f, u.z);
+        inst.yaw = u.yaw;
+        inst.outline = 1.0f;
+        if (u.state == SlimeState::Alive) {
+            // 果冻弹跳：上下起伏 + 落地压扁/起跳拉长（用统一缩放轻微脉动近似）+ 受击鼓胀
+            const float hop = std::max(0.0f, std::sin(u.bobPhase));
+            inst.position.y = gh + 0.02f + hop * 0.20f;
+            const float squash = 1.0f + 0.07f * std::sin(u.bobPhase * 2.0f) + 0.20f * u.hitFlash;
+            inst.scale = kBaseScale * squash;
+        } else {
+            // 死亡：0.32 s 内缩没隐藏
+            const float t = std::min(1.0f, u.deadSeconds / 0.32f);
+            inst.scale = kBaseScale * (1.0f - t) * (1.0f - t);
+        }
+    }
+    UploadInstances(static_cast<uint32_t>(m_slimeMesh), uploader);
+
+    if (m_slimePearlMesh >= 0 && m_slimePearlMesh < static_cast<int>(m_meshes.size())) {
+        MeshData& pm = m_meshes[static_cast<size_t>(m_slimePearlMesh)];
+        if (pm.instances.size() >= pearls.size()) {
+            for (size_t i = 0; i < pearls.size(); ++i) {
+                const SlimePearl& p = pearls[i];
+                PropInstance& inst = pm.instances[i];
+                const float gh = terrain.HeightAt(p.x, p.z);
+                if (p.active) {
+                    const float bob = std::sin(p.age * 3.2f + p.phase) * 0.10f;
+                    inst.position = XMFLOAT3(p.x, gh + 0.62f + bob, p.z);
+                    inst.yaw = p.age * 2.2f;
+                    inst.scale = 1.5f + 0.15f * std::sin(p.age * 6.0f);
+                    inst.outline = 0.6f;
+                } else {
+                    inst.position = XMFLOAT3(p.x, gh + 0.62f, p.z);
+                    inst.scale = 0.0f;
+                    inst.outline = 0.0f;
+                }
+            }
+            UploadInstances(static_cast<uint32_t>(m_slimePearlMesh), uploader);
+        }
+    }
+    return true;
 }
 
 // 批次2：参道灯笼线（[guide] 折线驱动；SetupInteractables 之后调用——glow 实例序号不与交互石灯冲突）

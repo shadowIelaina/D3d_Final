@@ -269,6 +269,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
             m_props.SetupGuideLanterns(m_world, m_terrain);
             // 批次8：推块机关门（参道石门 + 推块机关凹槽）
             m_props.SetupBarriers(m_world, m_terrain);
+            // 批次32：支线蓝色史莱姆 + 灵珠掉落物（动态实例，SyncSlimes 每帧同步）
+            m_props.SetupSlimes(m_world, m_terrain);
         }
         LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
                 m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
@@ -894,6 +896,8 @@ void Renderer::Frame(const FrameContext& ctx) {
         m_props.SyncInteractables(m_world, m_terrain, m_uploader);
         // 批次8：推块机关门——解锁推块入槽后，参道石门沉入地下让出前方道路（R 重置时升回）
         m_props.SyncBarriers(m_world, ctx.deltaSeconds, m_terrain, m_uploader);
+        // 批次32：支线蓝色史莱姆（跳跃/受击鼓胀/死亡缩没）+ 灵珠（漂浮/自转/拾取隐藏）
+        m_props.SyncSlimes(m_gameSession.Slimes(), m_terrain, m_uploader);
         // P1 V-08 收尾：岩石击碎 → 原位置播碎石 + 尘土（岩石实例的隐藏逻辑不变；粒子播完自清）
         for (const Props::BreakBurst& b : m_props.PendingBreaks()) {
             m_debrisPass.SpawnBurst(b.x, b.y, b.z);
@@ -1475,6 +1479,14 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
         char animBuf[128] = {};
         std::snprintf(buf, sizeof(buf), UiText::HudHero,
                       m_gameSession.Hero().DebugLine(animBuf, static_cast<int>(sizeof(animBuf))));
+        m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
+    }
+
+    // 批次32：战斗读数（灵珠奖励计数 / 剩余蓝色史莱姆）
+    {
+        const SlimeSystem& sl = m_gameSession.Slimes();
+        std::snprintf(buf, sizeof(buf), UiText::HudBattle, sl.RewardCount(), static_cast<unsigned>(sl.Total()),
+                      static_cast<unsigned>(sl.AliveCount()));
         m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
     }
 

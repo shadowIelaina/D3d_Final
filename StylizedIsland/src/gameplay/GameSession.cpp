@@ -157,9 +157,12 @@ void GameSession::Init(const Terrain& terrain) {
         const IslandDesc& d = m_world->Desc();
         m_flow.Init(&m_world->Interactables(), d.summit.x, d.summit.z, d.summitRadius, d.dock.x, d.dock.z,
                     &d.flowOrder);
+        // 批次32：支线蓝色史莱姆（数据驱动自 [slime.NN]）
+        m_slimes.Init(d, terrain);
     } else {
         m_flow.Init(nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
     }
+    m_attackCooldown = 0.0f;
 }
 
 // P1 V-10：取走本帧世界事件（启动发现岛 + GameSession 队列 + WorldRuntime 交互系统队列）
@@ -211,6 +214,8 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_player.Nudge(mx, mz, terrain);
         }
     }
+
+    if (m_attackCooldown > 0.0f) m_attackCooldown = std::max(0.0f, m_attackCooldown - deltaSeconds);
 
     // 1) 动作映射（mapOpen / roam 状态在本轮内还是上一帧的值，先翻译再翻状态）
     //    P0.5：roam=true 时 GameInput 只输出 roamTogglePressed / backPressed，所有游玩动作为零
@@ -362,6 +367,25 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
         } else {
             m_boat.Update(deltaSeconds, m_actions, terrain);
         }
+        // 批次32：主角近战攻击（J / 鼠标左键，0.5 s 冷却）——步行时朝 3.2 m 内最近史莱姆自动转向，
+        //   播 Chop 挥砍动作，扇形（2.6 m / ±75°）命中史莱姆扣血、击退，血尽掉落灵珠
+        if (m_mode == GameMode::OnFoot && m_actions.attackPressed && m_attackCooldown <= 0.0f) {
+            m_attackCooldown = kAttackCooldown;
+            float sx = 0.0f, sz = 0.0f, sd = 0.0f;
+            if (m_slimes.NearestAlive(m_player.Pose().x, m_player.Pose().z, kAttackAutoFaceRadius, sx, sz, sd)) {
+                m_player.FaceToward(sx, sz);
+            }
+            const PlayerPose& ap = m_player.Pose();
+            m_heroAnim.NotifyAttack();
+            const int hits = m_slimes.Attack(ap.x, ap.y, ap.z, ap.yaw, terrain, m_worldEvents);
+            LogInfo("[战斗] 主角攻击 @(%.1f, %.1f) yaw=%.2f → 命中 %d 只史莱姆", ap.x, ap.z, ap.yaw, hits);
+        }
+    }
+
+    // 批次32：支线蓝色史莱姆推进（撤离/开图/驾船时只待机慢漂，不追不拾灵珠）
+    if (m_world && m_world->IslandLoaded() && m_mode != GameMode::Transition) {
+        const bool playerActive = (m_mode == GameMode::OnFoot) && !m_mapOpen;
+        m_slimes.Update(deltaSeconds, m_player.Pose(), playerActive, terrain, m_worldEvents);
     }
 
     // 3.3) P2 V-17：落水 / 走出关卡边界 / 掉出世界 → 短表现后回当前存档点
@@ -638,6 +662,8 @@ void GameSession::BeginFallRespawn(FallReason reason) {
 //   演出状态全部回到刚启动；不重建地形/植被/道具/海图底图。收集物可视由 Renderer 消费边沿后 Reset()。
 void GameSession::RestartLevel(const Terrain& terrain) {
     if (m_world && m_world->IslandLoaded()) m_world->ResetLevel();
+    m_slimes.Reset(terrain);   // 批次32：史莱姆全体复活回锚点、灵珠/奖励计数清零
+    m_attackCooldown = 0.0f;
 
     m_flow.Reset();
     m_saveX = m_spawnX;

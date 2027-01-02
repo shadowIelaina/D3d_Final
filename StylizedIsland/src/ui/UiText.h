@@ -26,9 +26,10 @@
     X(HudVeg, "植被 : 树 %u  灌木 %u  岩石 %u  草 %u")                                                \
     X(HudProp, "道具 : %u 实例  %u 网格  小船 %u  描边 %s")                                           \
     X(HudHero, "角色 : 动画 %s")                                                                      \
+    X(HudBattle, "战斗 : 灵珠 %u / %u   蓝色史莱姆 剩余 %u")                                          \
     X(HudCam, "镜头 : 距离 %.0f 米  偏航 %.0f  俯仰 %.0f")                                            \
     X(HudDemoNav, "导航 : 演示界面  (M 海图 / ESC 关闭)")                                             \
-    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互（含上船·下船）/ R 回存档点 / TAB 漫游镜头") \
+    X(HudKeyCam, "游玩 : WASD 移动 / Shift 冲刺 / 鼠标 视角 / 滚轮 推拉 / E 交互 / J·左键 攻击 / R 回存档点 / TAB 漫游镜头") \
     X(HudKeyMisc, "M 海图 / F1 面板 / V 垂直同步 / O 描边 / B 泛光 / N 环境光遮蔽 / T 抗锯齿 / F9 重建设备 / ESC 关闭海图或退出") \
     /* ── P0.5 漫游镜头（Tab 开关；徽标 + 操作行 + F1 面板读数） ── */                              \
     X(RoamBadge, "漫游镜头")                                                                          \
@@ -81,7 +82,7 @@
     X(ObjectiveLeave, "乘船离岛")                                                                     \
     /* ── P2 V-14 开场运镜：字幕 + 首操作提示 + 跳过提示（淡入黑场由叠层绘制） ── */                       \
     X(IntroTitle, "神社之岛  -  第一关  登岛")                                                        \
-    X(IntroHint, "WASD 移动  /  E 交互  /  Tab 漫游镜头")                                             \
+    X(IntroHint, "WASD 移动  /  E 交互  /  J 攻击  /  Tab 漫游镜头")                                 \
     X(IntroSkip, "任意键  跳过")                                                                      \
     /* ── P2 V-15 登顶结算：金色横幅 + 结算面板（用时 / 收集 / 石灯） ── */                                \
     X(ResultTitle, "第一关通关")                                                                      \
@@ -106,6 +107,7 @@
     X(BannerRock, "岩石已击碎")                                                                       \
     X(BannerBlock, "石块已推动")                                                                      \
     X(BannerInteract, "已交互")                                                                       \
+    X(BannerSlimeReward, "击败蓝色史莱姆  -  获得灵珠  ×%d")                                          \
     /* ── 全屏海图（C-04 / C-05） ── */                                                                \
     X(ChartTitle, "航海图  /  %s")                                                                    \
     X(ChartClose, "M / ESC  关闭")                                                                    \

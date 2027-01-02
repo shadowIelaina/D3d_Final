@@ -33,6 +33,14 @@ struct CollectibleDesc {
     float radius = 1.6f;  // 拾取半径（米，[collect.xx] radius 可覆盖）
 };
 
+// 批次32：支线敌人「蓝色史莱姆」（[slime.01] …）——摆在支线环岛巡礼路面上的可选讨伐目标，
+//   击败掉灵珠奖励；不参与主线门链/登顶/收集计数（不影响 8/8 收集与 flow）。
+struct SlimeDesc {
+    std::string id;       // 形如 "slime_01"，日志用
+    IslandPoint pos;      // 世界坐标（XZ 平面，米）
+    int hp = 2;           // 需要命中的刀数
+};
+
 // B-13：LandmarkDesc.kind → LandmarkPin.kind 的编码。0~7 与 C 侧标签表
 // `src/ui/NavOverlay.cpp` 的 kLandmarkTags 顺序一一对应（山顶/码头/石灯/木桥/泉水/瞭望台/洞穴/神社）；
 // 未知或空 kind 返回 kLandmarkKindUnknown，C 侧（kind >= 8）回退 UiText::TagMark「地标」。
@@ -133,6 +141,7 @@ struct IslandDesc {
     std::vector<GullyDesc> gullies;                // 批次7：断崖地裂（主线必过跳的地形缺口）
     std::vector<BarrierDesc> barriers;             // 批次8：推块机关门（入槽后开启的路障）
     std::vector<PavilionDesc> pavilions;           // 批次30：四岬观景凉亭（可行走高台 + 楼梯）
+    std::vector<SlimeDesc> slimes;                 // 批次32：支线蓝色史莱姆（击败掉灵珠奖励）
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);

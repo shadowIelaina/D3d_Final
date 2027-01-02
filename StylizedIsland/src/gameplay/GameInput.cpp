@@ -36,6 +36,7 @@ GameActions GameInput::Poll(const Input& raw, bool mapOpen, bool roam) const {
         a.sprint = raw.IsDown(VK_SHIFT) != 0;
         a.jumpPressed = raw.WasPressed(VK_SPACE) != 0;   // 跳跃（地面起跳；空中/水中由 PlayerController 忽略）
         a.interactPressed = raw.WasPressed('E');   // P0 V-04：统一交互键 E（与 [E] 文案/契约一致）
+        a.attackPressed = raw.WasPressed('J') || raw.MousePressed(0);   // 批次32：J / 鼠标左键 近战攻击
         a.resetPressed = raw.WasPressed('R');      // 回最近存档点（漫游态不输出）
     }
 

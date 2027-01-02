@@ -39,6 +39,7 @@ struct GameActions {
     bool backPressed = false;        // Esc 边沿
     bool resetPressed = false;      // R 边沿（回最近存档点 / 漫游中改为相机复位，由 Camera 读原始 R）
     bool roamTogglePressed = false; // P0.5：Tab 边沿（漫游镜头开/关；是否允许由 GameSession 判定）
+    bool attackPressed = false;     // 批次32：J / 鼠标左键 边沿：主角近战攻击（冷却由 GameSession 管）
 };
 
 class GameInput {

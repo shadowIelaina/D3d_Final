@@ -14,6 +14,7 @@
 #include "gameplay/HeroAnim.h"
 #include "gameplay/PlayerController.h"
 #include "gameplay/BoatController.h"
+#include "gameplay/Slime.h"
 
 #include <vector>
 
@@ -113,6 +114,9 @@ public:
 
     // P1.5 H-06/H-07：主角逐帧顶点动画状态（Renderer 每帧取 Pose() 写进帧常量与道具 pass）
     const HeroAnim& Hero() const { return m_heroAnim; }
+
+    // 批次32：支线蓝色史莱姆系统（Renderer 每帧读 Units()/Pearls() 同步道具实例；F1 面板/结算读奖励数）
+    const SlimeSystem& Slimes() const { return m_slimes; }
 
     // A-05：船位姿（Follow 相机与 NavState 都读这个）
     const BoatController& Boat() const { return m_boat; }
@@ -226,6 +230,12 @@ private:
 
     // P1.5：主角动画状态机（Idle/Walk/Run 循环 + 交互/劈砍/欢呼一次性动作）
     HeroAnim m_heroAnim;
+
+    // 批次32：主角近战攻击冷却 + 支线蓝色史莱姆
+    static constexpr float kAttackCooldown = 0.5f;        // 两次挥砍最短间隔（s）
+    static constexpr float kAttackAutoFaceRadius = 3.2f;  // 攻击时自动面向此半径内最近史莱姆
+    float m_attackCooldown = 0.0f;
+    SlimeSystem m_slimes;
 
     // P2 V-14/V-15：流程演出（登顶结算的环绕运镜与面板；开场由 m_flow 的 Intro 阶段承载）
     CineKind m_cine = CineKind::None;

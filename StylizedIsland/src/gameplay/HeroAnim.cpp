@@ -258,6 +258,10 @@ void HeroAnim::NotifyInteract(const char* promptKey) {
     }
 }
 
+void HeroAnim::NotifyAttack() {
+    StartAction(HeroClip::Chop, false);
+}
+
 void HeroAnim::NotifyCleared() {
     StartAction(HeroClip::Cheer, true);
 }
