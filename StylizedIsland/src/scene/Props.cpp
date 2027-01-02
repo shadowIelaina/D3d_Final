@@ -737,6 +737,96 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
+    // ── pavilion：四岬观景中式凉亭（批次30）——石台基座 8×8 m、台面高 2.4 m、四根朱红立柱、
+    //   回字栏杆（正面楼梯口留空）、双层飞檐攒尖顶 + 金顶珠、正面匾额、正前方 8 级石阶（沿局部 +z 下行）；
+    //   模板局部 y=0 为地面，台面顶 y=2.4，楼梯从 z=4.0 延伸到 z=7.6；可行走范围由 WorldRuntime QuerySurface 提供 ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stone  = {0.66f, 0.63f, 0.57f, 0.0f};
+        const XMFLOAT4 stoneL = {0.78f, 0.75f, 0.68f, 0.0f};
+        const XMFLOAT4 stoneD = {0.42f, 0.40f, 0.36f, 0.0f};
+        const XMFLOAT4 red    = {0.60f, 0.14f, 0.11f, 0.0f};
+        const XMFLOAT4 redD   = {0.42f, 0.10f, 0.08f, 0.0f};
+        const XMFLOAT4 roof   = {0.20f, 0.25f, 0.33f, 0.0f};
+        const XMFLOAT4 roofL  = {0.27f, 0.33f, 0.43f, 0.0f};
+        const XMFLOAT4 gold   = {1.10f, 0.86f, 0.36f, 0.0f};
+        // 台基 + 台面（台面顶 2.40）
+        b.AddBox(0.0f, 0.75f, 0.0f, 4.05f, 1.65f, 4.05f, stoneD);
+        b.AddBox(0.0f, 2.15f, 0.0f, 4.00f, 0.25f, 4.00f, stone);
+        b.AddBox(0.0f, 2.38f, 0.0f, 3.86f, 0.03f, 3.86f, stoneL);
+        // 四根朱红立柱 + 石柱础（台面 2.40 到檐下 7.00）
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int iz = -1; iz <= 1; iz += 2) {
+                const float cx = 3.10f * static_cast<float>(ix);
+                const float cz = 3.10f * static_cast<float>(iz);
+                b.AddBox(cx, 2.55f, cz, 0.32f, 0.14f, 0.32f, stone);
+                b.AddBox(cx, 4.70f, cz, 0.22f, 2.30f, 0.22f, red);
+                b.AddBox(cx, 7.00f, cz, 0.28f, 0.14f, 0.28f, redD);
+            }
+        }
+        // 额枋（四边）+ 上枋
+        for (int side = -1; side <= 1; side += 2) {
+            const float p = 3.10f * static_cast<float>(side);
+            b.AddBox(0.0f, 6.62f, p, 3.32f, 0.18f, 0.16f, redD);
+            b.AddBox(p, 6.62f, 0.0f, 0.16f, 0.18f, 3.32f, redD);
+            b.AddBox(0.0f, 6.98f, p, 3.42f, 0.10f, 0.22f, gold);
+            b.AddBox(p, 6.98f, 0.0f, 0.22f, 0.10f, 3.42f, gold);
+        }
+        // 台面回字栏杆（背面 + 两侧整段，正面楼梯口 |x|>1.5 两小段）
+        auto rail = [&](float cx, float cz, float hx, float hz) {
+            b.AddBox(cx, 3.02f, cz, hx, 0.07f, hz, red);
+            b.AddBox(cx, 3.62f, cz, hx, 0.06f, hz, redD);
+        };
+        rail(0.0f, -3.85f, 3.85f, 0.07f);
+        rail(-3.85f, 0.0f, 0.07f, 3.85f);
+        rail(3.85f, 0.0f, 0.07f, 3.85f);
+        rail(-2.75f, 3.85f, 1.10f, 0.07f);
+        rail(2.75f, 3.85f, 1.10f, 0.07f);
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int k = -3; k <= 3; ++k) {
+                b.AddBox(3.85f * ix, 3.32f, 0.95f * k, 0.09f, 0.62f, 0.09f, redD);
+            }
+            for (int k = 0; k <= 4; ++k) b.AddBox(0.95f * k * ix, 3.32f, -3.85f, 0.09f, 0.62f, 0.09f, redD);
+        }
+        // 双层飞檐攒尖顶（下檐 10×10 → 上檐 7×7 → 宝顶）
+        b.AddBox(0.0f, 7.30f, 0.0f, 5.00f, 0.20f, 5.00f, roof);
+        b.AddBox(0.0f, 7.52f, 0.0f, 4.96f, 0.06f, 4.96f, roofL);
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int iz = -1; iz <= 1; iz += 2) {
+                b.AddBox(4.95f * static_cast<float>(ix), 7.42f, 4.95f * static_cast<float>(iz), 0.30f, 0.14f, 0.30f, gold);
+            }
+        }
+        b.AddBox(0.0f, 8.00f, 0.0f, 3.55f, 0.30f, 3.55f, roof);
+        b.AddBox(0.0f, 8.36f, 0.0f, 3.30f, 0.12f, 3.30f, roofL);
+        b.AddBox(0.0f, 8.72f, 0.0f, 2.10f, 0.26f, 2.10f, roof);
+        b.AddBox(0.0f, 9.05f, 0.0f, 1.35f, 0.16f, 1.35f, roofL);
+        b.AddBox(0.0f, 9.34f, 0.0f, 0.55f, 0.22f, 0.55f, gold);
+        b.AddBox(0.0f, 9.72f, 0.0f, 0.24f, 0.26f, 0.24f, gold);
+        // 正面匾额（悬于额枋下）
+        b.AddBox(0.0f, 6.05f, 3.34f, 0.95f, 0.34f, 0.05f, gold);
+        // 正前方 8 级石阶（z=4.0 → 7.6，逐级降高）
+        for (int k = 0; k < 8; ++k) {
+            const float zc = 4.0f + 0.225f + 0.45f * static_cast<float>(k);
+            const float topY = 2.4f * (1.0f - (static_cast<float>(k) + 0.5f) / 8.0f);
+            const float halfH = std::max(0.08f, topY * 0.5f);
+            b.AddBox(0.0f, halfH, zc, 1.40f, halfH, 0.225f, (k % 2 == 0) ? stone : stoneL);
+        }
+        // 台阶两侧护栏石墩
+        for (int side = -1; side <= 1; side += 2) {
+            b.AddBox(1.52f * static_cast<float>(side), 1.55f, 7.35f, 0.14f, 0.85f, 0.14f, stone);
+        }
+        for (PropVertex& v : b.verts) {
+            if (v.color.x > 1.05f && v.color.y > 0.8f) v.extra = XMFLOAT2(0.45f, 0.35f);
+        }
+        MeshData m{};
+        m.info.name = "pavilion";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-5.2f, -1.0f, -5.2f);
+        m.info.bboxMax = XMFLOAT3(5.2f, 10.1f, 7.8f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
     // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
     //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
     {
@@ -775,8 +865,8 @@ bool Props::AppendJumpMeshes() {
         m_beaconColorValid = false;
         m_meshes.push_back(std::move(m));
     }
-    LogInfo("跳跃平台/光柱/机关网格就绪：jump_step / bridge_deck / lock_seal / push_socket / gate_barrier / "
-            "fence_barrier / beacon_beam（程序化）");
+    LogInfo("跳跃平台/光柱/机关/凉亭网格就绪：jump_step / bridge_deck / lock_seal / push_socket / gate_barrier / "
+            "fence_barrier / pavilion / beacon_beam（程序化）");
     return true;
 }
 
@@ -804,6 +894,22 @@ void Props::SetupJumpPads(const WorldRuntime& world, const Terrain& terrain) {
         BuildContactMesh(terrain, pad.pos.x, pad.pos.z, std::max(pad.halfX, pad.halfZ) * 1.35f, 0.32f);
         LogInfo("跳跃平台实例 %s [%s] mesh=%s scale=%.2f top=%.2f", pad.id.c_str(), pad.kind.c_str(), meshName,
                 scale, pad.topY);
+    }
+    // 批次30：四岬观景凉亭实例（中式凉亭网格，原点贴地形）
+    const int pavMesh = FindMesh("pavilion");
+    if (pavMesh >= 0) {
+        for (const PavilionDesc& pv : d.pavilions) {
+            PropInstance inst{};
+            inst.position = XMFLOAT3(pv.pos.x, pv.baseY, pv.pos.z);
+            inst.yaw = pv.yaw;
+            inst.scale = 1.0f;
+            inst.tint = 0.5f;
+            inst.outline = 1.0f;
+            AddInstance(static_cast<uint32_t>(pavMesh), inst);
+            m_meshes[pavMesh].info.outlineUsed = true;
+            BuildContactMesh(terrain, pv.pos.x, pv.pos.z, 5.4f, 0.34f);
+            LogInfo("观景凉亭实例 %s 网格 pavilion yaw=%.2f 台面(y)=%.2f", pv.id.c_str(), pv.yaw, pv.floorY);
+        }
     }
 }
 

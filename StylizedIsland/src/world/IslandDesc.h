@@ -87,6 +87,21 @@ struct BarrierDesc {
     bool unlockIdxValid = false;
 };
 
+// 批次30：四岬观景凉亭（[pavilion.01]…）——可走上去的高台：方形台面 + 正前方楼梯坡道，
+//   floorY = 地形高度(pos)+rise；楼梯从台缘沿局部 +z 向下延伸 stairLen，可徒步拾级而上，不占支线土路。
+struct PavilionDesc {
+    std::string id;
+    IslandPoint pos;
+    float yaw = 0.0f;          // 局部 +z 指向楼梯朝向（一般朝支线土路）
+    float rise = 2.4f;         // 台面高出地形高度
+    float halfW = 4.0f;        // 台面半宽（局部 x）
+    float halfD = 4.0f;        // 台面半深（局部 z）
+    float stairHalfW = 1.4f;   // 楼梯半宽
+    float stairLen = 3.6f;     // 楼梯沿局部 +z 从台缘外伸长度
+    float floorY = 0.0f;       // 运行时预计算（梯底地形高度 + rise）
+    float baseY = 0.0f;        // 运行时预计算（楼梯底端所在地形高度 = 凉亭网格原点）
+};
+
 // 批次2：参道灯笼线（[guide]）——沿折线每 spacing 米摆一对装饰石灯笼（小号 + 常亮发光罩，
 //   与唯一可交互的大石灯外观区分）；距任一跳跃平台 12 m 内自动加密为 jumpSpacing（间距变密 = 跳跃提示）。
 struct GuideDesc {
@@ -117,6 +132,7 @@ struct IslandDesc {
     std::vector<SideTrailDesc> sideTrails;         // 批次7：奖励支线（可选，难跳/收集）
     std::vector<GullyDesc> gullies;                // 批次7：断崖地裂（主线必过跳的地形缺口）
     std::vector<BarrierDesc> barriers;             // 批次8：推块机关门（入槽后开启的路障）
+    std::vector<PavilionDesc> pavilions;           // 批次30：四岬观景凉亭（可行走高台 + 楼梯）
 
     // 从已载入的 ini 读取；缺必需键（id / seed / radius / world_size）返回 false
     bool LoadFromIni(const IniDoc& ini);

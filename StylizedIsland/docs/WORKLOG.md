@@ -2924,3 +2924,14 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `SetupBarriers`：`side_block=1` 的防漏石障改用 `fence_barrier` 网格（参道石门仍用 `gate_barrier`），下沉动画/碰撞复用原机制。
 - `island_01.ini` `[barrier.02] leak_wall_02`：中心位置不变 (-22.8,-11.0)，沿主线方向端点由 9.0 m 加长到 **12.5 m**（a=-27.8,-7.25 / b=-17.8,-14.75），高度参数 1.6→**2.0**（缩比后约 4.4 m 高、下沉 5.2 m 完全入土）；`unlock_by=1_block_01` 不变。
 **验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（支线防漏石障 leak_wall_02 @(-22.8,-11.0) 宽 12.5 m 高 2.0 m）；`--flow-sim` PASS。
+
+### [A] 关卡重构批次30：环岛巡礼「四岬印记」+ 四座中式观景凉亭（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户需求**：选「四岬印记」，做观景台；观景台是中式凉亭、大一点高一点、要走楼梯才能上去、不能堵在路中间。
+**改动**：
+- `IslandDesc` 新增 `PavilionDesc`（`[pavilion.NN]`：pos/yaw/rise/half_w/half_d/stair_half_w/stair_len）与 `pavilions` 向量；`BuildIslandCpu` 以**楼梯底端地形**为原点预计算 baseY/floorY（台面 = 梯底地面 + 2.4 m，避免楼梯悬空/台阶落差）。
+- `WorldRuntime::QuerySurface` / `CollidesJumpPad` 新增凉亭覆盖层：台面 8×8 m 平顶 + 正面 3.6 m 宽 2.8 m 楼梯坡道（线性升高，逐帧步高可走）；只能从楼梯底端走上去，台面侧壁在下方挡脚；台面/楼梯不改变主线路面。
+- `Props.cpp` 新增程序化网格 `pavilion`：石台基座（8×8、台面高 2.4 m）、四根朱红立柱、回字栏杆（正面楼梯口留空）、双层飞檐攒尖顶（约 10 m 高）、金顶珠、正面匾额、8 级石阶 + 护栏石墩；`SetupJumpPads` 末尾按 `[pavilion.NN]` 摆放实例（只摆 4 个凉亭实例，不参与跳跃平台统计）。
+- `island_01.ini`：新增 `[pavilion.01..04]` 四岬凉亭（南岬 36.4,91.1 / 东岬 72.4,5.3 / 北岬 24.1,-116.6 / 西岬 -35.4,-3.2），中心均离环线土路 9.6 m，楼梯底端接路肩外缘、台面近缘距路心 5.6 m → 不堵路；
+  新增 `[interact.06..09]` 四岬印记石灯 `1_seal_s/e/n/w`（kind=light，可选，不在 flow / summit_requires 内，不影响主线与 8/8 结算）。
+**验证**：Release exit 0 / 0 warning；`--probe` 南岬凉亭剖线：台面 29.76 → 楼梯逐级降至 27.40 → 土路 27.36（全程 walkable=1、高度平滑衔接）；`--dump-world --verify-route` PASS（交互物 9 个（含 4 印记）全部可达、可行事件链通、主线 211.4 m 不变）；`--flow-sim` PASS。

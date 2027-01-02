@@ -408,6 +408,31 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
         barriers.push_back(bd);
     }
 
+    // ── 批次30：四岬观景凉亭 [pavilion.01]… ──
+    pavilions.clear();
+    for (const std::string& section : ini.Sections()) {
+        if (!StartsWith(section, "pavilion.")) continue;
+        PavilionDesc pv;
+        pv.id = ini.GetString(section.c_str(), "id", "");
+        if (pv.id.empty()) pv.id = section;
+        if (!ini.GetFloat2(section.c_str(), "pos", pv.pos.x, pv.pos.z)) {
+            LogWarn("INI [%s] 缺少 pos，凉亭已跳过", section.c_str());
+            continue;
+        }
+        ini.GetFloat(section.c_str(), "yaw", pv.yaw);
+        ini.GetFloat(section.c_str(), "rise", pv.rise);
+        ini.GetFloat(section.c_str(), "half_w", pv.halfW);
+        ini.GetFloat(section.c_str(), "half_d", pv.halfD);
+        ini.GetFloat(section.c_str(), "stair_half_w", pv.stairHalfW);
+        ini.GetFloat(section.c_str(), "stair_len", pv.stairLen);
+        WarnUnknownKeys(ini, section.c_str(), {"id", "pos", "yaw", "rise", "half_w", "half_d", "stair_half_w", "stair_len"});
+        if (pv.halfW < 2.0f || pv.halfD < 2.0f || pv.rise < 1.0f || pv.stairLen < 1.0f) {
+            LogWarn("INI [%s] 凉亭尺寸非法，已跳过", section.c_str());
+            continue;
+        }
+        pavilions.push_back(pv);
+    }
+
     return ok;
 }
 

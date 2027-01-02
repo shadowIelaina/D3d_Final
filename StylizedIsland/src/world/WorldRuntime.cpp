@@ -167,6 +167,17 @@ bool WorldRuntime::BuildIslandCpu(Terrain* terrain) {
     if (!m_desc.jumpPads.empty()) {
         LogInfo("批次2 跳跃平台：%zu 块（QuerySurface 覆盖层生效）", m_desc.jumpPads.size());
     }
+    // 批次30：四岬观景凉亭——以「楼梯底端地面」为网格原点，台面 = 梯底地形 + rise（楼梯自然接路、不悬空）
+    for (PavilionDesc& pv : m_desc.pavilions) {
+        const float fx = std::sin(pv.yaw), fz = std::cos(pv.yaw);
+        const float bx = pv.pos.x + fx * (pv.halfD + pv.stairLen);
+        const float bz = pv.pos.z + fz * (pv.halfD + pv.stairLen);
+        pv.baseY = terrain ? terrain->HeightAt(bx, bz) : 0.0f;
+        pv.floorY = pv.baseY + pv.rise;
+        LogInfo("观景凉亭 %s @(%.1f, %.1f) 梯底地面 %.2f + 抬升 %.2f = 台面 %.2f（台面 %.1f×%.1f m，楼梯长 %.1f m yaw %.2f）",
+                pv.id.c_str(), pv.pos.x, pv.pos.z, pv.baseY, pv.rise, pv.floorY,
+                pv.halfW * 2.0f, pv.halfD * 2.0f, pv.stairLen, pv.yaw);
+    }
     if (!m_desc.guide.path.empty()) {
         LogInfo("批次2 参道灯笼线：%zu 顶点 / 常规 %.1f m / 跳跃段 %.1f m", m_desc.guide.path.size(),
                 m_desc.guide.spacing, m_desc.guide.jumpSpacing);
@@ -477,6 +488,22 @@ bool WorldRuntime::CollidesJumpPad(float x, float z, float feetY, float stepAllo
         const float lz = dx * s + dz * c;
         if (std::fabs(lx) <= pad.halfX && std::fabs(lz) <= pad.halfZ) return true;
     }
+    // 批次30：观景凉亭高台——台面与楼梯按实际支撑高度挡脚（只能从楼梯底端逐级走上去）
+    for (const PavilionDesc& pv : m_desc.pavilions) {
+        const float dx = x - pv.pos.x;
+        const float dz = z - pv.pos.z;
+        const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        float h = -1e9f;
+        if (std::fabs(lx) <= pv.halfW && std::fabs(lz) <= pv.halfD) {
+            h = pv.floorY;
+        } else if (std::fabs(lx) <= pv.stairHalfW && lz >= pv.halfD && lz <= pv.halfD + pv.stairLen) {
+            const float t = 1.0f - (lz - pv.halfD) / pv.stairLen;   // 1=台缘，0=梯底
+            h = pv.floorY - pv.rise * (1.0f - t);
+        }
+        if (h > feetY + stepAllow) return true;
+    }
     return false;
 }
 
@@ -529,6 +556,29 @@ SurfaceInfo WorldRuntime::QuerySurface(float x, float z) const {
             info.height = pad.topY;
             info.depth = kSeaLevel - pad.topY;
             info.kind = (pad.kind == "deck") ? SurfaceKind::Bridge : SurfaceKind::Stair;
+            info.walkable = true;
+            info.landing = false;
+        }
+    }
+    // 批次30：观景凉亭覆盖层——台面平顶 + 正前方楼梯坡道（逐级高度线性升高，可徒步走上台）
+    for (const PavilionDesc& pv : m_desc.pavilions) {
+        const float dx = x - pv.pos.x;
+        const float dz = z - pv.pos.z;
+        if (dx * dx + dz * dz > (pv.halfW + pv.stairLen + 1.0f) * (pv.halfW + pv.stairLen + 1.0f)) continue;
+        const float c = std::cos(pv.yaw), s = std::sin(pv.yaw);
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        float h = -1e9f;
+        if (std::fabs(lx) <= pv.halfW && std::fabs(lz) <= pv.halfD) {
+            h = pv.floorY;
+        } else if (std::fabs(lx) <= pv.stairHalfW && lz >= pv.halfD && lz <= pv.halfD + pv.stairLen) {
+            const float t = 1.0f - (lz - pv.halfD) / pv.stairLen;
+            h = pv.floorY - pv.rise * (1.0f - t);
+        }
+        if (h > info.height) {
+            info.height = h;
+            info.depth = kSeaLevel - h;
+            info.kind = SurfaceKind::Stair;
             info.walkable = true;
             info.landing = false;
         }
