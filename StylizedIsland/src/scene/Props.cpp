@@ -1494,6 +1494,13 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         }
     }
 
+    // 批次25：完整环回支线「海见环线」奖励——观景台旁小神祠（固定摆位，位于支线土路外侧，不占路面）
+    if (iHokora >= 0) {
+        const float sx = -18.4f, sz = 46.8f;
+        placeAt(iHokora, sx, sz, 2.35f, 1.5f, 0.09f, 1.0f, 0.0f, 0.0f, 0.30f, 0.60f);
+        anchors.push_back({sx, sz, 4.0f});
+    }
+
     // ── 2) 水井：中坡较平的草地空地 ──
     // 批次11：水井/小祠/木栅栏是旧自由探索时期的点缀，不在新线形主线上 → 移除（不再摆放）
     constexpr bool kLegacyScenic = false;
