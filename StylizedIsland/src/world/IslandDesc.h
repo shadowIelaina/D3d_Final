@@ -81,6 +81,7 @@ struct BarrierDesc {
     IslandPoint a;
     IslandPoint b;
     float height = 2.6f;
+    bool sideBlock = false;  // 批次28：支线防漏石障（不在主线上，只堵支线↔主线捷径；verify-route 按支线阻断校验）
     std::string unlockBy;    // 解锁所需交互物 id（须为 Push/Break）
     uint16_t unlockIdx = 0;  // 运行时解析（交互物下标）
     bool unlockIdxValid = false;

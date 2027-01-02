@@ -392,7 +392,10 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
         }
         ini.GetFloat(section.c_str(), "height", bd.height);
         bd.unlockBy = ini.GetString(section.c_str(), "unlock_by", "");
-        WarnUnknownKeys(ini, section.c_str(), {"id", "a", "b", "height", "unlock_by"});
+        float sbFlag = 0.0f;
+        ini.GetFloat(section.c_str(), "side_block", sbFlag);
+        bd.sideBlock = sbFlag > 0.5f;
+        WarnUnknownKeys(ini, section.c_str(), {"id", "a", "b", "height", "unlock_by", "side_block"});
         const float dx = bd.b.x - bd.a.x, dz = bd.b.z - bd.a.z;
         if (dx * dx + dz * dz < 4.0f || bd.height < 1.0f || bd.height > 6.0f) {
             LogWarn("INI [%s] 机关门参数非法（门宽须 ≥2 m、门高 1~6 m），已跳过", section.c_str());

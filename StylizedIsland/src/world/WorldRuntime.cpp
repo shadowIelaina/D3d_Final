@@ -1058,12 +1058,21 @@ void WorldRuntime::VerifyRouteWalkability(bool& pass) const {
                     LogError("  FAIL: 机关门 %s 门宽 %.1f m < 4 m（挡不住主线踏面）", bd.id.c_str(), width);
                     bdOk = false;
                 }
-                if (distGuide(mx, mz) > 1.5f) {
+                if (bd.sideBlock) {
+                    // 批次28：支线防漏石障——不在主线上，只校验解锁有效 + 宽度足够封住捷径
+                    if (width < 6.0f) {
+                        LogError("  FAIL: 支线石障 %s 宽 %.1f m < 6 m（封不住支线↔主线捷径）", bd.id.c_str(), width);
+                        bdOk = false;
+                    } else if (bdOk) {
+                        LogInfo("  支线防漏石障 %s：@(%.1f, %.1f) 宽 %.1f m 高 %.1f m，由 %s 入槽解锁（封堵支线绕行主线，不挡主线）",
+                                bd.id.c_str(), mx, mz, width, bd.height, bd.unlockBy.c_str());
+                    }
+                } else if (distGuide(mx, mz) > 1.5f) {
                     LogError("  FAIL: 机关门 %s 门心 (%.1f, %.1f) 距主线 %.1f m > 1.5 m（没有横挡在主线上）", bd.id.c_str(),
                              mx, mz, distGuide(mx, mz));
                     bdOk = false;
                 }
-                if (unlock && unlock->hasTarget) {
+                if (!bd.sideBlock && unlock && unlock->hasTarget) {
                     const float slotArc = arcOf(unlock->targetX, unlock->targetZ);
                     if (arc <= slotArc + 1.0f) {
                         LogError("  FAIL: 机关门 %s 弧长 %.1f m 不在推块槽位弧长 %.1f m 之后（石块还没推到槽位门就开了）",

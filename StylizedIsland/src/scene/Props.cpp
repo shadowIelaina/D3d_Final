@@ -777,10 +777,14 @@ void Props::SetupBarriers(const WorldRuntime& world, const Terrain& terrain) {
     const IslandDesc& d = world.Desc();
     const int gateMesh = FindMesh("gate_barrier");
     const int socketMesh = FindMesh("push_socket");
+    std::vector<uint16_t> socketDone;   // 批次28：多个机关门共用同一推块解锁时，凹槽只摆一次（避免重叠闪烁）
     for (size_t i = 0; i < d.barriers.size(); ++i) {
         const BarrierDesc& bd = d.barriers[i];
         // 机关凹槽：摆在解锁推块的槽位（target）上——「把大石推到这里」的视觉靶位
-        if (socketMesh >= 0 && bd.unlockIdxValid) {
+        bool socketAlready = false;
+        for (uint16_t idx : socketDone) socketAlready = socketAlready || (idx == bd.unlockIdx);
+        if (socketMesh >= 0 && bd.unlockIdxValid && !socketAlready) {
+            socketDone.push_back(bd.unlockIdx);
             const InteractableDesc& it = world.Interactables().Desc(bd.unlockIdx);
             if (it.kind == InteractKind::Push && it.hasTarget) {
                 const float sh = terrain.HeightAt(it.targetX, it.targetZ);
