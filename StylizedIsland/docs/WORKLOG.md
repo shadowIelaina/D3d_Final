@@ -2904,3 +2904,14 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 - `Props.cpp` 小神祠奖励改摆到东岬观景点 (77.0,14.0) 旁（anchor 半径 4 m）。
 - 主线 211.4 m、8 块跳台、8 件收集、五门链、机关门、存档点全部不动。
 **验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（支线地形雕刻 605 m、40229 采样点、奖励支线 1 条、主线 211.4 m 不变）；`--probe` 沿环线 1 m 步进 **630 采样点全部 walkable=1**（仅北岸旧木桥段 14 个浅滩点 h<0.9 m 仍可走）；`--flow-sim` PASS。
+
+### [A] 关卡重构批次28：缩小防漏石障——只堵推块机关旁 7.4 m 捷径（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户反馈**：批次27 的 19.2 m 石障过大；只堵住推块机关附近的漏洞。
+**改动**：
+- 批次27 已先整笔回退（reset 至 1874d7b）；本批重做小范围版本：
+  `[barrier.02] id=leak_wall_02` 摆在环岛支线 (-25,-14) 与主线参道 (-26,-4)→(-18,-10) 之间的捷径中点 (-22.8,-11.0)，
+  沿主线方向架 **9.0 m** 石障（a=-26.4,-8.3 / b=-19.2,-13.7 / 高 1.6 m）——横挡在支线↔主线之间，不占主线、不切断环线本身；
+  `unlock_by=1_block_01`（推块入槽后与参道石门一起下沉）。新增 `side_block=1` 数据位。
+- `IslandDesc` 新增 `BarrierDesc::sideBlock` 及 `side_block` 解析；`WorldRuntime::VerifyRoute` 对支线石障按「解锁须为带槽推块 + 宽≥6 m」校验并单独打日志，不再要求门心贴主线；`Props::SetupBarriers` 同一推块多门共用凹槽只摆一次。
+**验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（机关门 2 道：approach_gate_01 位于主线弧长 158.0 m = 槽位 +4.1 m；支线防漏石障 leak_wall_02 @(-22.8,-11.0) 宽 9.0 m）；`--flow-sim` PASS。
