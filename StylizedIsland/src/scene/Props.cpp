@@ -1494,9 +1494,9 @@ void Props::Place(const Terrain& terrain, const Vegetation& vegetation, uint32_t
         }
     }
 
-    // 批次25：完整环回支线「海见环线」奖励——观景台旁小神祠（固定摆位，位于支线土路外侧，不占路面）
+    // 批次26：环岛支线「环岛巡礼」奖励——东岬观景点旁小神祠（固定摆位，位于环线土路外侧，不占路面）
     if (iHokora >= 0) {
-        const float sx = -18.4f, sz = 46.8f;
+        const float sx = 77.0f, sz = 14.0f;
         placeAt(iHokora, sx, sz, 2.35f, 1.5f, 0.09f, 1.0f, 0.0f, 0.0f, 0.30f, 0.60f);
         anchors.push_back({sx, sz, 4.0f});
     }
