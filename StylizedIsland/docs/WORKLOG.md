@@ -2981,3 +2981,5 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
   `Props` 新增程序化网格 `summit_altar`（三阶石基 + 四角朱柱金顶 + 供台承露盘 + 神牌）与 `summit_altar_glow`（悬浮灵珠 + 环绕珠点，HDR 自发光）；`SetupInteractables` 放置、`SyncInteractables` 按 Locked/Available/Done 隐藏/显形/放大；`Renderer` ToSummit 目标文案改为「前往山顶神祠，启动祈愿装置」；
   `GameFlow` flow-sim 新增断言：装置存在、五门后解锁、未交互时站山顶不触发、交互后触发、重开后同样必须重新交互；`main.cpp` AutoWalk 登顶阶段改为走到装置旁按 E 启动。
 **验证**：Release exit 0 / 0 warning；`--slime-sim` PASS（13/13，含移速 ×1.25/×2.0、4/4 解锁新外观事件、重开复位）；`--flow-sim` PASS（含神祠装置未交互不结束 / 交互后触发 / 重开复现）；`--dump-world --verify-route` PASS（交互物 10 个）；实机窗口验证：4 只史莱姆连杀 → 灵珠 4/4、移速 ×2.00、灵珠神装扮 + 头顶灵珠光环显示（`batch33_slime_outfit.png`）；山顶神祠装置外观与拒绝横幅（`batch33_altar_far.png` / `batch33_altar_refused.png`）；交互提示 hasPrompt=1/alpha→0.9 经日志确认（窗口底缘超出当前 DPI 截图区域，故未入图）。
+
+**追加调整（用户反馈：把装置放到神祠的正下方）**：`1_altar_01` 从鸟居西侧 `(-3.0,-15.5)` 移至山顶鸟居正下方门洞中心 `(1.0,-16.0)`（与鸟居模型落点/地标 `torii_01` 重合，距 summit 中心 3.6 m）；重新验证 `--verify-route` PASS（`1_altar_01 @(1.0,-16.0)`）、`--flow-sim` PASS（装置解锁/未交互不结束/交互触发/重开复现全部通过）；实机临时出生点截图 `batch33_altar_under_torii.png` 确认装置居中位于鸟居两根朱柱之间、无穿模。
