@@ -74,6 +74,10 @@ public:
     size_t Total() const { return m_units.size(); }
     size_t AliveCount() const;
     uint32_t RewardCount() const { return m_rewardCount; }
+    // 批次33：每颗灵珠移速 +25%（4 颗 = ×2.0）
+    float MoveSpeedMultiplier() const { return 1.0f + 0.25f * static_cast<float>(m_rewardCount); }
+    // 批次33：集齐全部灵珠解锁新外观奖励（灵珠神装 + 光环）
+    bool AppearanceUnlocked() const { return !m_units.empty() && m_rewardCount >= m_units.size(); }
 
 private:
     void PlaceUnit(SlimeUnit& u, const Terrain& terrain);

@@ -44,6 +44,8 @@ struct FlowUi {
     float elapsedSeconds = 0.0f;     // 通关用时（GameFlow::Elapsed）
     uint32_t collected = 0;          // 已收集数量
     uint32_t collectedTotal = 8;     // 收集总数（结算显示 x / 8）
+    uint32_t slimePearls = 0;        // 批次33：支线灵珠已达成的颗数（结算显示 支线灵珠 x / 4）
+    uint32_t slimePearlTotal = 4;    // 批次33：支线灵珠总数
     bool lanternLit = false;         // 石灯是否已点亮（存档点）
 };
 

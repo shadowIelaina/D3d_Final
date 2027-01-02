@@ -204,8 +204,9 @@ bool IslandDesc::LoadFromIni(const IniDoc& ini) {
         if (kindStr == "light") item.kind = InteractKind::Light;
         else if (kindStr == "break") item.kind = InteractKind::Break;
         else if (kindStr == "push") item.kind = InteractKind::Push;
+        else if (kindStr == "altar") item.kind = InteractKind::Altar;   // 批次33：山顶神祠祈愿装置
         else {
-            LogWarn("INI [%s] kind='%s' 非法（须 light/break/push），交互物已跳过", section.c_str(), kindStr.c_str());
+            LogWarn("INI [%s] kind='%s' 非法（须 light/break/push/altar），交互物已跳过", section.c_str(), kindStr.c_str());
             continue;
         }
         if (!ini.GetFloat2(section.c_str(), "pos", item.x, item.z)) {

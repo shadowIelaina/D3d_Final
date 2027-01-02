@@ -12,6 +12,7 @@ const char* InteractKindToPrompt(InteractKind k) {
         case InteractKind::Light: return "LIGHT";
         case InteractKind::Break: return "BREAK";
         case InteractKind::Push: return "PUSH";
+        case InteractKind::Altar: return "ALTAR";
         default: return nullptr;
     }
 }
@@ -227,7 +228,7 @@ void InteractableSystem::CompleteInteraction(uint16_t idx) {
     if (item.kind == InteractKind::Push && item.hasTarget) PushWorldPos(idx, evX, evZ);
 
     // 触发对应事件（P1 V-09：Break/Push 不再发 Collected——Collected 只留给真实收集物；
-    //   InteractableChanged 的 param 约定与 C 的横幅映射一致：0=石灯 / 1=岩石 / 2=石块 / 3=解锁/其他）
+    //   InteractableChanged 的 param 约定与 C 的横幅映射一致：0=石灯 / 1=岩石 / 2=石块 / 3=解锁/其他 / 4=神祠装置）
     float changedParam = 3.0f;
     switch (item.kind) {
         case InteractKind::Light:
@@ -244,6 +245,9 @@ void InteractableSystem::CompleteInteraction(uint16_t idx) {
             break;
         case InteractKind::Push:
             changedParam = 2.0f;
+            break;
+        case InteractKind::Altar:
+            changedParam = 4.0f;   // 批次33：神祠装置启动（登顶结算由下一帧 CheckSummit 触发）
             break;
         default:
             break;

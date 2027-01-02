@@ -19,6 +19,7 @@ const char* KindLabel(InteractKind kind) {
         case InteractKind::Light: return "LIGHT";
         case InteractKind::Break: return "BREAK";
         case InteractKind::Push: return "PUSH";
+        case InteractKind::Altar: return "ALTAR";
         default: return "?";
     }
 }
@@ -391,9 +392,31 @@ bool RunFlowSim(const WorldRuntime& world) {
     check(!sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires, 0,
                            static_cast<uint32_t>(sim.CollectibleCount())),
           "收集物未收齐时登顶判定不触发（不会提前结束）");
+    // 批次33：山顶神祠装置——必须先与装置交互（E）才会结束游戏；未交互时站在山顶也不触发
+    int altarIdx = -1;
+    for (size_t i = 0; i < sys.Count(); ++i) {
+        if (sys.Desc(static_cast<uint16_t>(i)).kind == InteractKind::Altar) {
+            altarIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    check(altarIdx >= 0, "山顶神祠装置存在（kind=altar）");
+    if (altarIdx >= 0) {
+        const uint16_t aidx = static_cast<uint16_t>(altarIdx);
+        check(sys.State(aidx) == InteractState::Available, "五门完成后神祠装置解锁（Available）");
+        check(!sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires, sim.CollectedCount(),
+                               static_cast<uint32_t>(sim.CollectibleCount())),
+              "神祠装置未交互时登顶判定不触发（不会自动结束游戏）");
+        pp.x = sys.Desc(aidx).x;
+        pp.z = sys.Desc(aidx).z;
+        const bool altarTriggered = sys.Trigger(aidx, pp);
+        check(altarTriggered && sys.State(aidx) == InteractState::Done, "与神祠装置交互（E）→ 装置启动（Done）");
+    }
+    pp.x = d.summit.x;
+    pp.z = d.summit.z;
     const bool summit = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires,
                                         sim.CollectedCount(), static_cast<uint32_t>(sim.CollectibleCount()));
-    check(summit, "门链全部完成后登顶判定触发（SummitReached）");
+    check(summit, "装置启动 + 门链/收集完成后登顶判定触发（SummitReached）");
     flow.Update(dt, true, false);
     check(flow.Stage() == FlowStage::Cleared && flow.Cleared(), "登顶 → CLEARED（第一关通关）");
     check(flow.Elapsed() > 0.0f, "通关用时已累计（V-15 结算读它）");
@@ -519,6 +542,27 @@ bool RunFlowSim(const WorldRuntime& world) {
     }
     pp.x = d.summit.x;
     pp.z = d.summit.z;
+    // 批次33：重开后同样必须重新与神祠装置交互
+    int altarIdx2 = -1;
+    for (size_t i = 0; i < sys.Count(); ++i) {
+        if (sys.Desc(static_cast<uint16_t>(i)).kind == InteractKind::Altar) {
+            altarIdx2 = static_cast<int>(i);
+            break;
+        }
+    }
+    if (altarIdx2 >= 0) {
+        const uint16_t aidx = static_cast<uint16_t>(altarIdx2);
+        check(sys.State(aidx) == InteractState::Available, "重开后神祠装置解锁（Available）");
+        check(!sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires, sim.CollectedCount(),
+                               static_cast<uint32_t>(sim.CollectibleCount())),
+              "重开后神祠装置未交互时登顶判定不触发");
+        pp.x = sys.Desc(aidx).x;
+        pp.z = sys.Desc(aidx).z;
+        sys.Trigger(aidx, pp);
+        pp.x = d.summit.x;
+        pp.z = d.summit.z;
+        check(sys.State(aidx) == InteractState::Done, "重开后与神祠装置交互 → 装置启动（Done）");
+    }
     const bool summit2 = sys.CheckSummit(pp, d.summit.x, d.summit.z, d.summitRadius, d.summitRequires,
                                          sim.CollectedCount(), static_cast<uint32_t>(sim.CollectibleCount()));
     flow.Update(dt, true, false);

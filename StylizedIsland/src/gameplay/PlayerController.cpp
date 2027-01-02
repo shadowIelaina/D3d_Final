@@ -80,7 +80,7 @@ void PlayerController::FaceToward(float x, float z) {
 void PlayerController::AirMove(float deltaSeconds, const GameActions& actions, const Terrain& terrain) {
     // ── 空中水平操控（批次1）：与地面同一套相机相对方向，保持走/跑速度可转向；
     //    不做坡度/台阶/涉水检查（空中越过它们），只挡交互物（未碎岩石/石灯/石块）──
-    const float targetSpeed = actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed;
+    const float targetSpeed = (actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed) * m_speedScale;
     const float moveLen = std::sqrt(actions.moveX * actions.moveX + actions.moveZ * actions.moveZ);
     if (moveLen > 1e-4f) {
         const float nx = actions.moveX / moveLen;
@@ -159,7 +159,7 @@ void PlayerController::Update(float deltaSeconds, const GameActions& actions, co
     }
 
     // ── 目标速度（走/跑） ──
-    const float targetSpeed = actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed;
+    const float targetSpeed = (actions.sprint ? kPlayerRunSpeed : kPlayerWalkSpeed) * m_speedScale;
 
     const float moveLen = std::sqrt(actions.moveX * actions.moveX + actions.moveZ * actions.moveZ);
     if (moveLen > 1e-4f) {

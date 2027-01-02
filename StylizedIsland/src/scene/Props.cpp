@@ -892,6 +892,93 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
+    // ── summit_altar / summit_altar_glow：山顶神祠祈愿装置（批次33）——
+    //   三阶石基 + 四角朱柱金顶 + 供台承露盘 + 背后神牌；悬浮灵珠（glow 子网格）在五门完成后显形，
+    //   主角按 E 启动后才会触发登顶结算 ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 stoneL = {0.80f, 0.78f, 0.72f, 0.0f};
+        const XMFLOAT4 stone  = {0.68f, 0.66f, 0.61f, 0.0f};
+        const XMFLOAT4 stoneD = {0.50f, 0.49f, 0.45f, 0.0f};
+        const XMFLOAT4 woodD  = {0.30f, 0.20f, 0.15f, 0.0f};
+        const XMFLOAT4 red    = {0.72f, 0.24f, 0.18f, 0.0f};
+        const XMFLOAT4 gold   = {1.45f, 1.14f, 0.46f, 0.0f};
+        b.AddBox(0.0f, 0.10f, 0.0f, 0.82f, 0.10f, 0.82f, stoneD);
+        b.AddBox(0.0f, 0.27f, 0.0f, 0.62f, 0.07f, 0.62f, stone);
+        b.AddBox(0.0f, 0.41f, 0.0f, 0.46f, 0.07f, 0.46f, stoneL);
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                b.AddBox(0.58f * static_cast<float>(sx), 0.68f, 0.58f * static_cast<float>(sz), 0.05f, 0.40f, 0.05f, red);
+                b.AddBox(0.58f * static_cast<float>(sx), 1.02f, 0.58f * static_cast<float>(sz), 0.075f, 0.045f, 0.075f, gold);
+            }
+        }
+        b.AddBox(0.0f, 0.72f, 0.0f, 0.16f, 0.24f, 0.16f, woodD);
+        b.AddBox(0.0f, 0.99f, 0.0f, 0.36f, 0.045f, 0.36f, stoneD);
+        b.AddBox(0.0f, 1.045f, 0.0f, 0.30f, 0.025f, 0.30f, gold);
+        b.AddBox(0.0f, 1.26f, -0.32f, 0.20f, 0.42f, 0.035f, stone);
+        b.AddBox(0.0f, 0.84f, -0.32f, 0.24f, 0.05f, 0.06f, gold);
+        b.AddBox(0.0f, 1.70f, -0.32f, 0.24f, 0.05f, 0.06f, gold);
+
+        MeshData m{};
+        m.info.name = "summit_altar";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.95f, 0.0f, -0.95f);
+        m.info.bboxMax = XMFLOAT3(0.95f, 1.85f, 0.95f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    {
+        HeroBuilder b;
+        const XMFLOAT4 orb = {0.62f, 1.02f, 1.22f, 0.0f};
+        b.AddSphere(0.0f, 1.42f, 0.0f, 0.19f, 5, 9, orb);
+        for (int k = 0; k < 6; ++k) {
+            const float a = 6.2831853f * static_cast<float>(k) / 6.0f;
+            b.AddSphere(std::cos(a) * 0.33f, 1.42f, std::sin(a) * 0.33f, 0.05f, 3, 6, orb);
+        }
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.40f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "summit_altar_glow";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.42f, 1.15f, -0.42f);
+        m.info.bboxMax = XMFLOAT3(0.42f, 1.72f, 0.42f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
+    // ── hero_aura：集齐四灵珠外观奖励「灵珠光环」（批次33）——头顶金色光环 + 环上 4 颗青蓝灵珠，
+    //   自发光 HDR 色；动态实例跟随主角（UpdateHeroAura），未解锁 scale=0 隐藏 ──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 goldGlow = {1.85f, 1.50f, 0.58f, 0.0f};
+        const XMFLOAT4 cyanGlow = {0.58f, 1.02f, 1.18f, 0.0f};
+        constexpr int kSeg = 18;
+        constexpr float rIn = 0.34f, rOut = 0.46f, y = 1.78f;
+        for (int j = 0; j < kSeg; ++j) {
+            const float a0 = 6.2831853f * static_cast<float>(j) / kSeg;
+            const float a1 = 6.2831853f * static_cast<float>(j + 1) / kSeg;
+            const XMFLOAT3 p0(std::cos(a0) * rIn, y, std::sin(a0) * rIn);
+            const XMFLOAT3 p1(std::cos(a0) * rOut, y, std::sin(a0) * rOut);
+            const XMFLOAT3 p2(std::cos(a1) * rOut, y, std::sin(a1) * rOut);
+            const XMFLOAT3 p3(std::cos(a1) * rIn, y, std::sin(a1) * rIn);
+            b.PushQuad(p0, p1, p2, p3, goldGlow);
+        }
+        for (int k = 0; k < 4; ++k) {
+            const float a = 6.2831853f * static_cast<float>(k) / 4.0f;
+            b.AddSphere(std::cos(a) * 0.52f, y + 0.04f, std::sin(a) * 0.52f, 0.075f, 3, 6, cyanGlow);
+        }
+        for (PropVertex& v : b.verts) v.extra = XMFLOAT2(0.40f, 1.0f);
+
+        MeshData m{};
+        m.info.name = "hero_aura";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-0.68f, 1.55f, -0.68f);
+        m.info.bboxMax = XMFLOAT3(0.68f, 1.95f, 0.68f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
     // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
     //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
     {
@@ -930,8 +1017,9 @@ bool Props::AppendJumpMeshes() {
         m_beaconColorValid = false;
         m_meshes.push_back(std::move(m));
     }
-    LogInfo("跳跃平台/光柱/机关/凉亭/史莱姆网格就绪：jump_step / bridge_deck / lock_seal / push_socket / "
-            "gate_barrier / fence_barrier / pavilion / slime / slime_pearl / beacon_beam（程序化）");
+    LogInfo("跳跃平台/光柱/机关/凉亭/史莱姆/神祠装置/外观网格就绪：jump_step / bridge_deck / lock_seal / push_socket / "
+            "gate_barrier / fence_barrier / pavilion / slime / slime_pearl / summit_altar / summit_altar_glow / "
+            "hero_aura / beacon_beam（程序化）");
     return true;
 }
 
@@ -1349,6 +1437,69 @@ bool Props::UpdateBeacon(float x, float z, const XMFLOAT4& color, bool hide, Upl
     return changed;
 }
 
+// 批次33：集齐四颗灵珠解锁的外观奖励——头顶灵珠光环（Setup 在 CreateGpu 之前；Update 每帧跟主角）
+void Props::SetupHeroAura() {
+    m_heroAuraMesh = FindMesh("hero_aura");
+    if (m_heroAuraMesh < 0) {
+        LogWarn("[外观] hero_aura 网格缺失，灵珠光环不显示");
+        return;
+    }
+    MeshData& m = m_meshes[static_cast<size_t>(m_heroAuraMesh)];
+    m.instances.clear();
+    m.info.instanceCount = 0;
+    m.info.outlineUsed = false;
+    PropInstance inst{};
+    inst.position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+    inst.yaw = 0.0f;
+    inst.scale = 0.0f;   // 未解锁时隐藏
+    inst.tint = 0.5f;
+    inst.outline = 0.0f;
+    AddInstance(static_cast<uint32_t>(m_heroAuraMesh), inst);
+    LogInfo("[外观] 灵珠光环就绪（hero_aura 网格，集齐 4 颗灵珠后随主角显示）");
+}
+
+bool Props::UpdateHeroAura(float x, float y, float z, float yaw, float scale, Uploader& uploader) {
+    if (!m_gpuReady || m_heroAuraMesh < 0 || m_heroAuraMesh >= static_cast<int>(m_meshes.size())) return false;
+    MeshData& m = m_meshes[static_cast<size_t>(m_heroAuraMesh)];
+    if (m.instances.empty()) return false;
+    PropInstance& inst = m.instances[0];
+    inst.position = XMFLOAT3(x, y, z);
+    inst.yaw = yaw;
+    inst.scale = scale;
+    inst.outline = 0.0f;
+    return UploadInstances(static_cast<uint32_t>(m_heroAuraMesh), uploader);
+}
+
+bool Props::SetHeroRewardAppearance(bool on, Uploader& uploader) {
+    if (!m_gpuReady) return false;
+    if (on == m_heroOutfitOn) return false;
+    const int idx = FindMesh("hero");
+    if (idx < 0) return false;
+    MeshData& mesh = m_meshes[static_cast<size_t>(idx)];
+    if (!mesh.vb || mesh.verts.size() != m_heroBaseColors.size() || m_heroBaseColors.empty()) return false;
+    for (size_t i = 0; i < mesh.verts.size(); ++i) {
+        const XMFLOAT4 c = m_heroBaseColors[i];
+        const XMFLOAT2 ex = m_heroBaseExtras[i];
+        if (on) {
+            // 灵珠神装：按原始亮度向金白灵光靠拢（保留明暗层次），并给一点自发光
+            const float lum = 0.30f * c.x + 0.55f * c.y + 0.15f * c.z;
+            const float k = 0.46f * (0.35f + 0.65f * std::min(1.0f, lum * 1.5f));
+            mesh.verts[i].color = XMFLOAT4(c.x + (1.20f - c.x) * k, c.y + (1.04f - c.y) * k,
+                                           c.z + (0.56f - c.z) * k, c.w);
+            mesh.verts[i].extra = XMFLOAT2(ex.x, 0.16f);
+        } else {
+            mesh.verts[i].color = c;
+            mesh.verts[i].extra = ex;
+        }
+    }
+    const uint64_t vbBytes = static_cast<uint64_t>(mesh.verts.size()) * sizeof(PropVertex);
+    uploader.UploadBuffer(mesh.vb.Get(), mesh.verts.data(), vbBytes, 0,
+                          D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    m_heroOutfitOn = on;
+    LogInfo("[外观] 灵珠神装配色 %s（%zu 顶点）", on ? "启用" : "还原", mesh.verts.size());
+    return true;
+}
+
 bool Props::UpdateHeroInstance(float x, float y, float z, float yaw, float scale, Uploader& uploader) {
     if (!m_gpuReady) return false;
     const int idx = FindMesh("hero");
@@ -1476,6 +1627,41 @@ void Props::SetupInteractables(const WorldRuntime& world, const Terrain& terrain
             b.contactStrength = 0.46f;
             b.contactBaseVertex = static_cast<int>(BuildContactMesh(terrain, d.x, d.z, b.contactRadius,
                                                                    b.contactStrength));
+        } else if (d.kind == InteractKind::Altar) {
+            // 批次33：山顶神祠祈愿装置——朝向岛心（面向参道来路）；悬浮灵珠 glow 子网格随解锁显形
+            const float yaw = std::atan2(world.Desc().summit.x - d.x, world.Desc().summit.z - d.z);
+            const int body = FindMesh("summit_altar");
+            if (body >= 0) {
+                PropInstance inst{};
+                inst.position = XMFLOAT3(d.x, h - 0.05f, d.z);
+                inst.yaw = yaw;
+                inst.scale = 1.0f;
+                inst.tint = 0.5f;
+                inst.outline = 1.0f;
+                b.bodyMesh = body;
+                b.bodyInst = static_cast<uint32_t>(m_meshes[body].instances.size());
+                AddInstance(static_cast<uint32_t>(body), inst);
+                m_meshes[body].info.outlineUsed = true;
+            }
+            const int glow = FindMesh("summit_altar_glow");
+            if (glow >= 0) {
+                PropInstance g{};
+                g.position = XMFLOAT3(d.x, h - 0.05f, d.z);
+                g.yaw = yaw;
+                g.scale = 0.0f;   // 初始 Locked：灵珠隐藏；五门完成后 SyncInteractables 显形
+                g.tint = 0.5f;
+                g.outline = 0.0f;
+                b.glowMesh = glow;
+                b.glowInst = static_cast<uint32_t>(m_meshes[glow].instances.size());
+                AddInstance(static_cast<uint32_t>(glow), g);
+            }
+            b.contactRadius = 1.55f;
+            b.contactStrength = 0.44f;
+            b.contactApplied = b.contactStrength;
+            b.contactAnchorX = d.x;
+            b.contactAnchorZ = d.z;
+            b.contactBaseVertex = static_cast<int>(BuildContactMesh(terrain, d.x, d.z, b.contactRadius,
+                                                                   b.contactStrength));
         }
         // 批次7：物理阻门（Break/Push）带前置时套「封印光栅」——Locked 期间显形（一眼看出这道门现在过不去），
         //   前置完成后由 SyncInteractables 收起。
@@ -1563,6 +1749,18 @@ bool Props::SyncInteractables(const WorldRuntime& world, const Terrain& terrain,
                             UploadContacts(uploader, static_cast<uint32_t>(b.contactBaseVertex), 9);
                             b.contactApplied = want;
                         }
+                    }
+                }
+            }
+        } else if (b.kind == static_cast<uint8_t>(InteractKind::Altar)) {
+            // 批次33：神祠装置悬浮灵珠——Locked 隐藏 / Available 显形 / Done 更亮更大
+            if (b.glowMesh >= 0 && b.glowMesh < static_cast<int>(m_meshes.size())) {
+                MeshData& gm = m_meshes[static_cast<size_t>(b.glowMesh)];
+                if (b.glowInst < gm.instances.size()) {
+                    const float want = (st == InteractState::Locked) ? 0.0f : (st == InteractState::Done ? 1.30f : 1.0f);
+                    if (std::fabs(gm.instances[b.glowInst].scale - want) > 1e-3f) {
+                        gm.instances[b.glowInst].scale = want;
+                        changed |= UploadInstances(static_cast<uint32_t>(b.glowMesh), uploader);
                     }
                 }
             }
@@ -2316,6 +2514,14 @@ bool Props::LoadHero(const std::wstring& path) {
         pv.color = XMFLOAT4(colorF[v * 4 + 0], colorF[v * 4 + 1], colorF[v * 4 + 2], colorF[v * 4 + 3]);
         pv.extra = XMFLOAT2(extraF[v * 2 + 0], extraF[v * 2 + 1]);
     }
+    // 批次33：记下主角原始顶点色/扩展参数（集齐四灵珠后可逆切换「灵珠神装」外观）
+    m_heroBaseColors.resize(mesh.verts.size());
+    m_heroBaseExtras.resize(mesh.verts.size());
+    for (size_t i = 0; i < mesh.verts.size(); ++i) {
+        m_heroBaseColors[i] = mesh.verts[i].color;
+        m_heroBaseExtras[i] = mesh.verts[i].extra;
+    }
+    m_heroOutfitOn = false;
     mesh.info.triangleCount = hdr.indexCount / 3;
     mesh.info.bboxMin = bmin;
     mesh.info.bboxMax = bmax;

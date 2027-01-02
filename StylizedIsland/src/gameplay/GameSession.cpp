@@ -180,6 +180,8 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
     // 0) 第三人称：把相机视线水平朝向（Renderer 每帧相机更新后写回 NavState.viewYaw）交给角色控制器，
     //    WASD 相对相机解释（W 朝屏幕里 / A·D 朝画面左右 / S 朝镜头走回来）
     m_player.SetViewYaw(m_nav.viewYaw);
+    // 批次33：灵珠移速加成——每颗灵珠移动速度 +25%（4 颗 = ×2.0）
+    m_player.SetSpeedScale(m_slimes.MoveSpeedMultiplier());
 
     // 0.5) B-10 收尾：推块每档 0.3 s 缓动的世界时钟——放在玩法冻结（漫游/开图）之前，
     //      石块已经推出去的那一档要继续走完（落地那档补一次音效事件），不因开图/漫游卡在半路。
@@ -333,7 +335,26 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
                     m_world->InteractableWorldPos(static_cast<uint16_t>(idx), fx, fz);
                     m_player.FaceToward(fx, fz);   // V-11：触发时自动面向交互物
                     const char* promptKey = InteractKindToPrompt(d.kind);
-                    if (sys.Trigger(static_cast<uint16_t>(idx), m_player.Pose())) {
+                    bool allowTrigger = true;
+                    if (d.kind == InteractKind::Altar) {
+                        // 批次33：山顶神祠装置——收集物未集齐时不响应（不触发登顶结算，装置保持可交互）
+                        const uint32_t have = static_cast<uint32_t>(m_world->CollectedCount());
+                        const uint32_t total = static_cast<uint32_t>(m_world->CollectibleCount());
+                        if (have < total) {
+                            allowTrigger = false;
+                            WorldEvent re{};
+                            re.type = EventType::AltarRefused;
+                            re.islandId = sys.IslandId();
+                            re.id = static_cast<uint16_t>(total);
+                            re.x = d.x;
+                            re.y = 0.0f;
+                            re.z = d.z;
+                            re.param = static_cast<float>(have);
+                            m_worldEvents.push_back(re);
+                            LogInfo("[批次33] 神祠装置尚未响应：收集物 %u/%u 未集齐（不会触发登顶结算）", have, total);
+                        }
+                    }
+                    if (allowTrigger && sys.Trigger(static_cast<uint16_t>(idx), m_player.Pose())) {
                         LogInfo("P1/V-11 交互触发：%s promptKey=%s", d.id.c_str(), promptKey ? promptKey : "?");
                         // P1.5 H-07：交互成功 → 主角播一次性动作（击碎岩石 = Chop，其余 = Interact）
                         m_heroAnim.NotifyInteract(promptKey);
@@ -483,8 +504,9 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_player.Stop();
             m_boat.Stop();
             m_heroAnim.NotifyCleared();   // P1.5 H-07：登顶欢呼（停在末帧等环绕运镜走完）
-            LogInfo("[V-15] 登顶结算开始：环绕 %.2f s → 面板（用时 %.2f s / 收集 %u / %u / 石灯 %s）",
+            LogInfo("[V-15] 登顶结算开始：环绕 %.2f s → 面板（用时 %.2f s / 收集 %u / %u / 支线灵珠 %u / %zu / 移速 ×%.2f / 石灯 %s）",
                     kResultOrbitSeconds, m_flow.Elapsed(), CollectedCount(), CollectibleTotal(),
+                    m_slimes.RewardCount(), m_slimes.Total(), m_slimes.MoveSpeedMultiplier(),
                     LanternLit() ? "已点亮" : "未点亮");
         }
     }
@@ -527,7 +549,6 @@ bool GameSession::Update(float deltaSeconds, const Input& rawInput, const Terrai
             m_nav.promptKey = "LAND";
         }
     }
-
     // 目标（P2 V-12/V-13）：由 GameFlow 当前阶段给出——罗盘菱形 / 屏外箭头 / 海图目标共用同一个点，
     //   阶段切换即换目标（点亮石灯 → 岩石 → 石块 → 山顶 → 码头）；未加载岛时退回船位兜底
     float objX = 0.0f, objZ = 0.0f;

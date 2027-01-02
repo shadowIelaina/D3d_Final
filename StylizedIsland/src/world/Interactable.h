@@ -19,6 +19,7 @@ enum class InteractKind : uint8_t {
     Light,     // 石灯：点燃 + 存档
     Break,     // 可击碎岩石：击碎开路
     Push,      // 可推动石块：推到凹槽
+    Altar,     // 批次33：山顶神祠祈愿装置（主角交互启动后才会触发登顶通关结算）
 };
 
 // 交互物状态
@@ -28,7 +29,7 @@ enum class InteractState : uint8_t {
     Done,           // 已完成（不重复触发）
 };
 
-const char* InteractKindToPrompt(InteractKind k);   // "LIGHT"/"BREAK"/"PUSH"
+const char* InteractKindToPrompt(InteractKind k);   // "LIGHT"/"BREAK"/"PUSH"/"ALTAR"
 
 // B-10：推块每档推进距离（米）缺省值；ini [interact.xx] step 可覆盖
 inline constexpr float kPushStepDefault = 1.6f;

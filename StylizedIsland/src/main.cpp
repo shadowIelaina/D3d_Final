@@ -554,17 +554,29 @@ public:
             break;
         }
 
-        case Phase::MoveToSummit:
+        case Phase::MoveToSummit: {
             if (stage == si::FlowStage::Cleared) {
                 m_phase = Phase::Done;
-                si::LogInfo("── [AUTO-WALK] 主线走完：登顶成功（stage=CLEARED）用时 %.1f s；踩空候选 %d 次 / "
+                si::LogInfo("── [AUTO-WALK] 主线走完：启动神祠装置 → 登顶成功（stage=CLEARED）用时 %.1f s；踩空候选 %d 次 / "
                             "FallGuard 重生 %d 次 / 卡住 %d 次 ──",
                             m_elapsed, m_falls, m_respawns, m_stuck);
                 break;
             }
+            // 批次33：到达装置旁后停步按 E 启动神祠装置（未交互装置不会结束游戏）
+            int altarIdx = -1;
+            for (size_t i = 0; i < world.Desc().interactables.size(); ++i) {
+                if (world.Desc().interactables[i].kind == si::InteractKind::Altar) {
+                    altarIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+            const bool altarPending = altarIdx >= 0 &&
+                world.Interactables().State(static_cast<uint16_t>(altarIdx)) != si::InteractState::Done;
             FollowPath(input, renderer);
+            if (altarPending) TryPressInteract(input, gs);
             if (m_timer > 120.0f) Fail("登顶行走超时");
             break;
+        }
 
         default:
             break;
@@ -873,7 +885,31 @@ private:
 
     void StartMoveToSummit(const si::Renderer& renderer) {
         const si::IslandDesc& d = renderer.WorldRef().Desc();
-        if (!BeginMoveTo(renderer, d.summit.x, d.summit.z, "山顶鸟居")) return;
+        // 批次33：登顶必须先与山顶神祠装置交互——走到装置旁 1.9 m 按 E，而不是走到 summit 标记就结束
+        const si::InteractableDesc* altar = nullptr;
+        for (const si::InteractableDesc& it : d.interactables) {
+            if (it.kind == si::InteractKind::Altar) {
+                altar = &it;
+                break;
+            }
+        }
+        if (altar != nullptr) {
+            const si::PlayerPose& pp = renderer.Session().Player().Pose();
+            float dx = pp.x - altar->x, dz = pp.z - altar->z;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len > 1e-3f) {
+                dx /= len;
+                dz /= len;
+            } else {
+                dx = 0.0f;
+                dz = 1.0f;
+            }
+            m_targetKind = si::InteractKind::Altar;
+            m_targetGateId = altar->id;
+            if (!BeginMoveTo(renderer, altar->x + dx * 1.9f, altar->z + dz * 1.9f, altar->id.c_str())) return;
+        } else {
+            if (!BeginMoveTo(renderer, d.summit.x, d.summit.z, "山顶鸟居")) return;
+        }
         SetPhase(Phase::MoveToSummit);
     }
 
@@ -1211,12 +1247,43 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         check(d1 < d0 - 0.5f, "追击 AI：玩家进入 8 m 内史莱姆向玩家靠近");
         check(std::fabs(u1b.y - terrain.HeightAt(u1b.x, u1b.z)) < 0.01f, "贴地：追击后仍贴合地形高度");
 
+        // 3b) 批次33：灵珠移速加成（每颗 +25%）与集齐四灵珠解锁新外观
+        check(std::fabs(slimes.MoveSpeedMultiplier() - 1.25f) < 1e-4f && !slimes.AppearanceUnlocked(),
+              "灵珠移速：1 颗 → 移速倍率 ×1.25（外观未解锁）");
+        for (size_t i = 1; i < slimes.Units().size(); ++i) {
+            si::PlayerPose strike = pp;
+            for (int k = 0; k < 40 && slimes.Units()[i].state == si::SlimeState::Alive; ++k) {
+                const si::SlimeUnit& cur = slimes.Units()[i];
+                strike.x = cur.x;
+                strike.z = cur.z + 1.5f;
+                strike.y = terrain.HeightAt(strike.x, strike.z);
+                strike.onGround = true;
+                slimes.Attack(strike.x, strike.y, strike.z, 3.14159265f, terrain, events);
+                slimes.Update(0.05f, strike, true, terrain, events);
+            }
+            const si::SlimePearl& pl = slimes.Pearls()[i];
+            strike.x = pl.x;
+            strike.z = pl.z + 1.5f;
+            strike.y = terrain.HeightAt(strike.x, strike.z);
+            for (int k = 0; k < 80 && slimes.Pearls()[i].active; ++k) {
+                slimes.Update(0.05f, strike, true, terrain, events);
+            }
+        }
+        bool unlockEvt = false;
+        for (const si::WorldEvent& ev : events) {
+            if (ev.type == si::EventType::SlimeOutfitUnlocked) unlockEvt = true;
+        }
+        check(slimes.RewardCount() == 4 && slimes.AppearanceUnlocked() && unlockEvt &&
+                  std::fabs(slimes.MoveSpeedMultiplier() - 2.0f) < 1e-4f,
+              "集齐四灵珠：灵珠 4/4 + 解锁新外观事件 + 移速 ×2.0");
+
         // 4) 重开复位
         slimes.Reset(terrain);
         bool pearlsOff = true;
         for (const si::SlimePearl& p : slimes.Pearls()) pearlsOff = pearlsOff && !p.active;
-        check(slimes.AliveCount() == 4 && slimes.RewardCount() == 0 && pearlsOff,
-              "重开复位：4 只复活回锚点、灵珠清空、奖励计数归零");
+        check(slimes.AliveCount() == 4 && slimes.RewardCount() == 0 && pearlsOff &&
+                  !slimes.AppearanceUnlocked() && std::fabs(slimes.MoveSpeedMultiplier() - 1.0f) < 1e-4f,
+              "重开复位：4 只复活回锚点、灵珠清空、奖励计数归零、移速回 ×1.0");
 
         si::LogInfo("── --slime-sim 结果: %s ──", pass ? "PASS" : "FAIL");
         si::LogShutdown();

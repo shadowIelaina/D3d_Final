@@ -176,17 +176,23 @@ void SlimeSystem::Update(float deltaSeconds, const PlayerPose& player, bool play
         if (pdist < kPearlCollectRadius && std::fabs(player.y - p.y) <= 1.8f) {
             p.active = false;
             ++m_rewardCount;
+            // 批次33：最后一颗灵珠改为推送「集齐四灵珠解锁新外观」事件（占据该次横幅位，避免与
+            //   第 4 条「获得灵珠 ×4」互相顶掉队列）
+            const bool lastPearl = (m_rewardCount == static_cast<uint32_t>(m_units.size()));
             WorldEvent e{};
-            e.type = EventType::SlimeDefeated;
+            e.type = lastPearl ? EventType::SlimeOutfitUnlocked : EventType::SlimeDefeated;
             e.islandId = m_islandId;
             e.id = static_cast<uint16_t>(i);
             e.x = p.x;
             e.y = p.y;
             e.z = p.z;
-            e.param = static_cast<float>(m_rewardCount);
+            e.param = lastPearl ? 1.0f : static_cast<float>(m_rewardCount);
             events.push_back(e);
-            LogInfo("[战斗] 拾取灵珠（史莱姆 %s）：灵珠 ×%u（%u / %zu）", u.id.c_str(), m_rewardCount,
-                    m_rewardCount, m_units.size());
+            LogInfo("[战斗] 拾取灵珠（史莱姆 %s）：灵珠 ×%u（%u / %zu）  移速倍率 ×%.2f", u.id.c_str(),
+                    m_rewardCount, m_rewardCount, m_units.size(), MoveSpeedMultiplier());
+            if (lastPearl) {
+                LogInfo("[战斗] 四颗灵珠集齐 → 解锁新外观：灵珠神装 + 灵珠光环");
+            }
         } else if (pdist < kPearlAttractRadius && pdist > 1e-3f) {
             const float step = std::min(pdist, 6.0f * dt);
             p.x += pdx / pdist * step;

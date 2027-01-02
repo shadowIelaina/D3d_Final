@@ -76,7 +76,7 @@ const char* ObjectiveTextForFlow(const GameFlow& flow) {
                 case InteractKind::Push: return UiText::ObjectiveBlock;
                 default: return UiText::ObjectiveSummit;
             }
-        case FlowStage::ToSummit: return UiText::ObjectiveSummit;
+        case FlowStage::ToSummit: return UiText::ObjectiveAltar;   // 批次33：山顶神祠装置交互后才会结束游戏
         case FlowStage::Cleared: return UiText::ObjectiveClear;
         case FlowStage::Epilogue: return UiText::ObjectiveLeave;
         default: return nullptr;
@@ -271,6 +271,8 @@ void Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
             m_props.SetupBarriers(m_world, m_terrain);
             // 批次32：支线蓝色史莱姆 + 灵珠掉落物（动态实例，SyncSlimes 每帧同步）
             m_props.SetupSlimes(m_world, m_terrain);
+            // 批次33：集齐四灵珠外观奖励——头顶灵珠光环（动态实例，UpdateHeroAura 每帧同步）
+            m_props.SetupHeroAura();
         }
         LogInfo("P1/V-07 世界就绪：岛 %u「%s」seed=%u 交互物=%zu 海图=%s", m_world.Desc().id,
                 m_world.Desc().name.c_str(), m_world.Desc().seed, m_world.Interactables().Count(),
@@ -1138,6 +1140,13 @@ void Renderer::Frame(const FrameContext& ctx) {
             m_props.UpdateHeroInstance(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z, hp.yaw,
                                        heroVisible ? heroScale : 0.0f, m_uploader);
 
+            // 批次33：集齐四颗灵珠解锁的新外观奖励——灵珠神装（金白配色）+ 头顶旋转灵珠光环
+            const bool outfitUnlocked = m_gameSession.Slimes().AppearanceUnlocked();
+            m_props.SetHeroRewardAppearance(outfitUnlocked, m_uploader);
+            m_props.UpdateHeroAura(hp.x, hp.y + m_gameSession.RespawnSink(), hp.z,
+                                   hp.yaw + static_cast<float>(ctx.totalSeconds) * 1.6f,
+                                   (heroVisible && outfitUnlocked) ? heroScale : 0.0f, m_uploader);
+
             // P4 V-31：脚下柔边接触暗斑——跟随 PlayerPose；隐藏/落水下沉时强度归零（不在地面留斑）
             const bool heroContactOn = heroVisible && m_gameSession.RespawnSink() <= 0.0f;
             m_props.UpdateHeroContact(m_terrain, hp.x, hp.z, 0.58f, heroContactOn ? 0.55f : 0.0f, m_uploader);
@@ -1346,6 +1355,8 @@ void Renderer::Frame(const FrameContext& ctx) {
                 flowUi.elapsedSeconds = m_gameSession.Flow().Elapsed();   // V-15：用时取 GameFlow::Elapsed()
                 flowUi.collected = m_gameSession.CollectedCount();        // 收集 x / 8 取世界运行时当前计数
                 flowUi.collectedTotal = m_gameSession.CollectibleTotal();
+                flowUi.slimePearls = m_gameSession.Slimes().RewardCount();        // 批次33：支线灵珠 x / 4
+                flowUi.slimePearlTotal = static_cast<uint32_t>(m_gameSession.Slimes().Total());
                 flowUi.lanternLit = m_gameSession.LanternLit();
             }
             m_navOverlay.Build(nav, m_navEvents.data(), static_cast<uint32_t>(m_navEvents.size()), roam,
@@ -1486,7 +1497,7 @@ void Renderer::ComposeHudData(double cpuMs, double fps, double totalSeconds) {
     {
         const SlimeSystem& sl = m_gameSession.Slimes();
         std::snprintf(buf, sizeof(buf), UiText::HudBattle, sl.RewardCount(), static_cast<unsigned>(sl.Total()),
-                      static_cast<unsigned>(sl.AliveCount()));
+                      static_cast<unsigned>(sl.AliveCount()), sl.MoveSpeedMultiplier());
         m_hudData.lines.push_back({buf, 0xFF9AE6B4u});
     }
 

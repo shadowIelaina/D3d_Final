@@ -153,6 +153,11 @@ public:
     // 每帧按 SlimeSystem 状态同步史莱姆（跳跃/受击鼓胀/死亡缩没）与灵珠（漂浮/自转/隐藏）
     bool SyncSlimes(const SlimeSystem& slimes, const Terrain& terrain, Uploader& uploader);
 
+    // 批次33：集齐四颗灵珠解锁的外观奖励——灵珠神装配色（主角顶点色金白化 + 轻微自发光）与头顶灵珠光环
+    void SetupHeroAura();
+    bool UpdateHeroAura(float x, float y, float z, float yaw, float scale, Uploader& uploader);
+    bool SetHeroRewardAppearance(bool on, Uploader& uploader);
+
     // 批次2：参道灯笼线（[guide] 折线驱动）——小号石灯笼 + 常亮发光罩（与唯一可交互大石灯区分），
     //   距任一跳跃平台 12 m 内自动加密（间距变密 = 跳跃提示）；避让交互物/收集物/平台。
     void SetupGuideLanterns(const WorldRuntime& world, const Terrain& terrain);
@@ -216,6 +221,11 @@ private:
     // 批次32：史莱姆 / 灵珠网格下标（动态实例，SyncSlimes 每帧覆写）
     int m_slimeMesh = -1;
     int m_slimePearlMesh = -1;
+    // 批次33：灵珠光环网格 + 主角原始顶点色（外观奖励可逆重着色用）
+    int m_heroAuraMesh = -1;
+    bool m_heroOutfitOn = false;
+    std::vector<DirectX::XMFLOAT4> m_heroBaseColors;
+    std::vector<DirectX::XMFLOAT2> m_heroBaseExtras;
     DirectX::XMFLOAT4 m_beaconColor{};   // 上次写入的顶点色（相同则不重传）
     bool m_beaconColorValid = false;
 

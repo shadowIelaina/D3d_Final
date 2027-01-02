@@ -35,6 +35,9 @@ public:
     // P1 V-11：交互时角色自动面向目标（XZ 平面，forward=(sin yaw, cos yaw)）
     void FaceToward(float x, float z);
 
+    // 批次33：灵珠移速加成倍率（每颗 +25%；1.0 = 原速）。由 GameSession 每帧按灵珠数注入
+    void SetSpeedScale(float scale) { m_speedScale = (scale > 0.1f && scale < 4.0f) ? scale : 1.0f; }
+
     // 第三人称相机相对移动：viewYaw = 相机视线水平朝向（forward=(sin,cos)）。
     // 由 GameSession 每帧注入（取 NavState.viewYaw，即 Renderer 相机更新后写回的相机朝向）
     void SetViewYaw(float viewYaw) { m_viewYaw = viewYaw; }
@@ -56,6 +59,7 @@ private:
     float m_yaw = 0.0f;         // 角色朝向（弧度；forward=(sin yaw, 0, cos yaw)）
     float m_vy = 0.0f;          // 垂直速度（跳跃上升 / 下落；地面恒 0）
     float m_viewYaw = 0.0f;     // 相机视线水平朝向（移动输入相对它解释；默认 0 = +Z）
+    float m_speedScale = 1.0f;  // 批次33：灵珠移速倍率（GameSession 注入）
     const WorldRuntime* m_world = nullptr;   // 弱引用（Renderer 持有 WorldRuntime，生命周期更长）
 };
 

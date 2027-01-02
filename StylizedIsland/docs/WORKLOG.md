@@ -2967,3 +2967,17 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
 **验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（史莱姆 4 只）；`--flow-sim` PASS；`--slime-sim` PASS（9/9）；
 `--probe` 4 个落点均 walkable=1（h=26.93 / 24.39 / 11.54 / 34.22，坡度 9.2°/9.0°/18.0°/5.3°）；
 实机窗口截图核对（`docs/screenshots/batch32_slime_combat.png` / `batch32_slime_reward.png`）：挥砍动作播放、史莱姆被击退、击败后出现「击败蓝色史莱姆 - 获得灵珠 ×1」横幅、F1 面板「灵珠 1/4 剩余 3」。
+
+### [A] 关卡重构批次33：灵珠移速/外观奖励 + 结算面板灵珠达成度 + 山顶神祠祈愿装置（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户需求**：每颗灵珠让主角移速变快四分之一；集齐四个灵珠解锁新的外观奖励；在登顶结算面板里展示「支线灵珠 4/4」达成度；增加一个新的装置，主角与装置交互后才会结束游戏，装置位置在山顶神祠。
+**改动**：
+- **灵珠移速 +25%/颗**：`SlimeSystem::MoveSpeedMultiplier() = 1 + 0.25 × 灵珠数`（4 颗 ×2.0）；`PlayerController::SetSpeedScale` 作用于地面与空中走/跑目标速度；`GameSession` 每帧注入；F1 面板「战斗」行追加「移速 ×%.2f」；重开复位回 ×1.0。
+- **集齐四灵珠外观奖励**：`AppearanceUnlocked()`（4/4）触发 `EventType::SlimeOutfitUnlocked`（追加枚举；最后一颗灵珠由该事件占横幅位，避免被队列顶掉）→ 横幅「四颗灵珠集齐 - 解锁新外观：灵珠神装」；`Props::SetHeroRewardAppearance` 把主角 5227 顶点按亮度向金白灵光重着色并加 0.16 自发光（可逆，记录原始顶点色）；新增程序化网格 `hero_aura`（头顶金色光环 + 环上 4 颗青蓝灵珠，HDR 自发光），`SetupHeroAura/UpdateHeroAura` 随主角移动旋转，未解锁 scale=0 隐藏。
+- **结算面板达成度**：`FlowUi` 新增 `slimePearls/slimePearlTotal`；`NavOverlay::BuildResult` 面板加高至 252、新增一行「支线灵珠 x / 4」（4/4 时薄荷金高亮），由 Renderer 从 `SlimeSystem` 填数；`UiText` 新增 `ResultSlime`；登顶结算日志同时写入灵珠数与移速倍率。
+- **山顶神祠祈愿装置（通关装置）**：新增 `InteractKind::Altar`（ini `kind = altar`、promptKey `ALTAR`、`UiText::PromptAltar`「启动神祠」）；
+  `island_01.ini` 新增 `[interact.10] 1_altar_01 @(-3.0,-15.5) radius=3.0 requires=1_block_01`（山顶鸟居西侧），并把 `1_altar_01` 加入 `summit_requires`——**不交互装置就不会触发 SummitReached/结算**；
+  `GameSession` 交互 E 时若收集物未集齐则拒绝并推 `EventType::AltarRefused`（横幅「神祠装置尚未响应：先集齐全部收集物（0 / 8）」），集齐后 `Trigger` 置 Done → 下一帧 CheckSummit 触发登顶结算（保持原流程/演出/结算）；`CompleteInteraction` Altar 推 `InteractableChanged param=4` → 横幅「神祠装置已启动」；
+  `Props` 新增程序化网格 `summit_altar`（三阶石基 + 四角朱柱金顶 + 供台承露盘 + 神牌）与 `summit_altar_glow`（悬浮灵珠 + 环绕珠点，HDR 自发光）；`SetupInteractables` 放置、`SyncInteractables` 按 Locked/Available/Done 隐藏/显形/放大；`Renderer` ToSummit 目标文案改为「前往山顶神祠，启动祈愿装置」；
+  `GameFlow` flow-sim 新增断言：装置存在、五门后解锁、未交互时站山顶不触发、交互后触发、重开后同样必须重新交互；`main.cpp` AutoWalk 登顶阶段改为走到装置旁按 E 启动。
+**验证**：Release exit 0 / 0 warning；`--slime-sim` PASS（13/13，含移速 ×1.25/×2.0、4/4 解锁新外观事件、重开复位）；`--flow-sim` PASS（含神祠装置未交互不结束 / 交互后触发 / 重开复现）；`--dump-world --verify-route` PASS（交互物 10 个）；实机窗口验证：4 只史莱姆连杀 → 灵珠 4/4、移速 ×2.00、灵珠神装扮 + 头顶灵珠光环显示（`batch33_slime_outfit.png`）；山顶神祠装置外观与拒绝横幅（`batch33_altar_far.png` / `batch33_altar_refused.png`）；交互提示 hasPrompt=1/alpha→0.9 经日志确认（窗口底缘超出当前 DPI 截图区域，故未入图）。

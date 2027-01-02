@@ -96,6 +96,7 @@ inline const char* PromptLabel(const char* key) {
     if (std::strcmp(key, "LIGHT") == 0) return UiText::PromptLight;
     if (std::strcmp(key, "BREAK") == 0) return UiText::PromptBreak;
     if (std::strcmp(key, "PUSH") == 0) return UiText::PromptPush;
+    if (std::strcmp(key, "ALTAR") == 0) return UiText::PromptAltar;   // 批次33：山顶神祠装置
     return key;
 }
 
@@ -727,7 +728,7 @@ void NavOverlay::BuildResult(const FlowUi& ui, float W, float H, float s) {
 
     // ── 结算面板 ──
     const float pw = std::min(maxW, 520.0f * s);
-    const float ph = 208.0f * s;
+    const float ph = 252.0f * s;   // 批次33：新增「支线灵珠 x / 4」一行
     const float px = cx - pw * 0.5f;
     const float py = by + bh + 24.0f * s;
 
@@ -751,6 +752,12 @@ void NavOverlay::BuildResult(const FlowUi& ui, float W, float H, float s) {
     std::snprintf(buf, sizeof(buf), UiText::ResultLantern, ui.lanternLit ? UiText::ResultLit : UiText::ResultUnlit);
     AddTextCentered(m_fg, cx, py + 26.0f * s + rowH * 2.0f, rowSc,
                     WithAlpha(ui.lanternLit ? kColMint : kColTextDim, a), buf);
+
+    // 批次33：支线灵珠达成度（收集齐 4/4 用薄荷金高亮）
+    const bool pearlFull = ui.slimePearlTotal > 0 && ui.slimePearls >= ui.slimePearlTotal;
+    std::snprintf(buf, sizeof(buf), UiText::ResultSlime, ui.slimePearls, ui.slimePearlTotal);
+    AddTextCentered(m_fg, cx, py + 26.0f * s + rowH * 3.0f, rowSc,
+                    WithAlpha(pearlFull ? kColMint : kColCream, a), buf);
 
     AddRect(m_fg, px + 28.0f * s, py + ph - 62.0f * s, pw - 56.0f * s, 1.5f * s, WithAlpha(kColEdgeSoft, a));
     const float hintPulse = 0.75f + 0.25f * std::sin(static_cast<float>(ui.elapsedSeconds) * 3.0f);
@@ -857,6 +864,18 @@ void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint3
                 text = buf;
                 col = kColCyan;
                 break;
+            case EventType::SlimeOutfitUnlocked:
+                // 批次33：集齐四颗灵珠 → 解锁新外观
+                text = UiText::BannerSlimeOutfit;
+                col = kColGold;
+                break;
+            case EventType::AltarRefused:
+                // 批次33：神祠装置未响应（收集物未集齐；id = 总数，param = 已收集数）
+                std::snprintf(buf, sizeof(buf), UiText::BannerAltarNeed, static_cast<unsigned>(e.param + 0.5f),
+                              static_cast<unsigned>(e.id));
+                text = buf;
+                col = kColCream;
+                break;
             case EventType::InteractableChanged:
                 // 演示约定：param 0 = 石灯点燃 / 1 = 岩石击碎 / 2 = 石块推动，其余给通用文案
                 if (e.param < 0.5f) {
@@ -865,8 +884,12 @@ void NavOverlay::QueueEvents(const NavState& st, const WorldEvent* events, uint3
                     text = UiText::BannerRock;
                 } else if (e.param < 2.5f) {
                     text = UiText::BannerBlock;
-                } else {
+                } else if (e.param < 3.5f) {
                     text = UiText::BannerInteract;
+                } else {
+                    text = UiText::BannerAltar;
+                    col = kColGold;
+                    break;
                 }
                 col = kColCream;
                 break;

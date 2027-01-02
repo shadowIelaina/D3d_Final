@@ -58,7 +58,9 @@ struct InteractInfo {
 // ── 世界事件（B 产出；A 分发，C 显示） ──
 enum class EventType : uint8_t {
     InteractableChanged = 1, IslandDiscovered, SummitReached, Collected, SavePoint, ObjectiveChanged,
-    SlimeDefeated   // 批次32（追加）：击败史莱姆并拾取灵珠，param = 累计灵珠数
+    SlimeDefeated,      // 批次32（追加）：击败史莱姆并拾取灵珠，param = 累计灵珠数
+    SlimeOutfitUnlocked,// 批次33（追加）：集齐 4 颗灵珠解锁新外观（灵珠神装 + 光环）
+    AltarRefused        // 批次33（追加）：山顶神祠装置尚未响应（收集物未集齐），id = 总数，param = 已收集数
 };
 struct WorldEvent { EventType type; uint8_t islandId; uint16_t id; float x, y, z; float param; };
 
