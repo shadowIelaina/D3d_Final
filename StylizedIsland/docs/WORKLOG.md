@@ -2915,3 +2915,12 @@ V-22 收尾后按用户要求「自行分析第一关地图有什么不和谐，
   `unlock_by=1_block_01`（推块入槽后与参道石门一起下沉）。新增 `side_block=1` 数据位。
 - `IslandDesc` 新增 `BarrierDesc::sideBlock` 及 `side_block` 解析；`WorldRuntime::VerifyRoute` 对支线石障按「解锁须为带槽推块 + 宽≥6 m」校验并单独打日志，不再要求门心贴主线；`Props::SetupBarriers` 同一推块多门共用凹槽只摆一次。
 **验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（机关门 2 道：approach_gate_01 位于主线弧长 158.0 m = 槽位 +4.1 m；支线防漏石障 leak_wall_02 @(-22.8,-11.0) 宽 9.0 m）；`--flow-sim` PASS。
+
+### [A] 关卡重构批次29：防漏石障改木栅栏（加长加高，位置不变）（2027-01-02，分支 `feat/a-player-jump`）
+
+**用户反馈**：把石障换成木栅栏，长度再长一些、位置不变、高度高一点。
+**改动**：
+- `Props.cpp` 新增程序化网格 `fence_barrier`：四根埋地立柱 + 柱帽 + 正反两道横档 + 19 块竖木板（板间留缝）+ 尖头板顶，木色不发光；模板高 2.45 m、宽 6.4 m。
+- `SetupBarriers`：`side_block=1` 的防漏石障改用 `fence_barrier` 网格（参道石门仍用 `gate_barrier`），下沉动画/碰撞复用原机制。
+- `island_01.ini` `[barrier.02] leak_wall_02`：中心位置不变 (-22.8,-11.0)，沿主线方向端点由 9.0 m 加长到 **12.5 m**（a=-27.8,-7.25 / b=-17.8,-14.75），高度参数 1.6→**2.0**（缩比后约 4.4 m 高、下沉 5.2 m 完全入土）；`unlock_by=1_block_01` 不变。
+**验证**：Release exit 0 / 0 warning；`--dump-world --verify-route` PASS（支线防漏石障 leak_wall_02 @(-22.8,-11.0) 宽 12.5 m 高 2.0 m）；`--flow-sim` PASS。

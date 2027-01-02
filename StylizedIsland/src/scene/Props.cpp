@@ -701,6 +701,42 @@ bool Props::AppendJumpMeshes() {
         m.indices = std::move(b.indices);
         m_meshes.push_back(std::move(m));
     }
+    // ── fence_barrier：木栅栏石障替身（批次29）——支线防漏石障专用：四立柱 + 两道横档 + 竖木板 + 桩帽，
+    //   横挡支线↔主线捷径（宽 6.4 m 模板，按门宽缩放）；解锁后与原机关门一样沉入地下（Miyagi 木色不发光）──
+    {
+        HeroBuilder b;
+        const XMFLOAT4 wood  = {0.44f, 0.30f, 0.19f, 0.0f};
+        const XMFLOAT4 woodL = {0.56f, 0.40f, 0.26f, 0.0f};
+        const XMFLOAT4 woodD = {0.30f, 0.20f, 0.12f, 0.0f};
+        // 四根立柱（埋深 0.75，柱帽到 2.40）
+        const float postX[4] = {-3.05f, -1.02f, 1.02f, 3.05f};
+        for (int k = 0; k < 4; ++k) {
+            b.AddBox(postX[k], 0.80f, 0.0f, 0.14f, 1.55f, 0.16f, woodD);
+            b.AddBox(postX[k], 2.30f, 0.0f, 0.18f, 0.09f, 0.20f, woodL);
+        }
+        // 两道横档（正反两面，略突出）
+        for (int side = -1; side <= 1; side += 2) {
+            const float zz = 0.12f * static_cast<float>(side);
+            b.AddBox(0.0f, 0.72f, zz, 3.15f, 0.085f, 0.045f, wood);
+            b.AddBox(0.0f, 1.82f, zz, 3.15f, 0.085f, 0.045f, wood);
+        }
+        // 竖木板（板间留缝）+ 尖头板顶
+        for (float x = -2.95f; x <= 2.96f; x += 0.42f) {
+            const bool postNear = (std::fabs(x + 3.05f) < 0.18f || std::fabs(x + 1.02f) < 0.18f ||
+                                   std::fabs(x - 1.02f) < 0.18f || std::fabs(x - 3.05f) < 0.18f);
+            if (postNear) continue;
+            b.AddBox(x, 1.34f, -0.10f, 0.065f, 0.92f, 0.035f, wood);
+            b.AddBox(x, 2.30f, -0.10f, 0.045f, 0.07f, 0.030f, woodL);
+        }
+        MeshData m{};
+        m.info.name = "fence_barrier";
+        m.info.triangleCount = static_cast<uint32_t>(b.indices.size()) / 3;
+        m.info.bboxMin = XMFLOAT3(-3.40f, -0.80f, -0.30f);
+        m.info.bboxMax = XMFLOAT3(3.40f, 2.45f, 0.30f);
+        m.verts = std::move(b.verts);
+        m.indices = std::move(b.indices);
+        m_meshes.push_back(std::move(m));
+    }
     // ── beacon_beam：神导光柱（Y 圆柱 r0.55 × 高 34 m；顶点色白=占位，运行时按流程阶段重染；
     //     extra.y = 1.0 自发光 → 过 Bloom 阈值；初始 scale 0 隐藏，UpdateBeacon 每帧驱动）──
     {
@@ -740,7 +776,7 @@ bool Props::AppendJumpMeshes() {
         m_meshes.push_back(std::move(m));
     }
     LogInfo("跳跃平台/光柱/机关网格就绪：jump_step / bridge_deck / lock_seal / push_socket / gate_barrier / "
-            "beacon_beam（程序化）");
+            "fence_barrier / beacon_beam（程序化）");
     return true;
 }
 
@@ -776,6 +812,7 @@ void Props::SetupBarriers(const WorldRuntime& world, const Terrain& terrain) {
     m_barrierBindings.clear();
     const IslandDesc& d = world.Desc();
     const int gateMesh = FindMesh("gate_barrier");
+    const int fenceMesh = FindMesh("fence_barrier");   // 批次29：支线防漏石障改木栅栏
     const int socketMesh = FindMesh("push_socket");
     std::vector<uint16_t> socketDone;   // 批次28：多个机关门共用同一推块解锁时，凹槽只摆一次（避免重叠闪烁）
     for (size_t i = 0; i < d.barriers.size(); ++i) {
@@ -800,7 +837,8 @@ void Props::SetupBarriers(const WorldRuntime& world, const Terrain& terrain) {
                         it.id.c_str());
             }
         }
-        if (gateMesh < 0) continue;
+        const int useMesh = (bd.sideBlock && fenceMesh >= 0) ? fenceMesh : gateMesh;
+        if (useMesh < 0) continue;
         const float dx = bd.b.x - bd.a.x, dz = bd.b.z - bd.a.z;
         const float len = std::sqrt(dx * dx + dz * dz);
         if (len < 1.0f) continue;
@@ -820,14 +858,14 @@ void Props::SetupBarriers(const WorldRuntime& world, const Terrain& terrain) {
         inst.outline = 1.0f;
         BarrierBinding bb{};
         bb.descIndex = static_cast<uint16_t>(i);
-        bb.mesh = gateMesh;
-        bb.inst = static_cast<uint32_t>(m_meshes[gateMesh].instances.size());
+        bb.mesh = useMesh;
+        bb.inst = static_cast<uint32_t>(m_meshes[useMesh].instances.size());
         bb.baseY = baseY;
         bb.sinkDepth = bd.height * inst.scale + 1.3f;   // 沉到门顶低于地面 ≥0.4 m
         bb.openT = world.BarrierOpen(bd) ? 1.0f : 0.0f;
         bb.lastApplied = bb.openT;
-        AddInstance(static_cast<uint32_t>(gateMesh), inst);
-        m_meshes[gateMesh].info.outlineUsed = true;
+        AddInstance(static_cast<uint32_t>(useMesh), inst);
+        m_meshes[useMesh].info.outlineUsed = true;
         // 门体落地的接触暗斑（横跨路面：左右各铺一块）
         BuildContactMesh(terrain, bd.a.x + dx * 0.25f, bd.a.z + dz * 0.25f, 1.5f, 0.34f);
         BuildContactMesh(terrain, bd.a.x + dx * 0.75f, bd.a.z + dz * 0.75f, 1.5f, 0.34f);
